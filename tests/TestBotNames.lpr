@@ -14,6 +14,10 @@ begin
     if L.Count<>2 then Halt(1);
     SaveNames(Dir,L);
     if ReadBytes(Dir+'/bf1bot_names.txt')<>'Alpha'+#10+'Bravo'+#10 then Halt(2);
+    WriteBytesAtomic(Dir+'/list.txt','alpha'+#0+'private');
+    Rejected:=False;
+    try ImportNames(Dir+'/list.txt',L) except on E:Exception do Rejected:=True end;
+    if not Rejected then Halt(5);
     L.Add(StringOfChar('a',24));
     Rejected := False;
     try SaveNames(Dir,L) except on E: Exception do Rejected := True end;

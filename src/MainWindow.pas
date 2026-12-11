@@ -15,6 +15,7 @@ type
     DiagnosticTab: TTabSheet;
     DiagnosticText: TMemo;
     AnalyzeButton, ExportButton: TButton;
+    NamesActions, PresetActions, DiagnosticActions: TPanel;
     FilesView: TListView;
     PatchReport: TMemo;
     FilesMenu: TPopupMenu;

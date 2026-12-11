@@ -5,6 +5,7 @@ uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, Dialogs, fpjson,
   ExtCtrls, CheckLst, SettingsDocuments, ScenarioStore;
 type
   TGameplayForm = class(TForm)
+    Actions: TPanel;
     Fields: TListView;
     Help: TLabel;
     Filter: TEdit;
@@ -98,7 +99,7 @@ begin
 end;
 destructor TGameplayForm.Destroy;
 begin
-  Fields.Clear;
+  if Fields<>nil then Fields.Clear;
   Docs.Free; Schema.Free;
   inherited Destroy;
 end;

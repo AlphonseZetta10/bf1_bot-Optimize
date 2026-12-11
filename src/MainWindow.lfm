@@ -142,6 +142,22 @@ object LauncherWindow: TLauncherWindow
         Align = alTop
         Height = 40
         BevelOuter = bvNone
+        object OnlineUpdateButton: TButton
+          Left = 260
+          Top = 4
+          Width = 110
+          Height = 30
+          Caption = '检查更新…'
+          OnClick = UpdateClick
+        end
+        object LocalUpdateButton: TButton
+          Left = 380
+          Top = 4
+          Width = 116
+          Height = 30
+          Caption = '本地包更新…'
+          OnClick = UpdateClick
+        end
         object AnalyzeButton: TButton
           Left = 8
           Top = 4

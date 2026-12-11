@@ -11,6 +11,7 @@ type
     Pages: TPageControl;
     OverviewTab, PresetsTab, NamesTab: TTabSheet;
     GameplayButton: TButton;
+    OnlineUpdateButton, LocalUpdateButton: TButton;
     DiagnosticTab: TTabSheet;
     DiagnosticText: TMemo;
     AnalyzeButton, ExportButton: TButton;
@@ -31,6 +32,7 @@ type
     procedure ImportNamesClick(Sender: TObject);
     procedure SaveNamesClick(Sender: TObject);
     procedure ScenarioClick(Sender:TObject);
+    procedure UpdateClick(Sender:TObject);
     procedure DiagnosticsClick(Sender:TObject);
     procedure GameplayClick(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
@@ -52,7 +54,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses DiagnosticExport, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses Process, DiagnosticExport, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -189,6 +191,36 @@ procedure TLauncherWindow.RefreshClick(Sender: TObject);
 begin
   RefreshGame;
   LoadCatalogs;
+end;
+procedure TLauncherWindow.UpdateClick(Sender:TObject);
+var P:TProcess; D:TOpenDialog; Archive,Script:string;
+begin
+  try
+    Script:=ExpandFileName(FRoot+'/tools/InteractiveUpdate.ps1');
+    if not FileExists(FRoot+'/BF1BotSrvLauncher.exe') or not FileExists(Script) then
+      raise Exception.Create('请从解压后的发行包运行更新。源码构建请使用版本控制更新。');
+    Archive:='';
+    if Sender=LocalUpdateButton then begin
+      D:=TOpenDialog.Create(Self);
+      try
+        D.Filter:='启动器发行包 (*.zip)|*.zip';
+        if not D.Execute then Exit;
+        Archive:=D.FileName;
+      finally D.Free end;
+    end;
+    if MessageDlg('启动器更新','关闭启动器并打开更新工具？',mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
+    P:=TProcess.Create(nil);
+    try
+      P.Executable:=SysUtils.GetEnvironmentVariable('SystemRoot')+'\System32\WindowsPowerShell\v1.0\powershell.exe';
+      P.Options:=[poNewConsole]; P.CurrentDirectory:=FRoot;
+      P.Parameters.Add('-NoProfile'); P.Parameters.Add('-ExecutionPolicy'); P.Parameters.Add('RemoteSigned');
+      P.Parameters.Add('-File'); P.Parameters.Add(Script);
+      P.Parameters.Add('-LauncherPid'); P.Parameters.Add(IntToStr(GetCurrentProcessId));
+      if Archive<>'' then begin P.Parameters.Add('-Archive'); P.Parameters.Add(Archive) end;
+      P.Execute;
+    finally P.Free end;
+    Close;
+  except on E:Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.DiagnosticsClick(Sender:TObject);
 var D:TSaveDialog;

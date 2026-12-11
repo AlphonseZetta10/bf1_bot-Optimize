@@ -40,7 +40,7 @@ try {
     $digest = (Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText($checksumTemp,"$digest  $name" + [Environment]::NewLine,$encoding)
     foreach ($pair in @(@($temp,$dest),@($checksumTemp,"$dest.sha256"))) {
-        if ([IO.File]::Exists($pair[1])) { [IO.File]::Replace($pair[0],$pair[1],$null) }
+        if ([IO.File]::Exists($pair[1])) { [IO.File]::Replace($pair[0],$pair[1],[NullString]::Value) }
         else { [IO.File]::Move($pair[0],$pair[1]) }
     }
     Write-Output $dest

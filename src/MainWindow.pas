@@ -109,9 +109,7 @@ begin
       Item := FilesView.Items.Add;
       Item.Caption := Roles[I];
       Item.SubItems.Add(Assets[I]);
-      if Dir = '' then Item.SubItems.Add('待选目录')
-      else if HasGameFile(Dir,Assets[I]) then Item.SubItems.Add('已找到')
-      else Item.SubItems.Add('缺少文件');
+      Item.SubItems.Add(ComponentStatus(Dir,Assets[I]));
     end;
   finally FilesView.Items.EndUpdate end;
   try DescribePatch(Dir, PatchReport.Lines)

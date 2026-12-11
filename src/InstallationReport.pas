@@ -2,15 +2,40 @@ unit InstallationReport;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Classes, SysUtils;
+function ComponentStatus(const Dir,Name:string):string;
 procedure DescribePatch(const Dir: string; Report: TStrings);
 implementation
 uses RegExpr;
+function ComponentStatus(const Dir,Name:string):string;
+var F:TFileStream; Path,Ext:string; Sig,Offset:LongWord; Magic,Machine,Flags:Word;
+begin
+  if Dir='' then Exit('待选目录');
+  Path:=IncludeTrailingPathDelimiter(Dir)+Name;
+  if not FileExists(Path) then Exit('缺少文件');
+  Ext:=LowerCase(ExtractFileExt(Name));
+  try
+    F:=TFileStream.Create(Path,fmOpenRead or fmShareDenyNone);
+    try
+      if F.Size=0 then Exit('空文件');
+      if (Ext<>'.exe') and (Ext<>'.dll') then Exit('已找到');
+      if F.Size<64 then Exit('映像不完整');
+      F.ReadBuffer(Magic,2); F.Position:=$3c; F.ReadBuffer(Offset,4);
+      if (Magic<>$5a4d) or (Offset>F.Size-26) then Exit('映像头无效');
+      F.Position:=Offset; F.ReadBuffer(Sig,4); F.ReadBuffer(Machine,2);
+      F.Position:=Int64(Offset)+22; F.ReadBuffer(Flags,2); F.ReadBuffer(Magic,2);
+      if Sig<>$4550 then Exit('映像头无效');
+      if (Machine<>$8664) or (Magic<>$20b) then Exit('架构不符');
+      if ((Flags and $2000)<>0)<>(Ext='.dll') then Exit('组件类型不符');
+      Result:='已找到 · x64';
+    finally F.Free end;
+  except on E:EStreamError do Result:='暂时无法读取' end;
+end;
 procedure DescribePatch(const Dir: string; Report: TStrings);
 var
   F: TFileStream;
   Lines: TStringList;
-  Header, Counts, Watch: TRegExpr;
-  Path, Line, Body, Session, Summary, Watchdog: string;
+  Header, Counts, Watch, VersionField: TRegExpr;
+  Path, Line, Body, Session, Summary, Watchdog, VersionText: string;
   N, Reverted: Integer;
   Data: RawByteString;
 begin
@@ -21,6 +46,7 @@ begin
     Exit;
   end;
   Lines := TStringList.Create;
+  VersionField:=TRegExpr.Create;
   Header := TRegExpr.Create;
   Counts := TRegExpr.Create;
   Watch := TRegExpr.Create;
@@ -36,6 +62,7 @@ begin
     Header.Expression := '^\[\d\d:\d\d:\d\d\.\d+ pid=(\d+)\]\s*(.*)$';
     Counts.Expression := '^patch summary:\s*ok=(\d+)\s+fail=(\d+)\s+skipped=(\d+)';
     Watch.Expression := '^watchdog end:\s*applied=(\d+)\s+failed=(\d+)\s+total=(\d+)';
+    VersionField.Expression:='(?:^| )version=(v?[0-9]+\.[0-9]+(?:\.[0-9]+)?)(?: |$)';
     Lines.Text := Data;
     Session := '';
     Summary := '';
@@ -45,6 +72,7 @@ begin
       if not Header.Exec(Line) then Continue;
       Body := Header.Match[2];
       if Pos('=== dinput8 proxy attach',Body)=1 then begin
+        VersionText:=''; if VersionField.Exec(Body) then VersionText:=' · '+VersionField.Match[1];
         Session := Header.Match[1]; Summary := ''; Watchdog := ''; Reverted := 0;
       end;
       if (Session='') or (Header.Match[1]<>Session) then Continue;
@@ -55,11 +83,11 @@ begin
       if Pos('REVERTED',Body)>0 then Inc(Reverted);
     end;
     if Session='' then begin Report.Add('日志末尾未找到可识别的代理启动记录。'); Exit end;
-    Report.Add('最近记录的代理会话 PID '+Session);
+    Report.Add('最近记录的代理会话 PID '+Session+VersionText);
     if Summary='' then Summary := '尚无补丁应用汇总';
     Report.Add(Summary);
     if Watchdog<>'' then Report.Add(Watchdog);
     if Reverted>0 then Report.Add(Format('检测到 %d 次补丁被还原。',[Reverted]));
-  finally Watch.Free; Counts.Free; Header.Free; Lines.Free end;
+  finally VersionField.Free; Watch.Free; Counts.Free; Header.Free; Lines.Free end;
 end;
 end.

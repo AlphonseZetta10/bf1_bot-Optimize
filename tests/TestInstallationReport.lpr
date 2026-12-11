@@ -1,11 +1,15 @@
 program TestInstallationReport;
 {$mode objfpc}{$H+}{$codepage utf8}
-uses Classes, SysUtils, LocalFiles, InstallationReport;
+uses LazUTF8,Classes, SysUtils, LocalFiles, InstallationReport;
 var Dir: string; Id: TGUID; Rows: TStringList;
 begin
   CreateGUID(Id); Dir := GetTempDir+GUIDToString(Id); CreateDir(Dir);
   Rows := TStringList.Create;
   try
+    if ComponentStatus(ExtractFileDir(ParamStr(0)),ExtractFileName(ParamStr(0)))<>'已找到 · x64' then Halt(3);
+    WriteBytesAtomic(Dir+'/dinput8.dll','invalid');
+    if ComponentStatus(Dir,'dinput8.dll')<>'映像不完整' then Halt(4);
+    DeleteFile(Dir+'/dinput8.dll');
     DescribePatch(Dir,Rows);
     if Rows.Count<>1 then Halt(1);
     WriteBytesAtomic(Dir+'/bf1bot_patch.log',

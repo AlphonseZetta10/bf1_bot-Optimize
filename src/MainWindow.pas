@@ -17,10 +17,13 @@ type
     PresetInfo: TMemo;
     SearchLabel, NameTotal: TLabel;
     NameList: TListBox;
+    ImportNamesButton, SaveNamesButton: TButton;
     Status: TStatusBar;
     FolderDialog: TSelectDirectoryDialog;
     procedure FilesContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
     procedure RevealFileClick(Sender: TObject);
+    procedure ImportNamesClick(Sender: TObject);
+    procedure SaveNamesClick(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure DetectClick(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
@@ -40,7 +43,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses GameInstallation, Windows, ShlObj, ActiveX;
+uses BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -58,7 +61,9 @@ procedure TLauncherWindow.LoadCatalogs;
 var Preset: TPresetInfo;
 begin
   try
-    ReadNames(FRoot,FNames);
+    if HasGameFile(DirectoryEdit.Text,'bf1bot_names.txt') then
+      ImportNames(GameFile(DirectoryEdit.Text,'bf1bot_names.txt'),FNames)
+    else ReadNames(FRoot,FNames);
     FilterChanged(nil);
     FPresets := ReadPresets(FRoot);
     PresetsList.Clear;
@@ -124,6 +129,7 @@ begin
   if Item = nil then Exit;
   if not HasGameFile(DirectoryEdit.Text, Item.SubItems[0]) then begin
     RefreshGame;
+    LoadCatalogs;
     Status.SimpleText := '文件已不存在，请检查游戏目录。';
     Exit;
   end;
@@ -152,6 +158,7 @@ begin
     RememberGameDirectory(FRoot, Dir);
     DirectoryEdit.Text := Dir;
     RefreshGame;
+    LoadCatalogs;
     Status.SimpleText := '已找到原版游戏目录。';
   except on E: Exception do ShowError(E.Message) end;
 end;
@@ -163,6 +170,7 @@ begin
     RememberGameDirectory(FRoot,FolderDialog.FileName);
     DirectoryEdit.Text := FolderDialog.FileName;
     RefreshGame;
+    LoadCatalogs;
   except on E: Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.RefreshClick(Sender: TObject);
@@ -183,6 +191,30 @@ begin
   I := PresetsList.ItemIndex;
   if (I >= 0) and (I < Length(FPresets)) then PresetInfo.Text := FPresets[I].Description
   else PresetInfo.Clear;
+end;
+procedure TLauncherWindow.ImportNamesClick(Sender: TObject);
+var D: TOpenDialog;
+begin
+  D := TOpenDialog.Create(Self);
+  try
+    D.Filter := '呼号名单 (*.txt)|*.txt|所有文件|*.*';
+    if not D.Execute then Exit;
+    try
+      ImportNames(D.FileName,FNames);
+      SearchEdit.Clear;
+      FilterChanged(nil);
+      Status.SimpleText := '名单已导入，点击「写入游戏」保存。';
+    except on E: Exception do ShowError(E.Message) end;
+  finally D.Free end;
+end;
+procedure TLauncherWindow.SaveNamesClick(Sender: TObject);
+begin
+  try
+    if MessageDlg('写入呼号名单',Format('将 %d 个呼号写入当前游戏目录？',[FNames.Count]),
+      mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
+    SaveNames(DirectoryEdit.Text,FNames);
+    Status.SimpleText := '已保存 bf1bot_names.txt。';
+  except on E: Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.FilterChanged(Sender: TObject);
 var BotName, Query: string;

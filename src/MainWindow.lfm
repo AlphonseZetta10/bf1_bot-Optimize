@@ -124,6 +124,25 @@ object LauncherWindow: TLauncherWindow
         Top = 17
         Caption = '读取中…'
       end
+      object NamesActions: TPanel
+        Align = alBottom
+        Height = 36
+        BevelOuter = bvNone
+        object ImportNamesButton: TButton
+          Left = 12
+          Width = 105
+          Height = 28
+          Caption = '导入名单…'
+          OnClick = ImportNamesClick
+        end
+        object SaveNamesButton: TButton
+          Left = 124
+          Width = 105
+          Height = 28
+          Caption = '写入游戏'
+          OnClick = SaveNamesClick
+        end
+      end
       object NameList: TListBox
         Align = alClient
         BorderSpacing.Top = 50

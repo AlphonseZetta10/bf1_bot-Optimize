@@ -1,7 +1,7 @@
 unit MainWindow;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
-uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, ExtCtrls, Dialogs,
+uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, ExtCtrls, Dialogs, Menus,
   LauncherCore;
 type
   TLauncherWindow = class(TForm)
@@ -11,12 +11,16 @@ type
     Pages: TPageControl;
     OverviewTab, PresetsTab, NamesTab: TTabSheet;
     FilesView: TListView;
+    FilesMenu: TPopupMenu;
+    RevealFileItem: TMenuItem;
     PresetsList: TListBox;
     PresetInfo: TMemo;
     SearchLabel, NameTotal: TLabel;
     NameList: TListBox;
     Status: TStatusBar;
     FolderDialog: TSelectDirectoryDialog;
+    procedure FilesContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
+    procedure RevealFileClick(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure DetectClick(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
@@ -36,7 +40,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses GameInstallation;
+uses GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -96,6 +100,46 @@ begin
   if Dir = '' then Status.SimpleText := '请选择战地 1 游戏目录。'
   else Status.SimpleText := '已刷新当前目录的组件状态。';
 end;
+procedure TLauncherWindow.FilesContextPopup(Sender: TObject; MousePos: TPoint;
+  var Handled: Boolean);
+var Item: TListItem;
+begin
+  if MousePos.X = -1 then Item := FilesView.Selected
+  else Item := FilesView.GetItemAt(MousePos.X, MousePos.Y);
+  Handled := Item = nil;
+  if Handled then Exit;
+  FilesView.Selected := Item;
+  Item.Focused := True;
+  RevealFileItem.Enabled := HasGameFile(DirectoryEdit.Text, Item.SubItems[0]);
+end;
+
+procedure TLauncherWindow.RevealFileClick(Sender: TObject);
+var
+  Item: TListItem;
+  Path: string;
+  Id: LPITEMIDLIST;
+  Res: HRESULT;
+begin
+  Item := FilesView.Selected;
+  if Item = nil then Exit;
+  if not HasGameFile(DirectoryEdit.Text, Item.SubItems[0]) then begin
+    RefreshGame;
+    Status.SimpleText := '文件已不存在，请检查游戏目录。';
+    Exit;
+  end;
+  Path := ExpandFileName(IncludeTrailingPathDelimiter(DirectoryEdit.Text) + Item.SubItems[0]);
+  Id := nil;
+  Res := SHParseDisplayName(PWideChar(UTF8Decode(Path)), nil, Id, 0, nil);
+  if Res >= 0 then begin
+    try
+      Res := SHOpenFolderAndSelectItems(Id, 0, LPPCITEMIDLIST(nil), 0);
+    finally
+      CoTaskMemFree(Id);
+    end;
+  end;
+  if Res < 0 then ShowError(Format('无法在资源管理器中定位文件（错误码 %.8x）。', [Cardinal(Res)]));
+end;
+
 procedure TLauncherWindow.DetectClick(Sender: TObject);
 var Dir: string;
 begin

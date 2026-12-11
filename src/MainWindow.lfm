@@ -79,6 +79,8 @@ object LauncherWindow: TLauncherWindow
             Width = 125
           end>
         ReadOnly = True
+        PopupMenu = FilesMenu
+        OnContextPopup = FilesContextPopup
         RowSelect = True
         ViewStyle = vsReport
         TabOrder = 0
@@ -154,6 +156,14 @@ object LauncherWindow: TLauncherWindow
   end
   object Status: TStatusBar
     SimplePanel = True
+  end
+  object FilesMenu: TPopupMenu
+    Left = 260
+    Top = 390
+    object RevealFileItem: TMenuItem
+      Caption = '打开文件所在位置'
+      OnClick = RevealFileClick
+    end
   end
   object FolderDialog: TSelectDirectoryDialog
     Title = '选择战地 1 游戏目录'

@@ -136,6 +136,36 @@ object LauncherWindow: TLauncherWindow
         TabOrder = 1
       end
     end
+    object DiagnosticTab: TTabSheet
+      Caption = '诊断'
+      object DiagnosticActions: TPanel
+        Align = alTop
+        Height = 40
+        BevelOuter = bvNone
+        object AnalyzeButton: TButton
+          Left = 8
+          Top = 4
+          Width = 94
+          Height = 30
+          Caption = '分析日志'
+          OnClick = DiagnosticsClick
+        end
+        object ExportButton: TButton
+          Left = 115
+          Top = 4
+          Width = 130
+          Height = 30
+          Caption = '导出诊断包…'
+          OnClick = DiagnosticsClick
+        end
+      end
+      object DiagnosticText: TMemo
+        Align = alClient
+        BorderSpacing.Around = 8
+        ScrollBars = ssAutoVertical
+        ReadOnly = True
+      end
+    end
     object NamesTab: TTabSheet
       Caption = '名称库'
       object SearchLabel: TLabel

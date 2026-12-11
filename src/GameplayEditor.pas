@@ -22,7 +22,7 @@ type
   end;
 procedure EditGameplay(const Root, Dir: string; Owner: TComponent; Scenario: PPresetInfo=nil);
 implementation
-uses GameSettings, LazUTF8;
+uses GameSettings, DiagnosticExport, LazUTF8;
 {$R *.lfm}
 procedure TGameplayForm.Populate;
 var I: Integer; S: TJSONObject; R: TListItem; V,LabelText: string;
@@ -113,7 +113,10 @@ begin
       LoadScenario(Root,Scenario^,F.Schema,F.Docs);
       F.Caption:='预设预览 · '+Scenario^.Title;
     end;
-    F.Populate; F.ShowModal;
+    F.Populate;
+    if F.ShowModal=mrOK then begin
+      if Scenario=nil then RecordEvent(Root,leSettings) else RecordEvent(Root,lePreset);
+    end;
   finally F.Free end;
 end;
 end.

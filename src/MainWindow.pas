@@ -11,6 +11,9 @@ type
     Pages: TPageControl;
     OverviewTab, PresetsTab, NamesTab: TTabSheet;
     GameplayButton: TButton;
+    DiagnosticTab: TTabSheet;
+    DiagnosticText: TMemo;
+    AnalyzeButton, ExportButton: TButton;
     FilesView: TListView;
     PatchReport: TMemo;
     FilesMenu: TPopupMenu;
@@ -28,6 +31,7 @@ type
     procedure ImportNamesClick(Sender: TObject);
     procedure SaveNamesClick(Sender: TObject);
     procedure ScenarioClick(Sender:TObject);
+    procedure DiagnosticsClick(Sender:TObject);
     procedure GameplayClick(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure DetectClick(Sender: TObject);
@@ -48,7 +52,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses DiagnosticExport, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -83,6 +87,7 @@ begin
 end;
 procedure TLauncherWindow.ShowError(const Msg: string);
 begin
+  RecordEvent(FRoot,leError);
   Status.SimpleText := Msg;
   MessageDlg('BF1BOT 参数控制台',Msg,mtError,[mbOK],0);
 end;
@@ -185,6 +190,20 @@ begin
   RefreshGame;
   LoadCatalogs;
 end;
+procedure TLauncherWindow.DiagnosticsClick(Sender:TObject);
+var D:TSaveDialog;
+begin
+  try
+    BuildReport(FRoot,DirectoryEdit.Text,DiagnosticText.Lines);
+    if Sender<>ExportButton then Exit;
+    D:=TSaveDialog.Create(Self);
+    try
+      D.Filter:='诊断包 (*.zip)|*.zip'; D.DefaultExt:='zip';
+      D.FileName:='BF1-diagnostics.zip'; D.Options:=[ofOverwritePrompt,ofPathMustExist];
+      if D.Execute then ExportReport(FRoot,DirectoryEdit.Text,D.FileName);
+    finally D.Free end;
+  except on E:Exception do ShowError(E.Message) end;
+end;
 procedure TLauncherWindow.GameplayClick(Sender: TObject);
 begin
   try EditGameplay(FRoot,DirectoryEdit.Text,Self); RefreshGame
@@ -194,6 +213,7 @@ procedure TLauncherWindow.StartClick(Sender: TObject);
 begin
   try
     StartGame(DirectoryEdit.Text);
+    RecordEvent(FRoot,leLaunch);
     Close;
   except on E: Exception do ShowError(E.Message) end;
 end;
@@ -246,6 +266,7 @@ begin
     if MessageDlg('写入呼号名单',Format('将 %d 个呼号写入当前游戏目录？',[FNames.Count]),
       mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
     SaveNames(DirectoryEdit.Text,FNames);
+    RecordEvent(FRoot,leNames);
     Status.SimpleText := '已保存 bf1bot_names.txt。';
   except on E: Exception do ShowError(E.Message) end;
 end;

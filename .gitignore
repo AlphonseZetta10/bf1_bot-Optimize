@@ -13,6 +13,7 @@
 /src/backup/
 
 # Portable launcher settings
+/.bf1bot-events.log
 /user-presets/
 /.lcl-game-directory
 /.lcl-game-directory*.tmp

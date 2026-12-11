@@ -1,6 +1,6 @@
 param(
     [string]$Compiler = 'fpc',
-    [string]$Launcher = (Join-Path $PSScriptRoot '../build/BF1Native.exe')
+    [string]$Launcher = (Join-Path $PSScriptRoot '../build/BF1BotSrvLauncher.exe')
 )
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Launcher).Path

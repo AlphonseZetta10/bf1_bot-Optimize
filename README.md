@@ -6,15 +6,15 @@
 
 ## 使用
 
-打开 `build\BF1Native.exe` 后，启动器优先使用已保存的有效目录，否则读取 EA app、Origin 和 Steam 的安装记录，并在候选目录中检查 `bf1.exe`。Steam 的其他游戏库也会参与检测。可点击「自动检测」重新查找，或用「选择目录」指定其他安装。两种按钮选定的路径都会保存到程序资料根目录的 `.lcl-game-directory`。目录检测只识别本机安装文件，账号授权由游戏平台处理。
+打开 `build\BF1BotSrvLauncher.exe` 后，启动器优先使用已保存的有效目录，否则读取 EA app、Origin 和 Steam 的安装记录，并在候选目录中检查 `bf1.exe`。Steam 的其他游戏库也会参与检测。可点击「自动检测」重新查找，或用「选择目录」指定其他安装。两种按钮选定的路径都会保存到程序资料根目录的 `.lcl-game-directory`。目录检测只识别本机安装文件，账号授权由游戏平台处理。
 
 在「概览」检查原版游戏与离线组件。确认目录内的 `BF1OFFLINE.exe` 可以独立运行后，点击「启动离线游戏」。`--play` 使用相同的目录查找顺序，显式传入的 `--game-dir` 优先。
 
 使用已保存目录或临时指定目录时，可直接运行：
 
 ```powershell
-.\build\BF1Native.exe --play
-.\build\BF1Native.exe --play --game-dir 'D:\Games\Battlefield 1'
+.\build\BF1BotSrvLauncher.exe --play
+.\build\BF1BotSrvLauncher.exe --play --game-dir 'D:\Games\Battlefield 1'
 ```
 
 GUI 和快捷启动共用原生启动逻辑。游戏进程创建后，启动器退出。CLI 退出码 0 表示已提交启动请求，1 表示运行错误（例如目录缺少离线程序或同目录游戏已运行），2 表示参数格式错误。
@@ -25,7 +25,7 @@ GUI 和快捷启动共用原生启动逻辑。游戏进程创建后，启动器�
 
 ```powershell
 lazbuild --widgetset=win32 src/BF1Native.lpi
-.\build\BF1Native.exe
+.\build\BF1BotSrvLauncher.exe
 ```
 
 `win32` 是 Windows 原生控件后端的名称。使用 x86_64 工具链即可生成 64 位 EXE。程序从可执行文件目录或工作目录向上查找 `VERSION` 和 [assets](assets)，也接受 `--root <资料根目录>`。分发时把 EXE、`VERSION` 和 `assets` 放在同一目录。启动器无需 Python 或浏览器运行时。

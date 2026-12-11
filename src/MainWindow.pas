@@ -11,6 +11,7 @@ type
     Pages: TPageControl;
     OverviewTab, PresetsTab, NamesTab: TTabSheet;
     FilesView: TListView;
+    PatchReport: TMemo;
     FilesMenu: TPopupMenu;
     RevealFileItem: TMenuItem;
     PresetsList: TListBox;
@@ -43,7 +44,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -101,6 +102,8 @@ begin
       else Item.SubItems.Add('缺少文件');
     end;
   finally FilesView.Items.EndUpdate end;
+  try DescribePatch(Dir, PatchReport.Lines)
+  except on E: Exception do PatchReport.Text := '暂时无法读取补丁日志。' end;
   StartButton.Enabled := HasGameFile(Dir,'BF1OFFLINE.exe');
   if Dir = '' then Status.SimpleText := '请选择战地 1 游戏目录。'
   else Status.SimpleText := '已刷新当前目录的组件状态。';

@@ -62,6 +62,13 @@ object LauncherWindow: TLauncherWindow
     TabOrder = 1
     object OverviewTab: TTabSheet
       Caption = '概览'
+      object PatchReport: TMemo
+        Align = alBottom
+        Height = 58
+        ReadOnly = True
+        ScrollBars = ssVertical
+        TabStop = False
+      end
       object FilesView: TListView
         Align = alClient
         BorderSpacing.Around = 10

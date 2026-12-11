@@ -3,14 +3,14 @@ $ErrorActionPreference='Stop'
 $caseName='bf1-gui-accept-'+[guid]::NewGuid().ToString('N')
 $parent=[IO.Path]::GetTempPath()
 $case=Join-Path $parent $caseName
-$repo=(Get-Location).Path
+$repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 [void][IO.Directory]::CreateDirectory($case)
 try {
-  Copy-Item -LiteralPath src -Destination (Join-Path $case 'src') -Recurse
+  Copy-Item -LiteralPath (Join-Path $repo 'src') -Destination (Join-Path $case 'src') -Recurse
   $fixtureDir=Join-Path $case 'src'
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'TestNativeForms.lpr') -Destination (Join-Path $fixtureDir 'BF1Native.lpr') -Force
-  Copy-Item -LiteralPath assets -Destination (Join-Path $case 'assets') -Recurse
-  Copy-Item -LiteralPath VERSION -Destination $case
+  Copy-Item -LiteralPath (Join-Path $repo 'assets') -Destination (Join-Path $case 'assets') -Recurse
+  Copy-Item -LiteralPath (Join-Path $repo 'VERSION') -Destination $case
   $game=Join-Path $case 'fixture game'
   [void][IO.Directory]::CreateDirectory($game)
   [IO.File]::WriteAllText((Join-Path $game 'bf1.exe'),'')
@@ -18,7 +18,7 @@ try {
   if ($LASTEXITCODE) { throw 'GUI test build failed' }
   $proc=Start-Process -FilePath (Join-Path $case 'build/BF1BotSrvLauncher.exe') -ArgumentList ('"'+$case+'" "'+$game+'"') -WindowStyle Hidden -PassThru
   if (!$proc.WaitForExit(12000)) { $proc.Kill(); $proc.WaitForExit(); throw 'GUI flow timed out' }
-  if ($proc.ExitCode) { throw "GUI flow failed: $($proc.ExitCode)" }
+  if ($proc.ExitCode) { $message=Get-Content -LiteralPath (Join-Path $case 'gui-error.txt') -ErrorAction SilentlyContinue; throw "GUI flow failed: $($proc.ExitCode) $message" }
   'PASS: native main form -> training-range preset -> edit dialog -> game files -> diagnostic history'
 } finally {
   $actual=(Resolve-Path -LiteralPath $case).Path

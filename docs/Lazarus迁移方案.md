@@ -1,40 +1,37 @@
 # Lazarus 原生化方案
 
-## 当前实现
+## 当前实现与验收范围
 
-**游戏目录识别已完成。** 验收范围为手选、保存和恢复有效目录、EA／Origin 安装记录、Steam 默认及自定义游戏库和原版程序检查。
+本分支面向 Windows x64，版本来自 [VERSION](../VERSION)。游戏目录识别已完成，包括手选与偏好恢复、EA／Origin 安装记录、Steam 默认和自定义库、原版文件检查。高级启动与 Frosty 暂缓，包括资源方案选择与专用启动参数。基础启动沿用游戏目录中已有资源。
 
-本分支以 Windows x64、Free Pascal 和 Lazarus LCL 维护独立的启动器。窗口和快捷启动共用同一份资料和启动函数。构建及分发方式见 [README](../README.md)。历史实现保留在 main；此文档区分当前实现和计划迁移的功能。
-
-| 模块 | 当前入口 | 已实现行为 |
+| 模块 | 已交付行为 | 代码与数据 |
 |---|---|---|
-| 程序入口 | [BF1Native.lpr](../src/BF1Native.lpr) | 分派 GUI 和 --play、处理错误码、从 VERSION 设置标题、启用 LCL 缩放。 |
-| 桌面窗口 | [MainWindow.pas](../src/MainWindow.pas)、[窗体布局](../src/MainWindow.lfm) | 原生目录选择器、组件状态、预设说明、名称搜索、启动操作。 |
-| 运行与资料 | [LauncherCore.pas](../src/LauncherCore.pas) | 定位资料根目录、原子替换便携目录偏好、读取资料、检查同一路径的现有进程，直接创建游戏进程。 |
-| 数据 | [assets](../assets) | 保留新界面使用的六个预设名称与说明、64 个备用名称。选择预设可查看说明。 |
+| 安装与启动 | 检测并保存本地安装目录，GUI／CLI 使用同一启动入口，校验同路径进程和工作目录 | [GameInstallation](../src/GameInstallation.pas)、[LauncherCore](../src/LauncherCore.pas) |
+| 概览与组件状态 | 显示组件缺失、空文件、EXE／DLL 架构及类型。最近一段代理会话单独报告 PID、版本、应用、跳过、失败与还原；这些记录描述历史运行 | [InstallationReport](../src/InstallationReport.pas) |
+| 玩法编辑 | 按字段或说明搜索，编辑对局、标记、AI、载具和性能参数。中文目录包含 150 个武器与 38 个道具／手雷 ID，也可输入自定义 ID | [GameplayEditor](../src/GameplayEditor.pas)、[字段定义](../assets/settings.json) |
+| 开局预设 | 六套完整场景载入独立草稿，预览后保存。个人场景可从已部署配置或草稿创建、载入及删除。恢复原版场景优先读取旧版最早的有效备份 | [ScenarioStore](../src/ScenarioStore.pas)、[场景](../assets/presets.json)、[固定规则表](../assets/profiles) |
+| 名称库 | 浏览、搜索、导入 UTF-8／GBK、校验、去重并写回当前游戏目录的呼号名单 | [BotNames](../src/BotNames.pas) |
+| 诊断 | 从补丁会话、对局遥测和操作记录提取摘要，导出脱敏 ZIP。报告按事件计数，保留的会话与文件范围显示在界面中 | [DiagnosticExport](../src/DiagnosticExport.pas) |
+| 更新与发行 | 本地包核验、在线检查与安装、文件占用回滚和中断恢复。发行脚本生成限定内容的 ZIP、逐文件清单和旁置 SHA-256 | [发布工具](../tools)、[升级验收](../tests/Test-Release.ps1) |
 
-启动时在短时互斥区内检查目标进程，给子进程设置游戏工作目录并请求 Windows 启动 BF1OFFLINE.exe。成功即释放句柄、退出助手。原生启动使用游戏目录内现有配置和默认资源；需要额外资源方案的游戏安装应在对应启动入口运行。0.6.1 的职责是启动已部署的游戏和浏览资料。配置部署、回滚、自定义 Frosty 方案、更新和实机许可处理均在当前功能范围之外。
-
-**高级启动与 Frosty 暂缓。** 本轮继续使用基础启动，资源方案发现与选择、Frosty 参数及依赖高级启动参数的功能留待后续。
+配置的直接消费者仍是已安装的原版离线模组和相容的补丁。启动器负责管理文本文件与固定场景资料。可执行代理、MSK 模组本体、动态规则编译、安装卸载原版模组与 Frosty 资源不在此次交付中。新版启动器使用 Windows PowerShell 进行更新，日常使用无需 Python 或浏览器。
 
 ## 库的对应关系
 
-下表记录原技术选项、对应的原生接口和迁移状态，供后续新增模块时参考。
-
-| 原技术 | Lazarus / FPC / Windows 接口 | 交付边界 |
+| 原技术或职责 | 当前实现 | 数据与失败处理 |
 |---|---|---|
-| HTML/CSS、DOM、浏览器窗口 | Forms、Controls、StdCtrls、ComCtrls、Dialogs | 已用标准标题栏、标签页、列表、编辑框、状态栏及目录选择器实现。 |
-| HTTP 路由、fetch、UI 状态轮询 | 有类型的 Pascal 函数和窗体事件 | 当前三个页面在本进程内读数据。耗时部署等未来用例宜用 TThread 和 Queue 更新 UI。 |
-| Python 子进程、PowerShell 启动助手 | Process.TProcess、Windows 互斥体、JwaTlHelp32、QueryFullProcessImageNameW | 已实现直接启动、工作目录、并发请求与重复进程检查；程序启动成功并不等于游戏已进地图。 |
-| pathlib、目录探测、tempfile | SysUtils、Classes.TStringList/TFileStream、MoveFileExW | 已实现显式目录选择、便携偏好、临时写入及替换。[GameInstallation.pas](../src/GameInstallation.pas) 读取 EA／Origin 和 Steam 安装记录及 Steam 库清单，并检查候选目录中的 `bf1.exe`。 |
-| JSON、记录、列表 | fpjson、jsonparser、record、动态数组 | 已用于预设目录。计划中的设置模型须分别表示未设置、false 和 0，保留未知字段。 |
-| 名称文本与过滤 | TStringList、TListBox | 已支持随包名单浏览、搜索和计数。用户导入、校验、去重及写回属于后续编辑功能。 |
-| configparser、私有 INI 解析 | IniFiles 或带字节保留的 GameDocument | 对自有 INI 可使用 TIniFile；对游戏配置需保留 BOM、UTF-16 的字节序、行尾、注释和未知字节。 |
-| zipfile、hashlib | Zipper.TUnZipper、Windows CNG SHA-256、TFileStream | 拟用于归档检查、逐文件校验和回滚。先校验再写入目标。 |
-| urllib、镜像、TLS | WinHTTP、URIParser、后台线程 | 拟用于更新服务；保留证书检查、超时、通道和可信摘要。 |
-| struct、二进制格式 | TStream、固定宽度整数、显式字节序 | 拟用于合法资源格式的只读检查。 |
-| logging、deque、contextvars、统计 | 有界队列、DateUtils、Math、自有操作上下文与日志轮转 | 拟用于脱敏诊断，按启动、部署和游戏错误区分来源。 |
-| unittest、网页端测试 | 原生 CLI 夹具、FPCUnit、Windows 窗口检查 | 已有独立的 [启动冒烟测试](../tests/smoke.ps1)。后续增加配置往返、失败回滚和 HiDPI 验收。 |
+| 浏览器 DOM、HTTP 路由与前端状态 | Lazarus LCL Forms、StdCtrls、ComCtrls、CheckLst、Dialogs | 窗体直接操作内存草稿，取消预览不会应用配置。 |
+| Python 配置模型、JSON 预设 | FPC fpjson、jsonparser、GameSettings | 类型、范围、原版默认值、目录 ID 和字段描述取自 settings.json。 |
+| 配置文件解析和定向回写 | [SettingsDocuments](../src/SettingsDocuments.pas)、[LocalFiles](../src/LocalFiles.pas) | 保留行尾、注释和独立的账号段落；UTF-16 保留字节序。提交前检查外部修改，写入失败时回退同批已替换的文件。 |
+| 目录探测与进程控制 | Windows 注册表、RegExpr、TProcess、互斥体与进程快照 | 命令行显式路径优先，保存位置失效时进行探测。 |
+| 名单解析与文本搜索 | TStringList、LazUTF8、Windows 编码转换 | 单个呼号上限为 23 个 UTF-8 字节，去重后最多 255 个。 |
+| 日志匹配与 ZIP 导出 | RegExpr、TFileStream、TZipper | 限量读取日志；报告仅保留允许的字段和聚合结果。 |
+| HTTP、压缩归档与摘要 | Windows PowerShell、.NET ZipArchive、SHA-256 | 在线更新使用本项目的 Release 元数据，核对归档、产品、版本、条目与内部清单后写入。 |
+| 单元与集成测试 | FPC 夹具、LCL 窗体测试与 PowerShell 发行测试 | 验收命令见 [贡献指南](../CONTRIBUTING.md)。完整对局与双屏 HiDPI 需要另外进行实机验证。 |
+
+## 初版规划留档
+
+以下保留初版设想，用于与后续扩展比较。当前实现、命名和交付状态以上述表格为准。
 
 ## 目标模块与依赖
 

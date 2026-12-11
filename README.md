@@ -32,7 +32,7 @@ lazbuild --widgetset=win32 src/BF1Native.lpi
 .\build\BF1BotSrvLauncher.exe
 ```
 
-`win32` 是 Windows 原生控件后端的名称。使用 x86_64 工具链即可生成 64 位 EXE。程序从可执行文件目录或工作目录向上查找 `VERSION` 和 [assets](assets)，也接受 `--root <资料根目录>`。分发时把 EXE、`VERSION` 和 `assets` 放在同一目录。启动器无需 Python 或浏览器运行时。
+`win32` 是 Windows 原生控件后端的名称。使用 x86_64 工具链即可生成 64 位 EXE。程序从可执行文件目录或工作目录向上查找 `VERSION` 和 [assets](assets)，也接受 `--root <资料根目录>`。分发时使用 `tools/Build-Release.ps1` 生成的 ZIP，解压后保留 EXE、`VERSION`、`assets` 和 `tools` 的相对位置。启动器无需 Python 或浏览器运行时。
 
 ## 诊断与更新
 

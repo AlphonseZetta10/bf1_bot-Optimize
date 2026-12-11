@@ -237,7 +237,7 @@ begin
 end;
 procedure TLauncherWindow.GameplayClick(Sender: TObject);
 begin
-  try EditGameplay(FRoot,DirectoryEdit.Text,Self); RefreshGame
+  try EditGameplay(FRoot,DirectoryEdit.Text,Self); RefreshGame; LoadCatalogs
   except on E: Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.StartClick(Sender: TObject);
@@ -260,7 +260,7 @@ begin
     end else begin
       if (I<0) or (I>=Length(FPresets)) then Exit;
       if Sender=LoadPresetButton then begin
-        EditGameplay(FRoot,DirectoryEdit.Text,Self,@FPresets[I]); RefreshGame; Exit;
+        EditGameplay(FRoot,DirectoryEdit.Text,Self,@FPresets[I]); RefreshGame; LoadCatalogs; Exit;
       end;
       if MessageDlg('删除个人预设',FPresets[I].Title,mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
       DeletePersonal(FRoot,FPresets[I]);

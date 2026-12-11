@@ -6,6 +6,7 @@ uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, Dialogs, fpjson,
 type
   TGameplayForm = class(TForm)
     Actions: TPanel;
+    SaveDraftButton:TButton;
     Fields: TListView;
     Help: TLabel;
     Filter: TEdit;
@@ -13,8 +14,10 @@ type
     procedure FilterChange(Sender: TObject);
     procedure FieldSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
     procedure EditClick(Sender: TObject);
+    procedure SaveDraftClick(Sender:TObject);
     procedure SaveClick(Sender: TObject);
   private
+    RootDir:string;
     Schema: TJSONArray;
     Docs: TSettingsFiles;
     procedure Populate;
@@ -92,6 +95,16 @@ begin
     Fields.Selected.SubItems[1]:=NormalizeValue(S,V);
   except on E: Exception do MessageDlg('参数无效',E.Message,mtError,[mbOK],0) end;
 end;
+procedure TGameplayForm.SaveDraftClick(Sender:TObject);
+var Title:string;
+begin
+  Title:='';
+  if not InputQuery('保存当前草稿','个人预设名称',Title) then Exit;
+  try
+    SavePersonalDraft(RootDir,Title,Schema,Docs);
+    Help.Caption:='草稿已保存为个人预设。';
+  except on E:Exception do MessageDlg('保存预设',E.Message,mtError,[mbOK],0) end;
+end;
 procedure TGameplayForm.SaveClick(Sender: TObject);
 begin
   try ValidateClasses(Docs); Docs.Commit; ModalResult:=mrOK
@@ -108,6 +121,7 @@ var F: TGameplayForm;
 begin
   F:=TGameplayForm.Create(Owner);
   try
+    F.RootDir:=Root;
     F.Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
     F.Docs:=TSettingsFiles.Create(Dir);
     PrepareOriginal(F.Schema,F.Docs);

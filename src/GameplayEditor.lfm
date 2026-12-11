@@ -37,6 +37,13 @@ object GameplayForm: TGameplayForm
       Caption = '保存到游戏'
       OnClick = SaveClick
     end
+    object SaveDraftButton: TButton
+      Left = 336
+      Width = 130
+      Height = 30
+      Caption = '另存个人预设…'
+      OnClick = SaveDraftClick
+    end
     object CancelButton: TButton
       Left = 244
       Width = 80

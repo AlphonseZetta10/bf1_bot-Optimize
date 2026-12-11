@@ -11,6 +11,7 @@ type
   TPresetList=array of TPresetInfo;
 function ReadPresets(const Root:string):TPresetList;
 procedure LoadScenario(const Root:string; const P:TPresetInfo; Schema:TJSONArray; Docs:TSettingsFiles);
+procedure SavePersonalDraft(const Root,Title:string; Schema:TJSONArray; Docs:TSettingsFiles);
 procedure PrepareOriginal(Schema:TJSONArray; Docs:TSettingsFiles);
 procedure SavePersonal(const Root,Dir,Title:string);
 procedure DeletePersonal(const Root:string; const P:TPresetInfo);
@@ -158,13 +159,13 @@ begin
     ValidateClasses(Docs);
   finally Defaults.Free; O.Free end;
 end;
-procedure SavePersonal(const Root,Dir,Title:string);
-var Docs:TSettingsFiles; Schema:TJSONArray; O:TJSONObject; Id:TGUID; Known,Table:string;
+procedure SavePersonalDraft(const Root,Title:string; Schema:TJSONArray; Docs:TSettingsFiles);
+var O:TJSONObject; Id:TGUID; Known,Table:string;
 begin
   if (Trim(Title)='') or (Length(Title)>180) then raise Exception.Create('请输入简短的预设名。');
-  Docs:=TSettingsFiles.Create(Dir); O:=TJSONObject.Create; Schema:=nil;
+  ValidateClasses(Docs);
+  O:=TJSONObject.Create;
   try
-    Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
     O.Add('name',Trim(Title)); O.Add('description','个人预设');
     O.Add('values',Capture(Schema,Docs)); Table:='';
     for Known in Builtins do if SameBytes(Docs.Text(sfTable),ReadBytes(Root+'/assets/profiles/'+Known+'.txt')) then begin
@@ -173,7 +174,16 @@ begin
     O.Add('table',Table);
     if not ForceDirectories(UserDir(Root)) then raise Exception.Create('无法创建个人预设目录。');
     CreateGUID(Id); WriteBytesAtomic(UserFile(Root,GUIDToString(Id)),O.FormatJSON);
-  finally Schema.Free; O.Free; Docs.Free end;
+  finally O.Free end;
+end;
+procedure SavePersonal(const Root,Dir,Title:string);
+var Docs:TSettingsFiles; Schema:TJSONArray;
+begin
+  Docs:=TSettingsFiles.Create(Dir); Schema:=nil;
+  try
+    Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
+    SavePersonalDraft(Root,Title,Schema,Docs);
+  finally Schema.Free; Docs.Free end;
 end;
 procedure DeletePersonal(const Root:string; const P:TPresetInfo);
 begin

@@ -27,7 +27,7 @@ begin
       if not SameBytes(ReadBytes(Dir+'/bf1bot_patches.txt'),ReadBytes(Dir+'/assets/profiles/'+P.Id+'.txt')) then Halt(3);
       if P.Id='training_range' then begin
         if not FindValue(Docs.Text(sfTweaks),'rules','player_damage_taken_percent',V) or (V<>'25') then Halt(4);
-        SavePersonal(Dir,Dir,'训练快照');
+        SavePersonalDraft(Dir,'训练快照',S,Docs);
       end;
     end;
     if not FindValue(Docs.Text(sfGame),'Bots','AimErrorPercent',V) or (V<>'65') then Halt(5);

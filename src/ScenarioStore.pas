@@ -11,10 +11,11 @@ type
   TPresetList=array of TPresetInfo;
 function ReadPresets(const Root:string):TPresetList;
 procedure LoadScenario(const Root:string; const P:TPresetInfo; Schema:TJSONArray; Docs:TSettingsFiles);
+procedure PrepareOriginal(Schema:TJSONArray; Docs:TSettingsFiles);
 procedure SavePersonal(const Root,Dir,Title:string);
 procedure DeletePersonal(const Root:string; const P:TPresetInfo);
 implementation
-uses GameSettings,LocalFiles,jsonparser;
+uses GameSettings,LocalFiles,jsonparser,RegExpr;
 const Builtins:array[0..5] of string=('v34_default','vanilla_conservative','no_mortar_infantry',
   'intense_battlefield','training_range','stock_gameplay');
 function UserDir(const Root:string):string;
@@ -57,19 +58,72 @@ begin
     raise Exception.Create('未找到预设。');
   finally A.Free end;
 end;
-function Capture(Schema:TJSONArray; Docs:TSettingsFiles; GameOnly:Boolean):TJSONObject;
+function Capture(Schema:TJSONArray; Docs:TSettingsFiles):TJSONObject;
 var I:Integer; S:TJSONObject; V:string;
 begin
   Result:=TJSONObject.Create;
   try
     for I:=0 to Schema.Count-1 do begin
       S:=Schema.Objects[I];
-      if GameOnly and (SettingFile(S)<>sfGame) then Continue;
       if ReadSetting(Docs,S,V) then Result.Add(S.Strings['id'],NormalizeValue(S,V))
-      else if not GameOnly and (S.Find('default').JSONType<>jtNull) then
+      else if (S.Find('default').JSONType<>jtNull) then
         Result.Add(S.Strings['id'],DefaultValue(S));
     end;
   except Result.Free; raise end;
+end;
+function ReadEarliestBackup(const Dir:string; out Original:RawByteString):Boolean;
+var Root,Path,Id:string; Entries:TStringList; S:TSearchRec; Matcher:TRegExpr;
+  Manifest:TJSONObject; Files,Absent:TJSONArray; I:Integer;
+  function Listed(A:TJSONArray):Boolean;
+  var J:Integer;
+  begin
+    if A<>nil then for J:=0 to A.Count-1 do if A.Strings[J]='config.txt' then Exit(True);
+    Result:=False;
+  end;
+begin
+  Result:=False; Original:='';
+  Root:=IncludeTrailingPathDelimiter(Dir)+'.bf1bot_gui_backups/';
+  Entries:=TStringList.Create; Matcher:=TRegExpr.Create;
+  try
+    Matcher.Expression:='^\d{8}_\d{6}(_\d{3,})?$';
+    if FindFirst(Root+'*',faDirectory,S)=0 then try
+      repeat
+        if ((S.Attr and faDirectory)<>0) and Matcher.Exec(S.Name) then Entries.Add(S.Name);
+      until FindNext(S)<>0;
+    finally FindClose(S) end;
+    Entries.Sort;
+    for I:=0 to Entries.Count-1 do begin
+      Id:=Entries[I];
+      if not FileExists(Root+Id+'/manifest.json') then Continue;
+      Manifest:=LoadJSON(Root+Id+'/manifest.json') as TJSONObject;
+      try
+        Files:=Manifest.Find('files',jtArray) as TJSONArray;
+        Absent:=Manifest.Find('absent',jtArray) as TJSONArray;
+        if Listed(Absent) then Exit(True);
+        if not Listed(Files) then Continue;
+        if Manifest.Get('config_bak',False) then Path:=IncludeTrailingPathDelimiter(Dir)+'config.txt.'+Id+'.bak'
+        else Path:=Root+Id+'/config.txt';
+        Original:=ReadSettingsText(Path);
+        Exit(True);
+      finally Manifest.Free end;
+    end;
+  finally Matcher.Free; Entries.Free end;
+end;
+
+procedure PrepareOriginal(Schema:TJSONArray; Docs:TSettingsFiles);
+var Original,V:RawByteString; Snapshot,S:TJSONObject; I:Integer;
+begin
+  if Docs.Text(sfOriginal)<>'' then Exit;
+  if not ReadEarliestBackup(Docs.Directory,Original) then Original:=Docs.Text(sfGame);
+  Snapshot:=TJSONObject.Create;
+  try
+    for I:=0 to Schema.Count-1 do begin
+      S:=Schema.Objects[I];
+      if (SettingFile(S)=sfGame) and FindValue(Original,S.Strings['section'],S.Strings['key'],V) then
+        Snapshot.Add(S.Strings['id'],NormalizeValue(S,V));
+    end;
+    Docs.SetText(sfOriginal,Snapshot.AsJSON);
+  finally Snapshot.Free end;
 end;
 procedure LoadScenario(const Root:string; const P:TPresetInfo; Schema:TJSONArray; Docs:TSettingsFiles);
 var O,Defaults,Values:TJSONObject; K:TSettingsFile; Text:RawByteString;
@@ -86,11 +140,8 @@ begin
       if not Matched then raise Exception.Create('预设规则表标识无效。');
       Docs.SetText(sfTable,ReadBytes(Root+'/assets/profiles/'+Table+'.txt'));
     end;
-    Text:=Docs.Text(sfOriginal);
-    if Text='' then begin
-      Defaults:=Capture(Schema,Docs,True);
-      Docs.SetText(sfOriginal,Defaults.AsJSON);
-    end else Defaults:=GetJSON(Text) as TJSONObject;
+    PrepareOriginal(Schema,Docs);
+    Defaults:=GetJSON(Docs.Text(sfOriginal)) as TJSONObject;
     for I:=0 to Schema.Count-1 do begin
       S:=Schema.Objects[I]; K:=SettingFile(S);
       V:=Values.Find(S.Strings['id']);
@@ -115,7 +166,7 @@ begin
   try
     Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
     O.Add('name',Trim(Title)); O.Add('description','个人预设');
-    O.Add('values',Capture(Schema,Docs,False)); Table:='';
+    O.Add('values',Capture(Schema,Docs)); Table:='';
     for Known in Builtins do if SameBytes(Docs.Text(sfTable),ReadBytes(Root+'/assets/profiles/'+Known+'.txt')) then begin
       Table:=Known; Break;
     end;

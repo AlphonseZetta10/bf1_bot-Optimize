@@ -14,6 +14,9 @@ begin
   WriteBytesAtomic(Dir+'/bf1.exe','');
   Before:='[Private]'+#10+'opaque=keep'+#10+'[Bots]'+#10+'AimErrorPercent=77'+#10;
   WriteBytesAtomic(Dir+'/config.txt',Before);
+  ForceDirectories(Dir+'/.bf1bot_gui_backups/20240101_170000');
+  WriteBytesAtomic(Dir+'/.bf1bot_gui_backups/20240101_170000/manifest.json','{"files":["config.txt"],"absent":[],"config_bak":true}');
+  WriteBytesAtomic(Dir+'/config.txt.20240101_170000.bak','[Bots]'+#10+'AimErrorPercent=65'+#10+'[Private]'+#10+'opaque=never_copy');
   S:=LoadJSON(Dir+'/assets/settings.json') as TJSONArray;
   Docs:=TSettingsFiles.Create(Dir);
   try
@@ -27,7 +30,8 @@ begin
         SavePersonal(Dir,Dir,'训练快照');
       end;
     end;
-    if not FindValue(Docs.Text(sfGame),'Bots','AimErrorPercent',V) or (V<>'77') then Halt(5);
+    if not FindValue(Docs.Text(sfGame),'Bots','AimErrorPercent',V) or (V<>'65') then Halt(5);
+    if Pos('never_copy',Docs.Text(sfOriginal))>0 then Halt(8);
     List:=ReadPresets(Dir);
     if Length(List)<>7 then Halt(6);
     P:=List[6]; LoadScenario(Dir,P,S,Docs); Docs.Commit;
@@ -35,6 +39,9 @@ begin
     DeletePersonal(Dir,P);
   finally
     S.Free; Docs.Free;
+    DeleteFile(Dir+'/config.txt.20240101_170000.bak');
+    DeleteFile(Dir+'/.bf1bot_gui_backups/20240101_170000/manifest.json');
+    RemoveDir(Dir+'/.bf1bot_gui_backups/20240101_170000'); RemoveDir(Dir+'/.bf1bot_gui_backups');
     for I:=0 to 5 do DeleteFile(Dir+'/assets/profiles/'+List[I].Id+'.txt');
     for Path in ['assets/settings.json','assets/presets.json','bf1.exe','config.txt',
       'bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini','.bf1bot-original-settings.json'] do

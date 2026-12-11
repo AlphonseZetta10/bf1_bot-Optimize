@@ -110,6 +110,7 @@ begin
   try
     F.Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
     F.Docs:=TSettingsFiles.Create(Dir);
+    PrepareOriginal(F.Schema,F.Docs);
     if Scenario<>nil then begin
       LoadScenario(Root,Scenario^,F.Schema,F.Docs);
       F.Caption:='预设预览 · '+Scenario^.Title;

@@ -13,11 +13,13 @@ type
     function FilePath(K: TSettingsFile): string;
     procedure Load(K: TSettingsFile);
   public
+    property Directory:string read FDir;
     constructor Create(const Dir: string);
     function Text(K: TSettingsFile): RawByteString;
     procedure SetText(K: TSettingsFile; const Value: RawByteString);
     procedure Commit;
   end;
+function ReadSettingsText(const Path:string):RawByteString;
 function FindValue(const Text, Section, Key: RawByteString; out Value: RawByteString): Boolean;
 procedure SetValue(var Text: RawByteString; const Section, Key, Value: RawByteString; Remove: Boolean=False);
 implementation
@@ -52,6 +54,8 @@ begin
   if UTF8Decode(Data)<>W then raise Exception.Create('UTF-16 配置无法无损转换。');
   Result:=2+Ord(Big);
 end;
+function ReadSettingsText(const Path:string):RawByteString;
+begin Result:=ReadBytes(Path); Decode(Result) end;
 function Encode(const Text: RawByteString; Codec: Byte): RawByteString;
 begin
   case Codec of

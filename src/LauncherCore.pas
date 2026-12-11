@@ -16,7 +16,7 @@ procedure StartGame(const Dir: string);
 procedure ReadNames(const Root: string; Names: TStrings);
 function ReadPresets(const Root: string): TPresetList;
 implementation
-uses Windows, JwaTlHelp32, FPJSON, JSONParser, LazUTF8;
+uses Windows, JwaTlHelp32, FPJSON, JSONParser, LazUTF8, GameInstallation;
 
 function IsRoot(const Dir: string): Boolean;
 begin
@@ -69,8 +69,10 @@ end;
 
 function LoadGameDirectory(const Root: string): string;
 begin
-  if FileExists(NativePreference(Root)) then Result := ReadFirstLine(NativePreference(Root))
-  else Result := '';
+  Result := '';
+  if FileExists(NativePreference(Root)) then Result := ReadFirstLine(NativePreference(Root));
+  if not (HasGameFile(Result, 'bf1.exe') or HasGameFile(Result, 'BF1OFFLINE.exe')) then
+    Result := FindInstalledGame;
 end;
 
 function HasGameFile(const Dir, Name: string): Boolean;

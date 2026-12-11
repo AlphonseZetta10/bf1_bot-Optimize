@@ -15,6 +15,15 @@ function CheckExit([string]$Arguments, [int]$Expected) {
     if ($p.ExitCode -ne $Expected) { throw "Expected $Expected, got $($p.ExitCode)" }
 }
 try {
+    $testSource = Join-Path $PSScriptRoot 'TestSteamInstallation.lpr'
+    & $Compiler "-Fu$root/src" "-FE$case" "-FU$case" $testSource | Out-Host
+    if ($LASTEXITCODE) { throw 'Could not build Steam detection test' }
+    Push-Location -LiteralPath $case
+    try {
+        & (Join-Path $case 'TestSteamInstallation.exe')
+        if ($LASTEXITCODE) { throw 'Steam detection test failed' }
+    } finally { Pop-Location }
+    'PASS: Steam default and external libraries, original executable and offline-only folders'
     $fixture = Join-Path $case 'BF1OFFLINE.lpr'
     [IO.File]::WriteAllText($fixture, @'
 program BF1OFFLINE;

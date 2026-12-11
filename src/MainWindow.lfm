@@ -25,11 +25,21 @@ object LauncherWindow: TLauncherWindow
     object DirectoryEdit: TEdit
       Left = 12
       Top = 8
-      Width = 549
+      Width = 440
       Height = 26
       Anchors = [akTop, akLeft, akRight]
       ReadOnly = True
       TabOrder = 0
+    end
+    object DetectButton: TButton
+      Left = 462
+      Top = 6
+      Width = 100
+      Height = 28
+      Anchors = [akTop, akRight]
+      Caption = '自动检测'
+      OnClick = DetectClick
+      TabOrder = 1
     end
     object BrowseButton: TButton
       Left = 572
@@ -39,7 +49,7 @@ object LauncherWindow: TLauncherWindow
       Anchors = [akTop, akRight]
       Caption = '选择目录…'
       OnClick = BrowseClick
-      TabOrder = 1
+      TabOrder = 2
     end
   end
   object Pages: TPageControl

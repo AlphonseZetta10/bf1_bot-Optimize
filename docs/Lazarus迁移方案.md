@@ -22,7 +22,7 @@
 | HTML/CSS、DOM、浏览器窗口 | Forms、Controls、StdCtrls、ComCtrls、Dialogs | 已用标准标题栏、标签页、列表、编辑框、状态栏及目录选择器实现。 |
 | HTTP 路由、fetch、UI 状态轮询 | 有类型的 Pascal 函数和窗体事件 | 当前三个页面在本进程内读数据。耗时部署等未来用例宜用 TThread 和 Queue 更新 UI。 |
 | Python 子进程、PowerShell 启动助手 | Process.TProcess、Windows 互斥体、JwaTlHelp32、QueryFullProcessImageNameW | 已实现直接启动、工作目录、并发请求与重复进程检查；程序启动成功并不等于游戏已进地图。 |
-| pathlib、目录探测、tempfile | SysUtils、Classes.TStringList/TFileStream、MoveFileExW | 已实现显式目录选择、便携偏好、临时写入及替换。注册表及 Steam 库自动发现可在后续加到 ProjectPaths。 |
+| pathlib、目录探测、tempfile | SysUtils、Classes.TStringList/TFileStream、MoveFileExW | 已实现显式目录选择、便携偏好、临时写入及替换。[GameInstallation.pas](../src/GameInstallation.pas) 读取 EA／Origin 和 Steam 安装记录及 Steam 库清单，并检查候选目录中的 `bf1.exe`。 |
 | JSON、记录、列表 | fpjson、jsonparser、record、动态数组 | 已用于预设目录。计划中的设置模型须分别表示未设置、false 和 0，保留未知字段。 |
 | 名称文本与过滤 | TStringList、TListBox | 已支持随包名单浏览、搜索和计数。用户导入、校验、去重及写回属于后续编辑功能。 |
 | configparser、私有 INI 解析 | IniFiles 或带字节保留的 GameDocument | 对自有 INI 可使用 TIniFile；对游戏配置需保留 BOM、UTF-16 的字节序、行尾、注释和未知字节。 |

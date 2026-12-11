@@ -29,11 +29,7 @@ begin
     Application.Initialize;
     Application.Title := Format('BF1BOT 参数控制台 %s',[ReadVersion(Root)]);
     Application.CreateForm(TLauncherWindow,LauncherWindow);
-    LauncherWindow.OpenProject(Root);
-    if GameDir <> '' then begin
-      LauncherWindow.DirectoryEdit.Text := GameDir;
-      LauncherWindow.RefreshClick(nil);
-    end;
+    LauncherWindow.OpenProject(Root, GameDir);
     Application.Run;
   except
     on E: Exception do begin

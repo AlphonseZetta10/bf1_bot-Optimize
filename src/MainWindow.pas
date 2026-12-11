@@ -7,7 +7,7 @@ type
   TLauncherWindow = class(TForm)
     DirectoryBox: TGroupBox;
     DirectoryEdit, SearchEdit: TEdit;
-    BrowseButton, StartButton, RefreshButton: TButton;
+    BrowseButton, DetectButton, StartButton, RefreshButton: TButton;
     Pages: TPageControl;
     OverviewTab, PresetsTab, NamesTab: TTabSheet;
     FilesView: TListView;
@@ -18,6 +18,7 @@ type
     Status: TStatusBar;
     FolderDialog: TSelectDirectoryDialog;
     procedure FormDestroy(Sender: TObject);
+    procedure DetectClick(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
     procedure RefreshClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
@@ -31,17 +32,20 @@ type
     procedure LoadCatalogs;
     procedure ShowError(const Msg: string);
   public
-    procedure OpenProject(const Root: string);
+    procedure OpenProject(const Root, ExplicitGameDir: string);
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
+uses GameInstallation;
 {$R *.lfm}
-procedure TLauncherWindow.OpenProject(const Root: string);
+procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
   FRoot := Root;
   Caption := Application.Title;
   FNames := TStringList.Create;
-  try DirectoryEdit.Text := LoadGameDirectory(Root);
+  try
+    if ExplicitGameDir <> '' then DirectoryEdit.Text := ExplicitGameDir
+    else DirectoryEdit.Text := LoadGameDirectory(Root);
   except on E: Exception do ShowError(E.Message) end;
   RefreshGame;
   LoadCatalogs;
@@ -69,10 +73,10 @@ begin
   MessageDlg('BF1BOT 参数控制台',Msg,mtError,[mbOK],0);
 end;
 procedure TLauncherWindow.RefreshGame;
-const Assets: array[0..5] of string =
-  ('BF1OFFLINE.exe','bf1bot.dll','dinput8.dll','bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini');
-  Roles: array[0..5] of string =
-  ('离线启动程序','上游人机模组','补丁加载器','行为补丁表','玩法参数','标记设置');
+const Assets: array[0..6] of string =
+  ('bf1.exe','BF1OFFLINE.exe','bf1bot.dll','dinput8.dll','bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini');
+  Roles: array[0..6] of string =
+  ('原版游戏','离线启动程序','上游人机模组','补丁加载器','行为补丁表','玩法参数','标记设置');
 var I: Integer; Item: TListItem; Dir: string;
 begin
   Dir := DirectoryEdit.Text;
@@ -91,6 +95,21 @@ begin
   StartButton.Enabled := HasGameFile(Dir,'BF1OFFLINE.exe');
   if Dir = '' then Status.SimpleText := '请选择战地 1 游戏目录。'
   else Status.SimpleText := '已刷新当前目录的组件状态。';
+end;
+procedure TLauncherWindow.DetectClick(Sender: TObject);
+var Dir: string;
+begin
+  try
+    Dir := FindInstalledGame;
+    if Dir = '' then begin
+      Status.SimpleText := '未找到原版游戏，可点击「选择目录」手动指定。';
+      Exit;
+    end;
+    RememberGameDirectory(FRoot, Dir);
+    DirectoryEdit.Text := Dir;
+    RefreshGame;
+    Status.SimpleText := '已找到原版游戏目录。';
+  except on E: Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.BrowseClick(Sender: TObject);
 begin

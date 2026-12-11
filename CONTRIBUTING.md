@@ -15,6 +15,10 @@
 
 窗体事件调用共享用例。GUI 和 `--play` 均通过 `StartGame` 启动指定目录中的程序。新配置字段应同时说明数据来源、写入位置及错误行为。保持原生控件可用键盘操作，并在 125%、150%、200% 缩放下检查中文标签和点击区域。
 
+## Windows 发行包
+
+运行 `./tools/Build-Release.ps1 -Lazbuild 'P:/lazarus/lazbuild.exe'`（使用本机工具链路径）。脚本重新编译启动器，按固定清单生成 `build/release/BF1BotSrvLauncher-v<版本>-win-x64.zip`、逐文件 SHA-256 清单与归档 `.sha256`。包内包含许可证、使用说明与原生启动器资料。
+
 ## 本地验证
 
 将 `lazbuild` 和 `fpc` 加入 PATH 后，从仓库根目录运行：

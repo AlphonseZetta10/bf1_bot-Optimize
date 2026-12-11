@@ -1,0 +1,137 @@
+unit MainWindow;
+{$mode objfpc}{$H+}{$codepage utf8}
+interface
+uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, ExtCtrls, Dialogs,
+  LauncherCore;
+type
+  TLauncherWindow = class(TForm)
+    DirectoryBox: TGroupBox;
+    DirectoryEdit, SearchEdit: TEdit;
+    BrowseButton, StartButton, RefreshButton: TButton;
+    Pages: TPageControl;
+    OverviewTab, PresetsTab, NamesTab: TTabSheet;
+    FilesView: TListView;
+    PresetsList: TListBox;
+    PresetInfo: TMemo;
+    SearchLabel, NameTotal: TLabel;
+    NameList: TListBox;
+    Status: TStatusBar;
+    FolderDialog: TSelectDirectoryDialog;
+    procedure FormDestroy(Sender: TObject);
+    procedure BrowseClick(Sender: TObject);
+    procedure RefreshClick(Sender: TObject);
+    procedure StartClick(Sender: TObject);
+    procedure PresetChanged(Sender: TObject);
+    procedure FilterChanged(Sender: TObject);
+  private
+    FRoot: string;
+    FNames: TStringList;
+    FPresets: TPresetList;
+    procedure RefreshGame;
+    procedure LoadCatalogs;
+    procedure ShowError(const Msg: string);
+  public
+    procedure OpenProject(const Root: string);
+  end;
+var LauncherWindow: TLauncherWindow;
+implementation
+{$R *.lfm}
+procedure TLauncherWindow.OpenProject(const Root: string);
+begin
+  FRoot := Root;
+  Caption := Application.Title;
+  FNames := TStringList.Create;
+  try DirectoryEdit.Text := LoadGameDirectory(Root);
+  except on E: Exception do ShowError(E.Message) end;
+  RefreshGame;
+  LoadCatalogs;
+end;
+procedure TLauncherWindow.LoadCatalogs;
+var Preset: TPresetInfo;
+begin
+  try
+    ReadNames(FRoot,FNames);
+    FilterChanged(nil);
+    FPresets := ReadPresets(FRoot);
+    PresetsList.Clear;
+    for Preset in FPresets do PresetsList.Items.Add(Preset.Title);
+    if PresetsList.Count > 0 then PresetsList.ItemIndex := 0;
+    PresetChanged(nil);
+  except on E: Exception do ShowError(E.Message) end;
+end;
+procedure TLauncherWindow.FormDestroy(Sender: TObject);
+begin
+  FNames.Free;
+end;
+procedure TLauncherWindow.ShowError(const Msg: string);
+begin
+  Status.SimpleText := Msg;
+  MessageDlg('BF1BOT 参数控制台',Msg,mtError,[mbOK],0);
+end;
+procedure TLauncherWindow.RefreshGame;
+const Assets: array[0..5] of string =
+  ('BF1OFFLINE.exe','bf1bot.dll','dinput8.dll','bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini');
+  Roles: array[0..5] of string =
+  ('离线启动程序','上游人机模组','补丁加载器','行为补丁表','玩法参数','标记设置');
+var I: Integer; Item: TListItem; Dir: string;
+begin
+  Dir := DirectoryEdit.Text;
+  FilesView.Items.BeginUpdate;
+  try
+    FilesView.Clear;
+    for I := Low(Assets) to High(Assets) do begin
+      Item := FilesView.Items.Add;
+      Item.Caption := Roles[I];
+      Item.SubItems.Add(Assets[I]);
+      if Dir = '' then Item.SubItems.Add('待选目录')
+      else if HasGameFile(Dir,Assets[I]) then Item.SubItems.Add('已找到')
+      else Item.SubItems.Add('缺少文件');
+    end;
+  finally FilesView.Items.EndUpdate end;
+  StartButton.Enabled := HasGameFile(Dir,'BF1OFFLINE.exe');
+  if Dir = '' then Status.SimpleText := '请选择战地 1 游戏目录。'
+  else Status.SimpleText := '已刷新当前目录的组件状态。';
+end;
+procedure TLauncherWindow.BrowseClick(Sender: TObject);
+begin
+  FolderDialog.InitialDir := DirectoryEdit.Text;
+  if not FolderDialog.Execute then Exit;
+  try
+    RememberGameDirectory(FRoot,FolderDialog.FileName);
+    DirectoryEdit.Text := FolderDialog.FileName;
+    RefreshGame;
+  except on E: Exception do ShowError(E.Message) end;
+end;
+procedure TLauncherWindow.RefreshClick(Sender: TObject);
+begin
+  RefreshGame;
+  LoadCatalogs;
+end;
+procedure TLauncherWindow.StartClick(Sender: TObject);
+begin
+  try
+    StartGame(DirectoryEdit.Text);
+    Close;
+  except on E: Exception do ShowError(E.Message) end;
+end;
+procedure TLauncherWindow.PresetChanged(Sender: TObject);
+var I: Integer;
+begin
+  I := PresetsList.ItemIndex;
+  if (I >= 0) and (I < Length(FPresets)) then PresetInfo.Text := FPresets[I].Description
+  else PresetInfo.Clear;
+end;
+procedure TLauncherWindow.FilterChanged(Sender: TObject);
+var BotName, Query: string;
+begin
+  if FNames = nil then Exit;
+  Query := LowerCase(Trim(SearchEdit.Text));
+  NameList.Items.BeginUpdate;
+  try
+    NameList.Clear;
+    for BotName in FNames do
+      if (Trim(BotName) <> '') and ((Query = '') or (Pos(Query,LowerCase(BotName)) > 0)) then NameList.Items.Add(BotName);
+  finally NameList.Items.EndUpdate end;
+  NameTotal.Caption := Format('显示 %d / %d 个名称',[NameList.Count,FNames.Count]);
+end;
+end.

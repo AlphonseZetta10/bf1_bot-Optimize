@@ -7,10 +7,10 @@ function FindProjectRoot(const ExplicitRoot: string): string;
 function LoadGameDirectory(const Root: string): string;
 procedure RememberGameDirectory(const Root, Dir: string);
 function HasGameFile(const Dir, Name: string): Boolean;
-procedure StartGame(const Dir: string);
+procedure StartGame(const Dir: string; const FrostyPack: string = '');
 procedure ReadNames(const Root: string; Names: TStrings);
 implementation
-uses Windows, JwaTlHelp32, LazUTF8, GameInstallation;
+uses Windows, JwaTlHelp32, LazUTF8, GameInstallation, FrostyPacks;
 
 function IsRoot(const Dir: string): Boolean;
 begin
@@ -118,8 +118,8 @@ begin
   finally CloseHandle(Snapshot) end;
 end;
 
-procedure StartGame(const Dir: string);
-var Game: TProcess; Exe: string; Guard: THandle;
+procedure StartGame(const Dir: string; const FrostyPack: string);
+var Game: TProcess; Exe, DataPath: string; Guard: THandle;
 begin
   if not HasGameFile(Dir,'BF1OFFLINE.exe') then raise Exception.Create('游戏目录缺少 BF1OFFLINE.exe。');
   Exe := ExpandFileName(IncludeTrailingPathDelimiter(Dir) + 'BF1OFFLINE.exe');
@@ -132,11 +132,16 @@ begin
     end;
     try
       if GameRunning(UTF8Decode(Exe)) then raise Exception.Create('该目录的离线游戏已在运行。');
+      DataPath := FrostyDataPath(Dir, FrostyPack);
       Game := TProcess.Create(nil);
       try
         Game.Executable := Exe;
         Game.CurrentDirectory := ExtractFileDir(Exe);
         Game.InheritHandles := False;
+        if DataPath <> '' then begin
+          Game.Parameters.Add('-dataPath');
+          Game.Parameters.Add(DataPath);
+        end;
         Game.Execute;
       finally Game.Free end;
     finally ReleaseMutex(Guard) end;

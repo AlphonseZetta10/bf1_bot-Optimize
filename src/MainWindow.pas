@@ -6,6 +6,8 @@ uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, ExtCtrls, Dialogs, 
 type
   TLauncherWindow = class(TForm)
     DirectoryBox: TGroupBox;
+    PackLabel: TLabel;
+    PackList: TComboBox;
     DirectoryEdit, SearchEdit: TEdit;
     BrowseButton, DetectButton, StartButton, RefreshButton: TButton;
     Pages: TPageControl;
@@ -40,13 +42,16 @@ type
     procedure DetectClick(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
     procedure RefreshClick(Sender: TObject);
+    procedure PackChanged(Sender: TObject);
     procedure StartClick(Sender: TObject);
     procedure PresetChanged(Sender: TObject);
     procedure FilterChanged(Sender: TObject);
   private
-    FRoot: string;
+    FRoot, FPackGameDir: string;
     FNames: TStringList;
     FPresets: TPresetList;
+    function SelectedPack: string;
+    procedure RefreshPacks;
     procedure RefreshGame;
     procedure LoadCatalogs;
     procedure ShowError(const Msg: string);
@@ -55,7 +60,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses Process, DiagnosticExport, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses Process, FrostyPacks, DiagnosticExport, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -114,10 +119,50 @@ begin
   finally FilesView.Items.EndUpdate end;
   try DescribePatch(Dir, PatchReport.Lines)
   except on E: Exception do PatchReport.Text := '暂时无法读取补丁日志。' end;
-  StartButton.Enabled := HasGameFile(Dir,'BF1OFFLINE.exe');
   if Dir = '' then Status.SimpleText := '请选择战地 1 游戏目录。'
   else Status.SimpleText := '已刷新当前目录的组件状态。';
+  RefreshPacks;
 end;
+function TLauncherWindow.SelectedPack: string;
+begin
+  if PackList.ItemIndex > 0 then Result := PackList.Items[PackList.ItemIndex]
+  else Result := '';
+end;
+
+procedure TLauncherWindow.RefreshPacks;
+var PreviousPack: string; Index: Integer;
+begin
+  PreviousPack := '';
+  if FPackGameDir = DirectoryEdit.Text then PreviousPack := SelectedPack;
+  FPackGameDir := DirectoryEdit.Text;
+  PackList.Items.BeginUpdate;
+  try
+    ListFrostyPacks(FPackGameDir, PackList.Items);
+    Index := PackList.Items.IndexOf(PreviousPack);
+    PackList.Items.Insert(0, '原版资源');
+    if PreviousPack = '' then PackList.ItemIndex := 0
+    else if Index >= 0 then PackList.ItemIndex := Index + 1
+    else PackList.ItemIndex := PackList.Items.Add(PreviousPack);
+  finally PackList.Items.EndUpdate end;
+  PackChanged(nil);
+end;
+
+procedure TLauncherWindow.PackChanged(Sender: TObject);
+begin
+  StartButton.Enabled := HasGameFile(DirectoryEdit.Text, 'BF1OFFLINE.exe');
+  if SelectedPack = '' then begin
+    if Sender <> nil then Status.SimpleText := '使用原版资源。';
+    Exit;
+  end;
+  try
+    FrostyDataPath(DirectoryEdit.Text, SelectedPack);
+    Status.SimpleText := Format('Frosty 方案：%s', [SelectedPack]);
+  except on E: Exception do begin
+    StartButton.Enabled := False;
+    Status.SimpleText := E.Message;
+  end end;
+end;
+
 procedure TLauncherWindow.FilesContextPopup(Sender: TObject; MousePos: TPoint;
   var Handled: Boolean);
 var Item: TListItem;
@@ -243,7 +288,7 @@ end;
 procedure TLauncherWindow.StartClick(Sender: TObject);
 begin
   try
-    StartGame(DirectoryEdit.Text);
+    StartGame(DirectoryEdit.Text, SelectedPack);
     RecordEvent(FRoot,leLaunch);
     Close;
   except on E: Exception do ShowError(E.Message) end;

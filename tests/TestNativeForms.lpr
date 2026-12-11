@@ -29,6 +29,22 @@ begin
   RequireDerivedFormResource:=True;
   Application.Initialize; Application.CreateForm(TLauncherWindow,W);
   W.OpenProject(Root,Game); W.Show; Application.ProcessMessages;
+  WriteBytesAtomic(Game+'/BF1OFFLINE.exe','fixture');
+  ForceDirectories(Game+'/ModData/GUI Pack/Data');
+  ForceDirectories(Game+'/ModData/GUI Pack/Patch');
+  WriteBytesAtomic(Game+'/ModData/GUI Pack/Patch/layout.toc','layout');
+  WriteBytesAtomic(Game+'/ModData/GUI Pack/Patch/mods.json','[]');
+  W.RefreshButton.Click;
+  if (W.PackList.Items.Count<>2) or (W.PackList.ItemIndex<>0) then Halt(14);
+  W.PackList.ItemIndex:=W.PackList.Items.IndexOf('GUI Pack');
+  W.PackChanged(W.PackList);
+  if not W.StartButton.Enabled or (Pos('GUI Pack',W.Status.SimpleText)=0) then Halt(15);
+  WriteBytesAtomic(Game+'/ModData/GUI Pack/Patch/layout.toc','');
+  W.RefreshButton.Click;
+  if W.StartButton.Enabled or (W.PackList.ItemIndex<>1) or (Pos('layout.toc',W.Status.SimpleText)=0) then Halt(16);
+  W.PackList.ItemIndex:=0;
+  W.PackChanged(W.PackList);
+  if not W.StartButton.Enabled then Halt(17);
   W.Pages.ActivePage:=W.PresetsTab;
   if W.PresetsList.Count<>6 then Halt(10);
   for I:=0 to W.PresetsList.Count-1 do

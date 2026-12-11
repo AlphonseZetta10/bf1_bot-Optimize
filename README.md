@@ -25,6 +25,16 @@ GUI 和快捷启动共用原生启动逻辑。游戏进程创建后，启动器�
 
 在「开局预设」选择场景，点击「载入并预览」检查或调整参数，再点「保存到游戏」。可将当前游戏配置另存为个人预设。内置预设包含与 v0.5.21 对应的固定规则表，需已安装兼容的补丁代理。「恢复原版」会恢复上游最早有效备份中的玩法字段；没有上游备份时，使用本启动器首次保存玩法前的设置。
 
+## Frosty Mod Manager 1.0.6.3
+
+1. 在 [Frosty 1.0.6.3](https://github.com/CadeEvs/FrostyToolsuite/releases/tag/v1.0.6.3) 的 Mod Manager 中选择同一份 `bf1.exe`，导入模组、设置加载顺序，然后使用 Launch 生成方案。若 Frosty 启动了游戏，先退出游戏。
+2. 回到本启动器，点击「刷新」，在「资源方案」中选择游戏目录 `ModData` 下的方案，再点击「启动离线游戏」。状态栏会指出缺失的方案文件。默认选项「原版资源」沿用普通启动方式。
+3. 快捷启动可用 `--frosty-pack` 指定已经生成的子目录名。加载顺序和资源更新由 Mod Manager 管理。每次重新打开启动器默认使用原版资源。
+
+```powershell
+.\build\BF1BotSrvLauncher.exe --play --game-dir 'D:\Games\Battlefield 1' --frosty-pack 'My BF1 Pack'
+```
+
 ## 从源码构建
 
 已验证 Lazarus 4.8、FPC 3.2.2、Windows x64。在 IDE 打开 [BF1Native.lpi](src/BF1Native.lpi)，或从仓库根目录执行：

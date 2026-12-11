@@ -3,15 +3,22 @@ program BF1Native;
 uses Interfaces, Forms, Dialogs, SysUtils, LazUTF8, LauncherCore, MainWindow;
 {$R *.res}
 var
-  Root, GameDir, Arg: string;
+  Root, GameDir, Arg, FrostyPack: string;
   I: Integer;
   Play: Boolean;
 begin
   RequireDerivedFormResource := True;
+  FrostyPack := '';
   I := 1;
   while I <= ParamCount do begin
     Arg := ParamStrUTF8(I);
     if Arg = '--play' then Play := True
+    else if (Arg = '--frosty-pack') and (I < ParamCount) then begin
+      if FrostyPack <> '' then Halt(2);
+      Inc(I);
+      FrostyPack := ParamStrUTF8(I);
+      if Trim(FrostyPack) = '' then Halt(2);
+    end
     else if ((Arg = '--root') or (Arg = '--game-dir')) and (I < ParamCount) then begin
       Inc(I);
       if Arg = '--root' then Root := ParamStrUTF8(I) else GameDir := ParamStrUTF8(I);
@@ -19,10 +26,11 @@ begin
     Inc(I);
   end;
   try
+    if (FrostyPack <> '') and not Play then Halt(2);
     Root := FindProjectRoot(Root);
     if Play then begin
       if GameDir = '' then GameDir := LoadGameDirectory(Root);
-      StartGame(GameDir);
+      StartGame(GameDir, FrostyPack);
       Halt(0);
     end;
     Application.Scaled := True;

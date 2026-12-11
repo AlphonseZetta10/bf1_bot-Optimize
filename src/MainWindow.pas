@@ -10,6 +10,7 @@ type
     BrowseButton, DetectButton, StartButton, RefreshButton: TButton;
     Pages: TPageControl;
     OverviewTab, PresetsTab, NamesTab: TTabSheet;
+    GameplayButton: TButton;
     FilesView: TListView;
     PatchReport: TMemo;
     FilesMenu: TPopupMenu;
@@ -25,6 +26,7 @@ type
     procedure RevealFileClick(Sender: TObject);
     procedure ImportNamesClick(Sender: TObject);
     procedure SaveNamesClick(Sender: TObject);
+    procedure GameplayClick(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure DetectClick(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
@@ -44,7 +46,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -180,6 +182,11 @@ procedure TLauncherWindow.RefreshClick(Sender: TObject);
 begin
   RefreshGame;
   LoadCatalogs;
+end;
+procedure TLauncherWindow.GameplayClick(Sender: TObject);
+begin
+  try EditGameplay(FRoot,DirectoryEdit.Text,Self); RefreshGame
+  except on E: Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.StartClick(Sender: TObject);
 begin

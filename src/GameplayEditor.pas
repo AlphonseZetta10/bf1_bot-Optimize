@@ -1,0 +1,115 @@
+unit GameplayEditor;
+{$mode objfpc}{$H+}{$codepage utf8}
+interface
+uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, Dialogs, fpjson,
+  ExtCtrls, CheckLst, SettingsDocuments;
+type
+  TGameplayForm = class(TForm)
+    Fields: TListView;
+    Help: TLabel;
+    Filter: TEdit;
+    EditButton, SaveButton, CancelButton: TButton;
+    procedure FilterChange(Sender: TObject);
+    procedure FieldSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
+    procedure EditClick(Sender: TObject);
+    procedure SaveClick(Sender: TObject);
+  private
+    Schema: TJSONArray;
+    Docs: TSettingsFiles;
+    procedure Populate;
+  public
+    destructor Destroy; override;
+  end;
+procedure EditGameplay(const Root, Dir: string; Owner: TComponent);
+implementation
+uses GameSettings, LazUTF8;
+{$R *.lfm}
+procedure TGameplayForm.Populate;
+var I: Integer; S: TJSONObject; R: TListItem; V,LabelText: string;
+begin
+  Fields.Items.BeginUpdate;
+  try
+    Fields.Clear;
+    for I:=0 to Schema.Count-1 do begin
+      S:=Schema.Objects[I];
+      LabelText:=S.Get('label',S.Strings['key']);
+      if (Filter.Text<>'') and (Pos(UTF8LowerCase(Filter.Text),UTF8LowerCase(LabelText+' '+S.Strings['id']+' '+S.Strings['description']))=0) then Continue;
+      R:=Fields.Items.Add; R.Caption:=S.Strings['section']; R.Data:=S;
+      R.SubItems.Add(LabelText);
+      if not ReadSetting(Docs,S,V) then V:='默认 '+DefaultValue(S);
+      R.SubItems.Add(V);
+    end;
+  finally Fields.Items.EndUpdate end;
+  EditButton.Enabled:=False;
+end;
+procedure TGameplayForm.FilterChange(Sender: TObject);
+begin if Schema<>nil then Populate end;
+procedure TGameplayForm.FieldSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
+begin
+  EditButton.Enabled:=Selected;
+  if Selected then Help.Caption:=TJSONObject(Item.Data).Strings['description'];
+end;
+function PickCatalog(Owner: TComponent; Catalog: TJSONObject; var Value: string): Boolean;
+var D: TForm; List: TCheckListBox; B: TButton; IDs: TStringList; I,J: Integer;
+begin
+  D:=TForm.CreateNew(Owner); IDs:=TStringList.Create;
+  try
+    D.Caption:='勾选要禁用的装备'; D.Position:=poOwnerFormCenter; D.SetBounds(100,100,530,470);
+    B:=TButton.Create(D); B.Parent:=D; B.Align:=alBottom; B.Caption:='确定'; B.ModalResult:=mrOK;
+    List:=TCheckListBox.Create(D); List.Parent:=D; List.Align:=alClient;
+    IDs.StrictDelimiter:=True; IDs.Delimiter:=','; IDs.QuoteChar:=#0; IDs.DelimitedText:=Value;
+    for I:=0 to Catalog.Count-1 do begin
+      List.Items.Add(Catalog.Items[I].AsString+'   '+Catalog.Names[I]);
+      List.Checked[I]:=IDs.IndexOf(Catalog.Names[I])>=0;
+    end;
+    Result:=D.ShowModal=mrOK;
+    if Result then begin
+      for I:=0 to Catalog.Count-1 do begin
+        J:=IDs.IndexOf(Catalog.Names[I]);
+        if List.Checked[I] and (J<0) then IDs.Add(Catalog.Names[I])
+        else if not List.Checked[I] and (J>=0) then IDs.Delete(J);
+      end;
+      Value:=IDs.DelimitedText;
+    end;
+  finally IDs.Free; D.Free end;
+end;
+procedure TGameplayForm.EditClick(Sender: TObject);
+var S: TJSONObject; V,Prompt: string; Choices: TJSONData;
+begin
+  if Fields.Selected=nil then Exit;
+  S:=TJSONObject(Fields.Selected.Data);
+  if not ReadSetting(Docs,S,V) then V:=DefaultValue(S);
+  Prompt:=S.Strings['description'];
+  Choices:=S.Find('choices');
+  if Choices<>nil then Prompt:=Prompt+LineEnding+Choices.AsJSON;
+  if S.Strings['type']='bool' then Prompt:=Prompt+LineEnding+'1 = 开启，0 = 关闭';
+  if S.Find('catalog')<>nil then begin
+    if not PickCatalog(Self,S.Objects['catalog'],V) then Exit;
+  end else if not InputQuery(S.Strings['key'],Prompt,V) then Exit;
+  try
+    ApplySetting(Docs,S,V);
+    Fields.Selected.SubItems[1]:=NormalizeValue(S,V);
+  except on E: Exception do MessageDlg('参数无效',E.Message,mtError,[mbOK],0) end;
+end;
+procedure TGameplayForm.SaveClick(Sender: TObject);
+begin
+  try ValidateClasses(Docs); Docs.Commit; ModalResult:=mrOK
+  except on E: Exception do MessageDlg('保存配置',E.Message,mtError,[mbOK],0) end;
+end;
+destructor TGameplayForm.Destroy;
+begin
+  Fields.Clear;
+  Docs.Free; Schema.Free;
+  inherited Destroy;
+end;
+procedure EditGameplay(const Root, Dir: string; Owner: TComponent);
+var F: TGameplayForm;
+begin
+  F:=TGameplayForm.Create(Owner);
+  try
+    F.Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
+    F.Docs:=TSettingsFiles.Create(Dir);
+    F.Populate; F.ShowModal;
+  finally F.Free end;
+end;
+end.

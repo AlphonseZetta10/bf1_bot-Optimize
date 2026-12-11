@@ -2,11 +2,14 @@ unit LocalFiles;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Classes, SysUtils;
+function SameBytes(const A,B: RawByteString): Boolean;
 function ReadBytes(const Path: string; Limit: Int64 = 8388608): RawByteString;
 procedure WriteBytesAtomic(const Path: string; const Data: RawByteString);
 function GameFile(const Dir, Name: string): string;
 implementation
 uses Windows;
+function SameBytes(const A,B: RawByteString): Boolean;
+begin Result:=(Length(A)=Length(B)) and ((Length(A)=0) or CompareMem(@A[1],@B[1],Length(A))) end;
 function ReadBytes(const Path: string; Limit: Int64): RawByteString;
 var S: TFileStream;
 begin

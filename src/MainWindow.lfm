@@ -94,7 +94,33 @@ object LauncherWindow: TLauncherWindow
       end
     end
     object PresetsTab: TTabSheet
-      Caption = '内置预设'
+      Caption = '开局预设'
+      object PresetActions: TPanel
+        Align = alBottom
+        Height = 38
+        BevelOuter = bvNone
+        object LoadPresetButton: TButton
+          Left = 8
+          Width = 110
+          Height = 28
+          Caption = '载入并预览…'
+          OnClick = ScenarioClick
+        end
+        object SavePresetButton: TButton
+          Left = 126
+          Width = 166
+          Height = 28
+          Caption = '游戏配置存为预设…'
+          OnClick = ScenarioClick
+        end
+        object DeletePresetButton: TButton
+          Left = 302
+          Width = 112
+          Height = 28
+          Caption = '删除个人预设'
+          OnClick = ScenarioClick
+        end
+      end
       object PresetsList: TListBox
         Align = alLeft
         Width = 200

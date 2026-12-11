@@ -2,7 +2,7 @@ unit GameplayEditor;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, Dialogs, fpjson,
-  ExtCtrls, CheckLst, SettingsDocuments;
+  ExtCtrls, CheckLst, SettingsDocuments, ScenarioStore;
 type
   TGameplayForm = class(TForm)
     Fields: TListView;
@@ -20,7 +20,7 @@ type
   public
     destructor Destroy; override;
   end;
-procedure EditGameplay(const Root, Dir: string; Owner: TComponent);
+procedure EditGameplay(const Root, Dir: string; Owner: TComponent; Scenario: PPresetInfo=nil);
 implementation
 uses GameSettings, LazUTF8;
 {$R *.lfm}
@@ -102,13 +102,17 @@ begin
   Docs.Free; Schema.Free;
   inherited Destroy;
 end;
-procedure EditGameplay(const Root, Dir: string; Owner: TComponent);
+procedure EditGameplay(const Root, Dir: string; Owner: TComponent; Scenario: PPresetInfo);
 var F: TGameplayForm;
 begin
   F:=TGameplayForm.Create(Owner);
   try
     F.Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
     F.Docs:=TSettingsFiles.Create(Dir);
+    if Scenario<>nil then begin
+      LoadScenario(Root,Scenario^,F.Schema,F.Docs);
+      F.Caption:='预设预览 · '+Scenario^.Title;
+    end;
     F.Populate; F.ShowModal;
   finally F.Free end;
 end;

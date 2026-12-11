@@ -1,0 +1,45 @@
+program TestScenarios;
+{$mode objfpc}{$H+}{$codepage utf8}
+uses Classes,SysUtils,fpjson,GameSettings,SettingsDocuments,ScenarioStore,LocalFiles;
+var List:TPresetList; P:TPresetInfo; Dir,Path:string; Id:TGUID; Docs:TSettingsFiles;
+  S:TJSONArray; Before,V:RawByteString; I:Integer;
+procedure CopyAsset(const Name:string);
+begin WriteBytesAtomic(Dir+'/assets/'+Name,ReadBytes('assets/'+Name)) end;
+begin
+  CreateGUID(Id); Dir:=GetTempDir+GUIDToString(Id); ForceDirectories(Dir+'/assets/profiles');
+  CopyAsset('presets.json'); CopyAsset('settings.json');
+  List:=ReadPresets(Dir);
+  if Length(List)<>6 then Halt(1);
+  for P in List do CopyAsset('profiles/'+P.Id+'.txt');
+  WriteBytesAtomic(Dir+'/bf1.exe','');
+  Before:='[Private]'+#10+'opaque=keep'+#10+'[Bots]'+#10+'AimErrorPercent=77'+#10;
+  WriteBytesAtomic(Dir+'/config.txt',Before);
+  S:=LoadJSON(Dir+'/assets/settings.json') as TJSONArray;
+  Docs:=TSettingsFiles.Create(Dir);
+  try
+    for P in List do begin
+      LoadScenario(Dir,P,S,Docs);
+      if (P.Id='v34_default') and not SameBytes(Before,ReadBytes(Dir+'/config.txt')) then Halt(2);
+      Docs.Commit;
+      if not SameBytes(ReadBytes(Dir+'/bf1bot_patches.txt'),ReadBytes(Dir+'/assets/profiles/'+P.Id+'.txt')) then Halt(3);
+      if P.Id='training_range' then begin
+        if not FindValue(Docs.Text(sfTweaks),'rules','player_damage_taken_percent',V) or (V<>'25') then Halt(4);
+        SavePersonal(Dir,Dir,'训练快照');
+      end;
+    end;
+    if not FindValue(Docs.Text(sfGame),'Bots','AimErrorPercent',V) or (V<>'77') then Halt(5);
+    List:=ReadPresets(Dir);
+    if Length(List)<>7 then Halt(6);
+    P:=List[6]; LoadScenario(Dir,P,S,Docs); Docs.Commit;
+    if not FindValue(Docs.Text(sfTweaks),'rules','player_damage_taken_percent',V) or (V<>'25') then Halt(7);
+    DeletePersonal(Dir,P);
+  finally
+    S.Free; Docs.Free;
+    for I:=0 to 5 do DeleteFile(Dir+'/assets/profiles/'+List[I].Id+'.txt');
+    for Path in ['assets/settings.json','assets/presets.json','bf1.exe','config.txt',
+      'bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini','.bf1bot-original-settings.json'] do
+      DeleteFile(Dir+'/'+Path);
+    RemoveDir(Dir+'/assets/profiles'); RemoveDir(Dir+'/assets'); RemoveDir(Dir+'/user-presets'); RemoveDir(Dir);
+  end;
+  Writeln('PASS: six profiles, preview isolation, gameplay restore, personal save/load/delete');
+end.

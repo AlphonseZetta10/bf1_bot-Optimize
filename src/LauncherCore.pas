@@ -2,11 +2,6 @@ unit LauncherCore;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Classes, SysUtils, Process;
-type
-  TPresetInfo = record
-    Title, Description: string;
-  end;
-  TPresetList = array of TPresetInfo;
 function ReadVersion(const Root: string): string;
 function FindProjectRoot(const ExplicitRoot: string): string;
 function LoadGameDirectory(const Root: string): string;
@@ -14,9 +9,8 @@ procedure RememberGameDirectory(const Root, Dir: string);
 function HasGameFile(const Dir, Name: string): Boolean;
 procedure StartGame(const Dir: string);
 procedure ReadNames(const Root: string; Names: TStrings);
-function ReadPresets(const Root: string): TPresetList;
 implementation
-uses Windows, JwaTlHelp32, FPJSON, JSONParser, LazUTF8, GameInstallation;
+uses Windows, JwaTlHelp32, LazUTF8, GameInstallation;
 
 function IsRoot(const Dir: string): Boolean;
 begin
@@ -154,20 +148,4 @@ begin
   Names.LoadFromFile(Root + '/assets/names.txt');
 end;
 
-function ReadPresets(const Root: string): TPresetList;
-var Stream: TFileStream; Data: TJSONData; Entry: TJSONObject; I: Integer;
-begin
-  Result := nil;
-  Stream := TFileStream.Create(Root + '/assets/presets.json',fmOpenRead or fmShareDenyWrite);
-  try Data := GetJSON(Stream) finally Stream.Free end;
-  try
-    if not (Data is TJSONArray) then raise Exception.Create('预设目录格式错误。');
-    SetLength(Result,Data.Count);
-    for I := 0 to Data.Count-1 do begin
-      Entry := TJSONArray(Data).Objects[I];
-      Result[I].Title := Entry.Get('name','');
-      Result[I].Description := Entry.Get('description','');
-    end;
-  finally Data.Free end;
-end;
 end.

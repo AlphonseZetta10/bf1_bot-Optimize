@@ -2,7 +2,7 @@ unit MainWindow;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, ExtCtrls, Dialogs, Menus,
-  LauncherCore;
+  LauncherCore, ScenarioStore;
 type
   TLauncherWindow = class(TForm)
     DirectoryBox: TGroupBox;
@@ -16,6 +16,7 @@ type
     FilesMenu: TPopupMenu;
     RevealFileItem: TMenuItem;
     PresetsList: TListBox;
+    LoadPresetButton, SavePresetButton, DeletePresetButton: TButton;
     PresetInfo: TMemo;
     SearchLabel, NameTotal: TLabel;
     NameList: TListBox;
@@ -26,6 +27,7 @@ type
     procedure RevealFileClick(Sender: TObject);
     procedure ImportNamesClick(Sender: TObject);
     procedure SaveNamesClick(Sender: TObject);
+    procedure ScenarioClick(Sender:TObject);
     procedure GameplayClick(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure DetectClick(Sender: TObject);
@@ -195,10 +197,31 @@ begin
     Close;
   except on E: Exception do ShowError(E.Message) end;
 end;
+procedure TLauncherWindow.ScenarioClick(Sender:TObject);
+var I:Integer; Title:string;
+begin
+  I:=PresetsList.ItemIndex;
+  try
+    if Sender=SavePresetButton then begin
+      Title:='';
+      if not InputQuery('保存当前游戏配置','个人预设名称',Title) then Exit;
+      SavePersonal(FRoot,DirectoryEdit.Text,Title);
+    end else begin
+      if (I<0) or (I>=Length(FPresets)) then Exit;
+      if Sender=LoadPresetButton then begin
+        EditGameplay(FRoot,DirectoryEdit.Text,Self,@FPresets[I]); RefreshGame; Exit;
+      end;
+      if MessageDlg('删除个人预设',FPresets[I].Title,mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
+      DeletePersonal(FRoot,FPresets[I]);
+    end;
+    LoadCatalogs;
+  except on E:Exception do ShowError(E.Message) end;
+end;
 procedure TLauncherWindow.PresetChanged(Sender: TObject);
 var I: Integer;
 begin
   I := PresetsList.ItemIndex;
+  DeletePresetButton.Enabled := (I>=0) and (I<Length(FPresets)) and FPresets[I].Personal;
   if (I >= 0) and (I < Length(FPresets)) then PresetInfo.Text := FPresets[I].Description
   else PresetInfo.Clear;
 end;

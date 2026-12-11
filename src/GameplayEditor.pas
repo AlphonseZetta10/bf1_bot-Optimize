@@ -54,7 +54,7 @@ begin
   if Selected then Help.Caption:=TJSONObject(Item.Data).Strings['description'];
 end;
 function PickCatalog(Owner: TComponent; Catalog: TJSONObject; var Value: string): Boolean;
-var D: TForm; List: TCheckListBox; B: TButton; IDs: TStringList; I,J: Integer;
+var D: TForm; List: TCheckListBox; B: TButton; Extra:TEdit; LabelExtra:TLabel; IDs: TStringList; I,J: Integer;
 begin
   D:=TForm.CreateNew(Owner); IDs:=TStringList.Create;
   try
@@ -66,8 +66,15 @@ begin
       List.Items.Add(Catalog.Items[I].AsString+'   '+Catalog.Names[I]);
       List.Checked[I]:=IDs.IndexOf(Catalog.Names[I])>=0;
     end;
+    Extra:=TEdit.Create(D); Extra.Parent:=D; Extra.Align:=alBottom;
+    Extra.TextHint:='其他资源 ID，以英文逗号分隔';
+    LabelExtra:=TLabel.Create(D); LabelExtra.Parent:=D; LabelExtra.Align:=alBottom;
+    LabelExtra.Caption:='自定义型号或目录 ID';
+    for I:=IDs.Count-1 downto 0 do if Catalog.Find(IDs[I])<>nil then IDs.Delete(I);
+    Extra.Text:=IDs.DelimitedText;
     Result:=D.ShowModal=mrOK;
     if Result then begin
+      IDs.DelimitedText:=Extra.Text;
       for I:=0 to Catalog.Count-1 do begin
         J:=IDs.IndexOf(Catalog.Names[I]);
         if List.Checked[I] and (J<0) then IDs.Add(Catalog.Names[I])
@@ -76,6 +83,25 @@ begin
       Value:=IDs.DelimitedText;
     end;
   finally IDs.Free; D.Free end;
+end;
+function PickChoice(Owner:TComponent; Spec:TJSONObject; var Value:string):Boolean;
+var D:TForm; List:TListBox; B:TButton; Values:TStringList; I:Integer;
+begin
+  D:=TForm.CreateNew(Owner); Values:=TStringList.Create;
+  try
+    D.Caption:=Spec.Get('label',Spec.Strings['key']); D.Position:=poOwnerFormCenter;
+    D.SetBounds(100,100,360,260);
+    B:=TButton.Create(D); B.Parent:=D; B.Align:=alBottom; B.Caption:='确定'; B.ModalResult:=mrOK;
+    List:=TListBox.Create(D); List.Parent:=D; List.Align:=alClient;
+    if Spec.Strings['type']='bool' then begin
+      Values.Add('0'); Values.Add('1'); List.Items.Add('关闭'); List.Items.Add('开启');
+    end else for I:=0 to Spec.Arrays['choices'].Count-1 do begin
+      Values.Add(Spec.Arrays['choices'].Strings[I]); List.Items.Add(Values[I]);
+    end;
+    List.ItemIndex:=Values.IndexOf(Value);
+    Result:=(D.ShowModal=mrOK) and (List.ItemIndex>=0);
+    if Result then Value:=Values[List.ItemIndex];
+  finally Values.Free; D.Free end;
 end;
 procedure TGameplayForm.EditClick(Sender: TObject);
 var S: TJSONObject; V,Prompt: string; Choices: TJSONData;
@@ -89,6 +115,8 @@ begin
   if S.Strings['type']='bool' then Prompt:=Prompt+LineEnding+'1 = 开启，0 = 关闭';
   if S.Find('catalog')<>nil then begin
     if not PickCatalog(Self,S.Objects['catalog'],V) then Exit;
+  end else if (S.Strings['type']='enum') or (S.Strings['type']='bool') then begin
+    if not PickChoice(Self,S,V) then Exit;
   end else if not InputQuery(S.Strings['key'],Prompt,V) then Exit;
   try
     ApplySetting(Docs,S,V);

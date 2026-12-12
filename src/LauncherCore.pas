@@ -10,7 +10,7 @@ function HasGameFile(const Dir, Name: string): Boolean;
 procedure StartGame(const Dir: string; const FrostyPack: string = '');
 procedure ReadNames(const Root: string; Names: TStrings);
 implementation
-uses Windows, JwaTlHelp32, LazUTF8, GameInstallation, FrostyPacks;
+uses Windows, JwaTlHelp32, LazUTF8, GameInstallation, FrostyPacks, SettingsDocuments, Math;
 
 function IsRoot(const Dir: string): Boolean;
 begin
@@ -118,6 +118,27 @@ begin
   finally CloseHandle(Snapshot) end;
 end;
 
+procedure AddRespawnArguments(const Dir: string; Args: TStrings);
+var Text,V: RawByteString; Seconds: Double; FS: TFormatSettings;
+  function Enabled(const Key: string; Fallback: Boolean): Boolean;
+  var Token: RawByteString;
+  begin
+    if not FindValue(Text,'respawn',Key,Token) then Exit(Fallback);
+    Result := (Token='1') or SameText(Token,'true');
+  end;
+begin
+  if not HasGameFile(Dir,'bf1bot_tweaks.ini') then Exit;
+  Text := ReadSettingsText(IncludeTrailingPathDelimiter(Dir)+'bf1bot_tweaks.ini');
+  if not Enabled('enabled',False) or not Enabled('apply_to_bots',True) then Exit;
+  FS := DefaultFormatSettings; FS.DecimalSeparator := '.';
+  if not FindValue(Text,'respawn','seconds',V) or not TryStrToFloat(V,Seconds,FS)
+    or IsNan(Seconds) or (Seconds<0) or (Seconds>86400) then Seconds := 15;
+  Args.Add('-Server.SoldierRespawnTimeScale');
+  Args.Add(FloatToStrF(Seconds/15,ffGeneral,12,0,FS));
+  Args.Add('-SyncedGame.ManDownTimeModifier');
+  Args.Add(FloatToStrF(Min(1.0,Seconds/29),ffGeneral,12,0,FS));
+end;
+
 procedure StartGame(const Dir: string; const FrostyPack: string);
 var Game: TProcess; Exe, DataPath: string; Guard: THandle;
 begin
@@ -142,6 +163,7 @@ begin
           Game.Parameters.Add('-dataPath');
           Game.Parameters.Add(DataPath);
         end;
+        AddRespawnArguments(Dir,Game.Parameters);
         Game.Execute;
       finally Game.Free end;
     finally ReleaseMutex(Guard) end;

@@ -73,12 +73,13 @@ end.
     [IO.File]::WriteAllText((Join-Path $patch 'mods.json'), '{}')
     CheckExit $packArgs 1
     [IO.File]::WriteAllText((Join-Path $patch 'mods.json'), '[{"Name":"Example"}]')
+    [IO.File]::WriteAllLines((Join-Path $game 'bf1bot_tweaks.ini'), @("[respawn]","enabled=true","seconds=7.5"))
     [IO.File]::Delete($ready)
     CheckExit $packArgs 0
     $limit = (Get-Date).AddSeconds(6)
     while (!(Test-Path -LiteralPath $ready) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 100 }
     $actualArgs = Get-Content -LiteralPath $received -Encoding utf8
-    if ($actualArgs[0] -ne '2' -or !$actualArgs[1].EndsWith(('-dataPath "' + $pack + '"'))) {
+    if ($actualArgs[0] -ne '6' -or !$actualArgs[1].EndsWith(('-dataPath "' + $pack + '" -Server.SoldierRespawnTimeScale 0.5 -SyncedGame.ManDownTimeModifier 0.258620689655'))) {
         throw "Unexpected Frosty child arguments: $actualArgs"
     }
     'PASS: vanilla and Frosty launch, exact Unicode data path, invalid packs, working directory and duplicate process'

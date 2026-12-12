@@ -1,8 +1,7 @@
-# Distribution contract shared by the packager and the portable updater.
+# Distribution contract shared by the packager and the release tests.
 function Get-LauncherFiles {
     'BF1BotSrvLauncher.exe', 'VERSION', 'LICENSE', 'README.md',
-    'assets/behavior.json', 'assets/names.txt', 'assets/settings.json', 'assets/presets.json',
-    'tools/ReleaseLayout.ps1', 'tools/Update-Launcher.ps1', 'tools/InteractiveUpdate.ps1'
+    'assets/behavior.json', 'assets/names.txt', 'assets/settings.json', 'assets/presets.json'
     foreach ($id in 'v34_default','vanilla_conservative','no_mortar_infantry',
                      'intense_battlefield','training_range','stock_gameplay') {
         "assets/profiles/$id.txt"

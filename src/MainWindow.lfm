@@ -182,30 +182,6 @@ object LauncherWindow: TLauncherWindow
         Align = alTop
         Height = 40
         BevelOuter = bvNone
-        object OnlineUpdateButton: TButton
-          Left = 260
-          Top = 4
-          Width = 110
-          Height = 30
-          Caption = '检查更新…'
-          OnClick = UpdateClick
-        end
-        object LocalUpdateButton: TButton
-          Left = 380
-          Top = 4
-          Width = 116
-          Height = 30
-          Caption = '本地包更新…'
-          OnClick = UpdateClick
-        end
-        object SelectLogButton: TButton
-          Left = 508
-          Top = 4
-          Width = 90
-          Height = 30
-          Caption = '选择日志…'
-          OnClick = DiagnosticsClick
-        end
         object AnalyzeButton: TButton
           Left = 8
           Top = 4
@@ -220,6 +196,14 @@ object LauncherWindow: TLauncherWindow
           Width = 130
           Height = 30
           Caption = '导出诊断包…'
+          OnClick = DiagnosticsClick
+        end
+        object SelectLogButton: TButton
+          Left = 258
+          Top = 4
+          Width = 90
+          Height = 30
+          Caption = '选择日志…'
           OnClick = DiagnosticsClick
         end
       end

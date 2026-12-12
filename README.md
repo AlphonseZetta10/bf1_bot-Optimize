@@ -56,16 +56,11 @@ lazbuild --widgetset=win32 src/BF1Native.lpi
 .\build\BF1BotSrvLauncher.exe
 ```
 
-`win32` 是 Windows 原生控件后端的名称。使用 x86_64 工具链即可生成 64 位 EXE。程序从可执行文件目录或工作目录向上查找 `VERSION` 和 [assets](assets)，也接受 `--root <资料根目录>`。分发时使用 `tools/Build-Release.ps1` 生成的 ZIP，解压后保留 EXE、`VERSION`、`assets` 和 `tools` 的相对位置。启动器无需 Python 或浏览器运行时。
+`win32` 是 Windows 原生控件后端的名称。使用 x86_64 工具链即可生成 64 位 EXE。程序从可执行文件目录或工作目录向上查找 `VERSION` 和 [assets](assets)，也接受 `--root <资料根目录>`。分发时使用 `tools/Build-Release.ps1` 生成的 ZIP，解压后保留 EXE、`VERSION` 和 `assets` 的相对位置。启动器无需 Python 或浏览器运行时。
 
-## 诊断与更新
+## 诊断
 
-在「诊断」页选择一份 `runtime_<PID>.log`（默认最近一次），可读取整份对局记录，并在日志所在目录或其游戏目录核对同 PID 补丁会话。「导出」将本次选择的诊断结果保存为脱敏 ZIP。指标包括停滞时长、翻越响应、战区目标切换、部署距前线、载具补位和人机活动频率。发行包中的「检查更新」从本项目 GitHub Release 查找版本，确认后下载并核验 SHA-256。「本地包更新」使用本地 ZIP 和同名 `.sha256`。两种方式只更新启动器发行文件，保留个人预设与目录偏好。关闭启动器后也可运行：
-
-```powershell
-.\tools\Update-Launcher.ps1 -CheckOnly
-.\tools\Update-Launcher.ps1 -Archive 'D:\Downloads\BF1BotSrvLauncher-v0.6.1-win-x64.zip'
-```
+在「诊断」页选择一份 `runtime_<PID>.log`（默认最近一次），可读取整份对局记录，并在日志所在目录或其游戏目录核对同 PID 补丁会话。「导出」将本次选择的诊断结果保存为脱敏 ZIP。指标包括停滞时长、翻越响应、战区目标切换、部署距前线、载具补位和人机活动频率。
 
 ## 工程入口
 

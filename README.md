@@ -39,6 +39,12 @@ GUI 和快捷启动共用原生启动逻辑。游戏进程创建后，启动器�
 .\build\BF1BotSrvLauncher.exe --play --game-dir 'D:\Games\Battlefield 1' --frosty-pack 'My BF1 Pack'
 ```
 
+## 为什么选择 Lazarus
+
+选择 Lazarus LCL 和 Free Pascal 的主要原因是希望启动器能兼容 **Windows 7 x64**。LCL 的 Win32 后端使用系统原生控件，Free Pascal 可直接编译出 64 位原生程序。用户无需额外安装桌面运行时即可打开启动器。当前版本在 Windows 7 上的完整功能仍待实机验证。
+
+我们也考虑过 Rust 和 .NET 10。Rust 为 Windows 7 提供了专用的 Tier 3 编译目标，需要自行构建标准库，增加了构建和维护成本。微软未将 Windows 7 列入 .NET 10 的官方支持范围。[Rust 的 Windows 7 编译目标](https://doc.rust-lang.org/rustc/platform-support/win7-windows-gnu.html) · [.NET 10 支持的操作系统](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)
+
 ## 从源码构建
 
 已验证 Lazarus 4.8、FPC 3.2.2、Windows x64。在 IDE 打开 [BF1Native.lpi](src/BF1Native.lpi)，或从仓库根目录执行：

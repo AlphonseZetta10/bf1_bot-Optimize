@@ -33,6 +33,10 @@ begin
       try
         Normalized.Objects['modules'].Objects['dynamic_deploy'].Floats['crowding_weight']:=3.25;
         StageBehavior(Model,Normalized,Docs);
+        Docs.SetText(sfTweaks,'[fixed_weapons]'+#10+'use_frequency_pct=72'+#10);
+        Reloaded:=ReadBehavior(Dir,Model,Docs);
+        try if Reloaded.Objects['modules'].Objects['fixed_weapons'].Integers['use_frequency_pct']<>72 then Halt(17)
+        finally Reloaded.Free end;
         Before:=Docs.Text(sfTable);
         Delete(Before,1,Pos(#10,Before));
         Delete(Before,1,Pos(#10,Before));

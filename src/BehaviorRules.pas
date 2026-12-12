@@ -91,6 +91,24 @@ begin
   end;
 end;
 
+procedure AppendDormantSettings(Model,Modules:TJSONObject; Lines:TStrings);
+var I,J:Integer; M,K:string; Fields,Options,Entry,Dormant:TJSONObject;
+begin
+  for I:=0 to Modules.Count-1 do begin
+    M:=Modules.Names[I]; Options:=Modules.Objects[M]; if Options.Booleans['enabled'] then Continue;
+    Fields:=Model.Objects['modules'].Objects[M].Objects['fields'];
+    Entry:=TJSONObject.Create; Dormant:=TJSONObject.Create; Entry.Add(M,Dormant);
+    try
+      for J:=0 to Fields.Count-1 do begin
+        K:=Fields.Names[J]; if K='enabled' then Continue;
+        if Options.Find(K).AsString<>Fields.Objects[K].Find('default').AsString then
+          Dormant.Add(K,Options.Find(K).Clone);
+      end;
+      if Dormant.Count>0 then Lines.Add('# bf1bot-gui dormant parameters: '+Entry.AsJSON);
+    finally Entry.Free end;
+  end;
+end;
+
 function CompileBehavior(Model,Config:TJSONObject):string;
 var I,J:Integer; Rows:TJSONArray; Mods,Ext,Row,Options:TJSONObject; M,K,B:string;
   Lines,Active:TStringList;
@@ -100,6 +118,7 @@ begin
   try
     Lines.LineBreak:=#10;
     Lines.Add('# BF1BOT v0.5.21'); Lines.Add('# BF1BOT settings '+Config.AsJSON);
+    AppendDormantSettings(Model,Mods,Lines);
     for I:=0 to Rows.Count-1 do begin
       Row:=Rows.Objects[I]; M:=Row.Strings['module']; Options:=Mods.Get(M,TJSONObject(nil));
       if Options=nil then begin
@@ -226,7 +245,7 @@ begin
   finally Lines.Free; Index.Free; Config.Free end;
 end;
 
-function ReadBehavior(const Root:string; Model:TJSONObject; Docs:TSettingsFiles):TJSONObject;
+function ReadRuleSettings(const Root:string; Model:TJSONObject; Docs:TSettingsFiles):TJSONObject;
 var I:Integer; K,Text,Line:string; Builtins,Raw:TJSONObject; Lines:TStringList;
 begin
   Text:=Docs.Text(sfTable); Builtins:=Model.Objects['builtins'];
@@ -241,12 +260,30 @@ begin
       Result.Free; raise Exception.Create('已部署的行为表与设置记录不一致。');
     end;
   finally Lines.Free end;
+  if Pos('# bf1bot-gui dormant parameters: ',Text)>0 then Exit(DecodeExternalBehavior(Model,Text,Docs));
   for I:=0 to Builtins.Count-1 do begin
     K:=Builtins.Names[I];
     if RuleDiff(Text,ReadBytes(Root+'/assets/profiles/'+K+'.txt'))='' then
       Exit(Builtins.Objects[K].Clone as TJSONObject);
   end;
   Result:=DecodeExternalBehavior(Model,Text,Docs);
+end;
+
+function ReadBehavior(const Root:string; Model:TJSONObject; Docs:TSettingsFiles):TJSONObject;
+var Raw:TJSONObject; Ini:RawByteString;
+  procedure Overlay(const Module,Section,Key:string);
+  var V:RawByteString;
+  begin
+    if FindValue(Ini,Section,Key,V) then Raw.Objects['modules'].Objects[Module].Strings[Key]:=V;
+  end;
+begin
+  Raw:=ReadRuleSettings(Root,Model,Docs);
+  try
+    Ini:=Docs.Text(sfTweaks);
+    Overlay('fixed_weapons','fixed_weapons','use_frequency_pct');
+    Overlay('mortar_nerf','mortar','aim_accuracy_pct');
+    Result:=NormalizeBehavior(Model,Raw);
+  finally Raw.Free end;
 end;
 
 procedure StageBehavior(Model,Config:TJSONObject; Docs:TSettingsFiles);

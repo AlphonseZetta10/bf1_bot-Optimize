@@ -17,7 +17,7 @@ type
     OnlineUpdateButton, LocalUpdateButton: TButton;
     DiagnosticTab: TTabSheet;
     DiagnosticText: TMemo;
-    AnalyzeButton, ExportButton: TButton;
+    AnalyzeButton, ExportButton, SelectLogButton: TButton;
     NamesActions, PresetActions, DiagnosticActions: TPanel;
     FilesView: TListView;
     PatchReport: TMemo;
@@ -50,7 +50,7 @@ type
     procedure PresetChanged(Sender: TObject);
     procedure FilterChanged(Sender: TObject);
   private
-    FRoot, FPackGameDir: string;
+    FRoot, FPackGameDir, FRuntimeLog: string;
     FNames: TStringList;
     FNamesImported: Boolean;
     FPresets: TPresetList;
@@ -112,6 +112,7 @@ const Assets: array[0..6] of string =
 var I: Integer; Item: TListItem; Dir: string;
 begin
   Dir := DirectoryEdit.Text;
+  if FPackGameDir<>Dir then FRuntimeLog:='';
   FilesView.Items.BeginUpdate;
   try
     FilesView.Clear;
@@ -272,16 +273,29 @@ begin
   except on E:Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.DiagnosticsClick(Sender:TObject);
-var D:TSaveDialog;
+var D:TSaveDialog; OpenLog:TOpenDialog; ReportDir:string;
 begin
   try
-    BuildReport(FRoot,DirectoryEdit.Text,DiagnosticText.Lines);
+    if Sender=AnalyzeButton then FRuntimeLog:='';
+    if Sender=SelectLogButton then begin
+      OpenLog:=TOpenDialog.Create(Self);
+      try
+        OpenLog.InitialDir:=IncludeTrailingPathDelimiter(DirectoryEdit.Text)+'reports';
+        OpenLog.Filter:='对局遥测 (runtime_*.log)|runtime_*.log';
+        if not OpenLog.Execute then Exit;
+        FRuntimeLog:=OpenLog.FileName;
+      finally OpenLog.Free end;
+    end;
+    ReportDir:=DirectoryEdit.Text;
+    if SameText(ExtractFileName(ExtractFileDir(FRuntimeLog)),'reports') then
+      ReportDir:=ExtractFileDir(ExtractFileDir(FRuntimeLog));
+    BuildReport(FRoot,ReportDir,DiagnosticText.Lines,FRuntimeLog);
     if Sender<>ExportButton then Exit;
     D:=TSaveDialog.Create(Self);
     try
       D.Filter:='诊断包 (*.zip)|*.zip'; D.DefaultExt:='zip';
       D.FileName:='BF1-diagnostics.zip'; D.Options:=[ofOverwritePrompt,ofPathMustExist];
-      if D.Execute then ExportReport(FRoot,DirectoryEdit.Text,D.FileName);
+      if D.Execute then ExportReport(FRoot,ReportDir,D.FileName,FRuntimeLog);
     finally D.Free end;
   except on E:Exception do ShowError(E.Message) end;
 end;

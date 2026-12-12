@@ -188,6 +188,14 @@ object LauncherWindow: TLauncherWindow
           Caption = '本地包更新…'
           OnClick = UpdateClick
         end
+        object SelectLogButton: TButton
+          Left = 508
+          Top = 4
+          Width = 90
+          Height = 30
+          Caption = '选择日志…'
+          OnClick = DiagnosticsClick
+        end
         object AnalyzeButton: TButton
           Left = 8
           Top = 4

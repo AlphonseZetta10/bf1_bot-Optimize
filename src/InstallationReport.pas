@@ -3,9 +3,9 @@ unit InstallationReport;
 interface
 uses Classes, SysUtils;
 function ComponentStatus(const Dir,Name:string):string;
-procedure DescribePatch(const Dir: string; Report: TStrings);
+procedure DescribePatch(const Dir: string; Report: TStrings; const PID:string='');
 implementation
-uses RegExpr;
+uses RegExpr,StreamEx;
 function ComponentStatus(const Dir,Name:string):string;
 var F:TFileStream; Path,Ext:string; Sig,Offset:LongWord; Magic,Machine,Flags:Word;
 begin
@@ -30,10 +30,10 @@ begin
     finally F.Free end;
   except on E:EStreamError do Result:='暂时无法读取' end;
 end;
-procedure DescribePatch(const Dir: string; Report: TStrings);
+procedure DescribePatch(const Dir: string; Report: TStrings; const PID:string);
 var
   F: TFileStream;
-  Lines: TStringList;
+  Reader:TStreamReader;
   Header, Counts, Watch, VersionField: TRegExpr;
   Path, Line, Body, Session, Summary, Watchdog, VersionText: string;
   N, Reverted: Integer;
@@ -45,31 +45,27 @@ begin
     Report.Add('尚无补丁运行日志。');
     Exit;
   end;
-  Lines := TStringList.Create;
+  Reader:=nil;
   VersionField:=TRegExpr.Create;
   Header := TRegExpr.Create;
   Counts := TRegExpr.Create;
   Watch := TRegExpr.Create;
   try
     F := TFileStream.Create(Path,fmOpenRead or fmShareDenyNone);
-    try
-      N := 2*1024*1024;
-      if F.Size<N then N := F.Size;
-      F.Seek(-N,soEnd);
-      SetLength(Data,N);
-      if N>0 then F.ReadBuffer(Data[1],N);
-    finally F.Free end;
+    if (PID='') and (F.Size>2*1024*1024) then F.Seek(-2*1024*1024,soEnd);
+    Reader:=TStreamReader.Create(F,65536,True);
     Header.Expression := '^\[\d\d:\d\d:\d\d\.\d+ pid=(\d+)\]\s*(.*)$';
     Counts.Expression := '^patch summary:\s*ok=(\d+)\s+fail=(\d+)\s+skipped=(\d+)';
     Watch.Expression := '^watchdog end:\s*applied=(\d+)\s+failed=(\d+)\s+total=(\d+)';
     VersionField.Expression:='(?:^| )version=(v?[0-9]+\.[0-9]+(?:\.[0-9]+)?)(?: |$)';
-    Lines.Text := Data;
     Session := '';
     Summary := '';
     Watchdog := '';
     Reverted := 0;
-    for Line in Lines do begin
+    while not Reader.EOF do begin
+      Reader.ReadLine(Line);
       if not Header.Exec(Line) then Continue;
+      if (PID<>'') and (Header.Match[1]<>PID) then Continue;
       Body := Header.Match[2];
       if Pos('=== dinput8 proxy attach',Body)=1 then begin
         VersionText:=''; if VersionField.Exec(Body) then VersionText:=' · '+VersionField.Match[1];
@@ -82,12 +78,12 @@ begin
         Watchdog := Format('监测通过 %s，失败 %s，共 %s',[Watch.Match[1],Watch.Match[2],Watch.Match[3]]);
       if Pos('REVERTED',Body)>0 then Inc(Reverted);
     end;
-    if Session='' then begin Report.Add('日志末尾未找到可识别的代理启动记录。'); Exit end;
+    if Session='' then begin Report.Add('未找到匹配的代理启动记录。'); Exit end;
     Report.Add('最近记录的代理会话 PID '+Session+VersionText);
     if Summary='' then Summary := '尚无补丁应用汇总';
     Report.Add(Summary);
     if Watchdog<>'' then Report.Add(Watchdog);
     if Reverted>0 then Report.Add(Format('检测到 %d 次补丁被还原。',[Reverted]));
-  finally VersionField.Free; Watch.Free; Counts.Free; Header.Free; Lines.Free end;
+  finally VersionField.Free; Watch.Free; Counts.Free; Header.Free; Reader.Free end;
 end;
 end.

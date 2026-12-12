@@ -44,6 +44,13 @@ object GameplayForm: TGameplayForm
       Caption = '另存个人预设…'
       OnClick = SaveDraftClick
     end
+    object BehaviorButton: TButton
+      Left = 472
+      Width = 100
+      Height = 30
+      Caption = '行为模块…'
+      OnClick = BehaviorClick
+    end
     object CancelButton: TButton
       Left = 244
       Width = 80

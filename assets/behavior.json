@@ -1,0 +1,2264 @@
+{
+  "modules": {
+    "dense_contact": {
+      "title": "进点投掷节奏",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        }
+      }
+    },
+    "driver_retry": {
+      "title": "弃车重试冷却",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        }
+      }
+    },
+    "grenades": {
+      "title": "手雷投掷",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "max_distance_m": {
+          "type": "enum",
+          "default": 40,
+          "description": "入口和投掷前的距离上限（米）",
+          "choices": [
+            "36",
+            "38",
+            "40",
+            "50"
+          ],
+          "key": "max_distance_m"
+        },
+        "contact_mode": {
+          "type": "enum",
+          "default": "fast",
+          "description": "fast 为 0.8 / 0.4 秒，stock 为 5.0 / 2.25 秒",
+          "choices": [
+            "fast",
+            "stock"
+          ],
+          "key": "contact_mode"
+        },
+        "min_targets": {
+          "type": "int",
+          "default": 1,
+          "description": "目标数门槛，保留原生特殊分支修正",
+          "min": 1,
+          "max": 4,
+          "key": "min_targets"
+        },
+        "cooldown_ticks": {
+          "type": "int",
+          "default": 20,
+          "description": "准备、重置和取消的基础冷却（tick）",
+          "min": 10,
+          "max": 120,
+          "key": "cooldown_ticks"
+        }
+      }
+    },
+    "support": {
+      "title": "医疗与弹药支援",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "heal_health_threshold": {
+          "type": "float",
+          "default": 95.0,
+          "description": "低于此血量时允许医疗支援",
+          "min": 50.0,
+          "max": 99.0,
+          "key": "heal_health_threshold"
+        },
+        "search_radius_m": {
+          "type": "float",
+          "default": 15.0,
+          "description": "队友支援搜索半径（米），原版 9 米",
+          "min": 6.0,
+          "max": 30.0,
+          "key": "search_radius_m"
+        },
+        "max_vertical_diff_m": {
+          "type": "float",
+          "default": 4.0,
+          "description": "支援目标高度差上限（米）",
+          "min": 1.5,
+          "max": 10.0,
+          "key": "max_vertical_diff_m"
+        },
+        "ammo_reserve_threshold": {
+          "type": "int",
+          "default": 40,
+          "description": "备弹不超过此值时允许补给；原版 15",
+          "min": 5,
+          "max": 100,
+          "key": "ammo_reserve_threshold"
+        },
+        "cooldown_ticks": {
+          "type": "int",
+          "default": 360,
+          "description": "医疗与弹药支援冷却（tick，60 tick 约 1 秒）",
+          "min": 120,
+          "max": 1200,
+          "key": "cooldown_ticks"
+        },
+        "remove_heal_score_bias": {
+          "type": "bool",
+          "default": true,
+          "description": "移除医疗评分偏置",
+          "key": "remove_heal_score_bias"
+        }
+      }
+    },
+    "vehicle_crew": {
+      "title": "载具席位补充",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "max_seat_limit": {
+          "type": "int",
+          "default": 8,
+          "description": "补员时扫描的最大席位数",
+          "min": 2,
+          "max": 8,
+          "key": "max_seat_limit"
+        }
+      }
+    },
+    "autoboard": {
+      "title": "存活人机自动上车",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "max_horizontal_m": {
+          "type": "float",
+          "default": 5.0,
+          "description": "允许上车的水平距离上限（米）",
+          "min": 2.0,
+          "max": 15.0,
+          "key": "max_horizontal_m"
+        },
+        "max_altitude_m": {
+          "type": "float",
+          "default": 3.0,
+          "description": "允许上车的高度差上限（米）",
+          "min": 1.0,
+          "max": 10.0,
+          "key": "max_altitude_m"
+        },
+        "team_vehicle_cap": {
+          "type": "int",
+          "default": 14,
+          "description": "达到此队伍载具计数时跳过自动上车",
+          "min": 4,
+          "max": 32,
+          "key": "team_vehicle_cap"
+        }
+      }
+    },
+    "mortar_nerf": {
+      "title": "迫击炮限制",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "team_limit": {
+          "type": "int",
+          "default": 1,
+          "description": "每队迫击炮上限。0 禁止人机通过此部署路径部署迫击炮，原版上限为 8。",
+          "min": 0,
+          "max": 8,
+          "key": "team_limit"
+        },
+        "aim_accuracy_pct": {
+          "type": "int",
+          "default": 65,
+          "description": "100 使用原有瞄准精度。数值越低，每发炮弹的瞄准偏差越大。0 为最大偏差。",
+          "min": 0,
+          "max": 100,
+          "key": "aim_accuracy_pct"
+        },
+        "disable_auto_refill": {
+          "type": "bool",
+          "default": true,
+          "description": "禁止自动补弹，打空后请求离座",
+          "key": "disable_auto_refill"
+        },
+        "dismount_cooldown_ticks": {
+          "type": "int",
+          "default": 1350,
+          "description": "离座冷却基础值（tick）",
+          "min": 120,
+          "max": 3600,
+          "key": "dismount_cooldown_ticks"
+        },
+        "failed_deploy_cooldown_ticks": {
+          "type": "int",
+          "default": 1350,
+          "description": "部署失败后的冷却（tick）",
+          "min": 150,
+          "max": 3600,
+          "key": "failed_deploy_cooldown_ticks"
+        },
+        "poll_interval_ticks": {
+          "type": "int",
+          "default": 90,
+          "description": "轮询间隔（tick）",
+          "min": 24,
+          "max": 120,
+          "key": "poll_interval_ticks"
+        },
+        "post_shot_ticks": {
+          "type": "int",
+          "default": 120,
+          "description": "射击之后的等待（tick）",
+          "min": 60,
+          "max": 127,
+          "key": "post_shot_ticks"
+        },
+        "no_discharge_retry_ticks": {
+          "type": "int",
+          "default": 120,
+          "description": "未出弹后的重试间隔（tick）",
+          "min": 60,
+          "max": 127,
+          "key": "no_discharge_retry_ticks"
+        }
+      }
+    },
+    "aircraft_anti_aa": {
+      "title": "飞机优先对付防空炮",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "aa_acquisition_range_m": {
+          "type": "float",
+          "default": 1250.0,
+          "description": "飞机炮手搜索有人防空炮的距离（米）",
+          "min": 400.0,
+          "max": 2000.0,
+          "key": "aa_acquisition_range_m"
+        },
+        "aa_priority_bonus": {
+          "type": "float",
+          "default": 500.0,
+          "description": "有人防空炮的目标评分加成",
+          "min": 0.0,
+          "max": 1500.0,
+          "key": "aa_priority_bonus"
+        }
+      }
+    },
+    "dynamic_deploy": {
+      "title": "动态部署",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "near_best_ratio": {
+          "type": "float",
+          "default": 0.75,
+          "description": "候选据点分数至少达到最佳分数的比例",
+          "min": 0.4,
+          "max": 1.0,
+          "key": "near_best_ratio"
+        },
+        "crowding_weight": {
+          "type": "float",
+          "default": 2.0,
+          "description": "部署点拥挤惩罚权重",
+          "min": 0.5,
+          "max": 5.0,
+          "key": "crowding_weight"
+        },
+        "crowding_cap": {
+          "type": "float",
+          "default": 40.0,
+          "description": "部署点拥挤惩罚上限",
+          "min": 10.0,
+          "max": 100.0,
+          "key": "crowding_cap"
+        }
+      }
+    },
+    "fixed_weapons": {
+      "title": "定点武器",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "allow_heavy_mg": {
+          "type": "bool",
+          "default": true,
+          "description": "允许人机登上定点重机枪。关闭后仍可使用防空炮、野战炮和攻城炮。",
+          "key": "allow_heavy_mg"
+        },
+        "use_frequency_pct": {
+          "type": "int",
+          "default": 150,
+          "description": "100 使用原有选择频率。调低可减少人机主动占用，调高会优先考虑附近可用炮位并提高每队操作数量上限。0 禁止新占用。",
+          "min": 0,
+          "max": 200,
+          "key": "use_frequency_pct"
+        },
+        "no_target_approach_m": {
+          "type": "float",
+          "default": 15.0,
+          "description": "无目标时允许接近的水平距离（米）",
+          "min": 5.0,
+          "max": 30.0,
+          "key": "no_target_approach_m"
+        },
+        "standby_hold_m": {
+          "type": "float",
+          "default": 18.0,
+          "description": "待机接近允许的水平距离（米）",
+          "min": 8.0,
+          "max": 35.0,
+          "key": "standby_hold_m"
+        },
+        "max_height_diff_m": {
+          "type": "float",
+          "default": 6.0,
+          "description": "定点武器允许的高度差（米）",
+          "min": 2.0,
+          "max": 12.0,
+          "key": "max_height_diff_m"
+        }
+      }
+    },
+    "frontline_fix": {
+      "title": "前线推进修正",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        }
+      }
+    },
+    "stuck_recovery": {
+      "title": "卡死脱困",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "sample_seconds": {
+          "type": "float",
+          "default": 0.65,
+          "description": "卡死检测采样间隔（秒）",
+          "min": 0.3,
+          "max": 1.5,
+          "key": "sample_seconds"
+        },
+        "min_progress_m": {
+          "type": "float",
+          "default": 0.25,
+          "description": "每次采样要求的最小位移（米）",
+          "min": 0.1,
+          "max": 0.6,
+          "key": "min_progress_m"
+        },
+        "total_stall_seconds": {
+          "type": "float",
+          "default": 1.8,
+          "description": "触发脱困的累计停滞时间（秒）",
+          "min": 0.8,
+          "max": 4.0,
+          "key": "total_stall_seconds"
+        },
+        "obstruction_retry_ticks": {
+          "type": "int",
+          "default": 8,
+          "description": "障碍探测后的重试间隔（tick）",
+          "min": 4,
+          "max": 30,
+          "key": "obstruction_retry_ticks"
+        },
+        "vault_fail_repath_ticks": {
+          "type": "int",
+          "default": 12,
+          "description": "翻越失败后的重寻路间隔（tick）",
+          "min": 4,
+          "max": 45,
+          "key": "vault_fail_repath_ticks"
+        },
+        "prefer_lateral_detour": {
+          "type": "bool",
+          "default": true,
+          "description": "优先尝试原生几何检测允许的侧向绕行角",
+          "key": "prefer_lateral_detour"
+        }
+      }
+    },
+    "vault_optimization": {
+      "title": "翻越阈值优化",
+      "fields": {
+        "enabled": {
+          "type": "bool",
+          "default": true,
+          "description": "启用该行为模块。",
+          "key": "enabled"
+        },
+        "low_motion_trigger_seconds": {
+          "type": "float",
+          "default": 0.33,
+          "description": "常规前进路线触发低探测线的连续低位移时长（秒）",
+          "min": 0.15,
+          "max": 1.2,
+          "key": "low_motion_trigger_seconds"
+        },
+        "low_probe_height_m": {
+          "type": "float",
+          "default": 0.42,
+          "description": "动态压低后的前向探测线高度（脚下起算，米）",
+          "min": 0.25,
+          "max": 0.65,
+          "key": "low_probe_height_m"
+        },
+        "low_motion_step_m": {
+          "type": "float",
+          "default": 0.02,
+          "description": "低位移采样阈值（米，达到或超过即清零计时）",
+          "min": 0.005,
+          "max": 0.1,
+          "key": "low_motion_step_m"
+        },
+        "candidate_min_height_m": {
+          "type": "float",
+          "default": 0.28,
+          "description": "原生翻越候选障碍高度下限（米）",
+          "min": 0.15,
+          "max": 0.5,
+          "key": "candidate_min_height_m"
+        },
+        "candidate_max_height_m": {
+          "type": "float",
+          "default": 2.85,
+          "description": "原生翻越候选障碍高度上限（米）",
+          "min": 1.8,
+          "max": 3.5,
+          "key": "candidate_max_height_m"
+        },
+        "success_cooldown_ticks": {
+          "type": "int",
+          "default": 39,
+          "description": "成功翻越后的冷却（tick）",
+          "min": 15,
+          "max": 90,
+          "key": "success_cooldown_ticks"
+        },
+        "probe_retry_ticks": {
+          "type": "int",
+          "default": 8,
+          "description": "探测重试冷却基数（tick，实际带 +0..5 抖动）",
+          "min": 4,
+          "max": 30,
+          "key": "probe_retry_ticks"
+        }
+      }
+    }
+  },
+  "extensions": {
+    "corridor_roof_guard": {
+      "required": [],
+      "requiredRows": [],
+      "default": true
+    },
+    "vehicle_goal_hysteresis": {
+      "required": [],
+      "requiredRows": [],
+      "default": false
+    }
+  },
+  "rows": [
+    {
+      "module": "support",
+      "rva": "0x227800",
+      "expect": "00 00 00 00",
+      "bytes": "00 00 BE 42",
+      "why": "自建常量池槽0 = 95.0f，供 P1 重定向（.text 尾部填充区，稳定全 0）",
+      "operands": [
+        {
+          "key": "heal_health_threshold",
+          "offset": 0,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "support",
+      "rva": "0x227804",
+      "expect": "00 00 00 00",
+      "bytes": "00 00 70 41",
+      "why": "池槽1 = 15.0f，供 P2 选择半径重定向",
+      "operands": [
+        {
+          "key": "search_radius_m",
+          "offset": 0,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "support",
+      "rva": "0x227808",
+      "expect": "00 00 00 00",
+      "bytes": "00 00 80 40",
+      "why": "池槽2 = 4.0f，供 P3 竖直差门槛重定向",
+      "operands": [
+        {
+          "key": "max_vertical_diff_m",
+          "offset": 0,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x227300",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "0F 84 83 62 E5 FF 41 BF FF FF FF FF 48 8B 0D 4D 30 CA 00 48 81 C1 E0 92 9C 03 E8 C1 A0 E1 FF 48 8D 48 68 E8 B8 A0 E1 FF 48 89 C3 48 8D 4B 10 E8 9C 9A E1 FF 8D 70 FF 81 FE FE 00 00 00 0F 87 33 62 E5 FF FF C6 48 8D 8B C0 02 00 00 E8 8F A0 E1 FF 49 89 C6 31 FF",
+      "why": "Local candidate: native server roster (1..255)"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x227356",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "49 8D 0C FE E8 81 A0 E1 FF 48 89 C3 48 89 C1 E8 16 70 EB FF 84 C0 75 22 FF C7 39 F7 72 E2 E9 FD 61 E5 FF",
+      "why": "Select verified local human with the native identity predicate"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x227390",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "44 8B 6C 24 30 48 8D 8B 34 1C 00 00 E8 2F 9A E1 FF 44 39 E8 0F 85 CC 61 E5 FF 48 8D 8B 38 1D 00 00 E8 2A A0 E1 FF 48 89 C7 4C 8D 35 10 FD 7F 00 E9 2B 5F E5 FF",
+      "why": "Check player team; enter original live vehicle checks"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x2273D0",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "45 85 FF 78 0F 44 89 F8 48 69 C8 30 0F 00 00 E9 B1 5F E5 FF 48 8D 8F C0 01 00 00 E8 F0 9F E1 FF 48 89 C1 E8 E8 9F E1 FF 48 8D 88 A8 00 00 00 E8 DC 9F E1 FF 48 39 D8 0F 85 69 61 E5 FF E9 FE 5F E5 FF",
+      "why": "AI: original record; human: verify driver seat occupant"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x227430",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "31 C0 41 83 FF FF 0F 94 C0 89 44 24 20 48 8D 44 24 50 48 89 44 24 28 48 8D 0D 22 00 00 00 E9 98 61 E5 FF",
+      "why": "Record driver_local and current model on the same plan"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x227470",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "76 65 68 69 63 6C 65 5F 63 72 65 77 5F 70 6C 61 6E 20 69 6E 64 65 78 3D 25 75 20 65 6E 74 69 74 79 3D 25 70 20 73 65 61 74 3D 25 75 20 64 72 69 76 65 72 5F 6C 6F 63 61 6C 3D 25 75 20 6D 6F 64 65 6C 3D 25 73 00",
+      "why": "Extended vehicle_crew_plan format"
+    },
+    {
+      "module": "grenades",
+      "rva": "0x11CF43",
+      "expect": "0F 2F 35 2A 66 15 00",
+      "bytes": "0F 2F 35 0E C2 10 00",
+      "why": "G1 entry distance upper 38.0 -> 40.0",
+      "distances": {
+        "36": "0F 2F 35 26 66 15 00",
+        "38": "0F 2F 35 2A 66 15 00",
+        "40": "0F 2F 35 0E C2 10 00",
+        "50": "0F 2F 35 3E 66 15 00"
+      }
+    },
+    {
+      "module": "grenades",
+      "rva": "0x11D219",
+      "expect": "F3 44 0F 10 0D 4E 63 15 00",
+      "bytes": "F3 44 0F 10 0D 36 BF 10 00",
+      "why": "G2 xmm9 upper 36.0 -> 40.0",
+      "distances": {
+        "36": "F3 44 0F 10 0D 4E 63 15 00",
+        "38": "F3 44 0F 10 0D 52 63 15 00",
+        "40": "F3 44 0F 10 0D 36 BF 10 00",
+        "50": "F3 44 0F 10 0D 66 63 15 00"
+      }
+    },
+    {
+      "module": "grenades",
+      "rva": "0x11D2D5",
+      "expect": "F3 0F 10 05 4F BE 10 00",
+      "bytes": "F3 0F 10 05 23 61 15 00",
+      "why": "G5 contact age (<2 targets) 5.0 -> 0.8",
+      "when": "contact_mode",
+      "active": "fast"
+    },
+    {
+      "module": "grenades",
+      "rva": "0x11D2CB",
+      "expect": "F3 0F 10 05 D9 61 15 00",
+      "bytes": "F3 0F 10 05 D5 BD 10 00",
+      "why": "G6 contact age (>=2 targets) 2.25 -> 0.4",
+      "when": "contact_mode",
+      "active": "fast"
+    },
+    {
+      "module": "grenades",
+      "rva": "0x11D2B4",
+      "expect": "83 C1 02",
+      "bytes": "83 C1 01",
+      "why": "G9 required contacts 2 -> 1",
+      "operands": [
+        {
+          "key": "min_targets",
+          "offset": 2,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "grenades",
+      "rva": "0x11CFCE",
+      "expect": "48 83 C1 5A",
+      "bytes": "48 83 C1 14",
+      "why": "G10 prepare cooldown 90 -> 20 ticks",
+      "operands": [
+        {
+          "key": "cooldown_ticks",
+          "offset": 3,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "grenades",
+      "rva": "0x11CC4B",
+      "expect": "48 83 C1 5A",
+      "bytes": "48 83 C1 14",
+      "why": "G11 state reset cooldown 90 -> 20 ticks",
+      "operands": [
+        {
+          "key": "cooldown_ticks",
+          "offset": 3,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "grenades",
+      "rva": "0x11CF08",
+      "expect": "48 83 C0 5A",
+      "bytes": "48 83 C0 14",
+      "why": "G12 cancel cooldown 90 -> 20 ticks",
+      "operands": [
+        {
+          "key": "cooldown_ticks",
+          "offset": 3,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "support",
+      "rva": "0x11EFE0",
+      "expect": "F3 0F 10 05 E8 45 15 00",
+      "bytes": "F3 0F 10 05 18 88 10 00",
+      "why": "P1 医疗血量门槛：movss xmm0,[rip+0x1545E8]=85.0 改指向池槽0(95.0)，即血量<95 才不跳过"
+    },
+    {
+      "module": "support",
+      "rva": "0x11F01E",
+      "expect": "F3 0F 10 0D 02 45 15 00",
+      "bytes": "F3 0F 10 0D DE 87 10 00",
+      "why": "P2 支援选择半径：movss xmm1,[rip+0x154502]=9.0 改指向池槽1(15.0)，目标搜索半径 9m→15m"
+    },
+    {
+      "module": "support",
+      "rva": "0x11EF88",
+      "expect": "0F 2F 05 4D 45 15 00",
+      "bytes": "0F 2F 05 79 88 10 00",
+      "why": "P3 竖直差过滤：comiss xmm0,[rip+0x15454D]=2.5 改指向池槽2(4.0)，允许楼梯/上下层队友"
+    },
+    {
+      "module": "support",
+      "rva": "0x11F00B",
+      "expect": "83 F8 0F",
+      "bytes": "83 F8 28",
+      "why": "P4 弹药门槛：cmp eax,15 改 40（目标备弹<=40 就补弹），立即数无需重定向",
+      "operands": [
+        {
+          "key": "ammo_reserve_threshold",
+          "offset": 2,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "support",
+      "rva": "0x11F70F",
+      "expect": "B9 84 03 00 00",
+      "bytes": "B9 68 01 00 00",
+      "why": "P5 冷却：mov ecx,900 tick 改 360 tick(60Hz 下 15s→6s)，只作用于 heal/ammo 默认分支",
+      "operands": [
+        {
+          "key": "cooldown_ticks",
+          "offset": 1,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "support",
+      "rva": "0x11EFED",
+      "expect": "F3 0F 10 05 6F 47 15 00",
+      "bytes": "F3 0F 10 05 2B A1 10 00",
+      "why": "Eligible heal: distance + 0.0, same score as ammo",
+      "when": "remove_heal_score_bias",
+      "active": true
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D354",
+      "expect": "0F 83 23 02 00 00",
+      "bytes": "0F 8D 23 02 00 00",
+      "why": "Accept local sentinel -1; bound every bot slot"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D38B",
+      "expect": "41 8B C7 48 69 C8 30 0F 00 00",
+      "bytes": "E9 40 A0 1A 00 90 90 90 90 90",
+      "why": "Split player and AI before dereferencing the AI record"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D45E",
+      "expect": "48 8D 15 63 63 1E 00 48 8D 4C 24 50 E8 F9 EB 11 00 48 85 C0 75 1A 48 8D 15 55 63 1E 00 48 8D 4C 24 50 E8 E3 EB 11 00 48 85 C0 0F 84 E8 00 00 00",
+      "bytes": "81 FB BF 00 00 00 0F 84 0C 01 00 00 48 8D 4C 24 50 80 39 00 0F 84 FE 00 00 00 E8 43 5C FF FF 84 C0 0F 85 F1 00 00 00 EB 07 90 90 90 90 90 90 90",
+      "why": "Reject empty/truncated model and native behemoth class"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D5E4",
+      "expect": "48 8D 0D F5 61 1E 00",
+      "bytes": "E9 47 9E 1A 00 90 90",
+      "why": "Use attributed plan format"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D2A2",
+      "expect": "0F 84 E1 02 00 00",
+      "bytes": "E9 59 A0 1A 00 90",
+      "why": "Try the local human first, then bot slot zero"
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D4DC",
+      "expect": "B9 03 00 00 00",
+      "bytes": "B9 08 00 00 00",
+      "why": "座位扫描上限 mov ecx,3 -> 8，可填满多于 2 个的剩余座位",
+      "operands": [
+        {
+          "key": "max_seat_limit",
+          "offset": 1,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D4E1",
+      "expect": "83 FE 03",
+      "bytes": "83 FE 08",
+      "why": "与上一条配套的 cmp esi,3 -> 8，保持 min(座位数,上限) 语义",
+      "operands": [
+        {
+          "key": "max_seat_limit",
+          "offset": 2,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D565",
+      "expect": "83 FE 03",
+      "bytes": "83 FE 08",
+      "why": "Seat loop repeat limit = 8",
+      "operands": [
+        {
+          "key": "max_seat_limit",
+          "offset": 2,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "vehicle_crew",
+      "rva": "0x7D568",
+      "expect": "B9 03 00 00 00",
+      "bytes": "B9 08 00 00 00",
+      "why": "Seat loop repeat clamp = 8",
+      "operands": [
+        {
+          "key": "max_seat_limit",
+          "offset": 1,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x2274C0",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "0F 84 19 57 E4 FF 48 8B 4C 24 78 48 8D 55 40 41 B8 00 00 C8 41 49 89 C2 E8 64 02 00 00 84 C0 0F 84 C0 01 00 00 4C 89 54 24 40 4C 89 D1 E8 8E 6E EB FF 84 C0 0F 84 AB 01 00 00 48 8B 4C 24 40 48 81 C1 34 1C 00 00 E8 C5 98 E1 FF 3B 44 24 54 0F 85 90 01 00 00 48 8D 4D",
+      "why": "Local driver, team, range/cooldown/seat and native enter",
+      "operands": [
+        {
+          "key": "max_horizontal_m",
+          "offset": 17,
+          "kind": "f",
+          "squared": true
+        }
+      ]
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x227518",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "70 E8 A2 BB E4 FF 84 C0 0F 85 7F 01 00 00 48 8B 4D F0 48 8D 15 D7 93 A8 00 8B 12 4C 8D 05 96 F8 7F 00 4D 8D 88 00 03 00 00 49 39 08 75 17 41 39 50 08 75 11 48 8B 05 A5 93 A8 00 49 3B 40 10 0F 82 48 01 00 00 49 83 C0 18 4D 39 C8 75 DB 8B 45 D8 3B 45 D4 0F 83 33 01",
+      "why": "Local driver, team, range/cooldown/seat and native enter"
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x227570",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "00 00 83 F8 0E 0F 83 2A 01 00 00 8B 54 24 54 48 8D 4D 40 E8 F8 7C EA FF 84 C0 0F 84 15 01 00 00 48 8B 4D F0 48 8B 55 90 48 8B 05 C1 2D CA 00 4C 8D 0D 2A 66 04 00 4C 89 0D 63 6B 43 00 48 05 20 5A 2F 06 48 87 D1 FF D0 8D 50 FF 83 FA 01 0F 87 E1 00 00 00 3B 45 00 0F",
+      "why": "Local driver, team, range/cooldown/seat and native enter",
+      "operands": [
+        {
+          "key": "team_vehicle_cap",
+          "offset": 4,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x2275C8",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "83 D8 00 00 00 89 44 24 40 48 8B 4D F8 48 8D 0C C1 E8 02 9E E1 FF 48 8D 88 A8 00 00 00 E8 F6 9D E1 FF 48 85 C0 0F 85 B2 00 00 00 48 8B 4D 90 48 8B 55 F0 44 8B 44 24 40 4C 8D 0D 29 66 04 00 4C 89 0D 02 6B 43 00 48 8B 05 4B 2D CA 00 48 05 D0 61 D4 00 FF D0 84 C0 0F",
+      "why": "Local driver, team, range/cooldown/seat and native enter"
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x227620",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "84 80 00 00 00 48 8B 4D 90 48 81 C1 38 1D 00 00 E8 AB 9D E1 FF 48 3B 45 F0 75 6A 48 8B 4D 90 48 81 C1 30 1D 00 00 E8 85 97 E1 FF 3B 44 24 40 75 54 8B 44 24 40 48 8B 4D F8 48 8D 0C C1 E8 7E 9D E1 FF 48 8D 88 A8 00 00 00 E8 72 9D E1 FF 48 3B 45 90 75 31 48 8D 0D 85",
+      "why": "Local driver, team, range/cooldown/seat and native enter"
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x227678",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "00 00 00 8B 54 24 74 4C 8B 45 F0 44 8B 4C 24 40 E8 53 E1 E9 FF 44 8B 7C 24 74 4C 8B 6D A0 4C 8B 65 E0 48 8B 5D F0 31 F6 E9 6D 5B E4 FF E9 B6 55 E4 FF",
+      "why": "Local driver, team, range/cooldown/seat and native enter"
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x227700",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "76 65 68 69 63 6C 65 5F 63 72 65 77 5F 61 75 74 6F 62 6F 61 72 64 20 69 6E 64 65 78 3D 25 75 20 65 6E 74 69 74 79 3D 25 70 20 73 65 61 74 3D 25 75 20 64 72 69 76 65 72 5F 6C 6F 63 61 6C 3D 31 00",
+      "why": "Confirmed live local-driver boarding telemetry"
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x227741",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "F3 0F 10 41 04 F3 0F 5C 42 04 0F 54 05 6E 1A 00 00 0F 2F 05 31 00 00 00 73 2C F3 0F 10 01 F3 0F 10 49 08 F3 0F 5C 02 F3 0F 5C 4A 08 F3 0F 59 C0 F3 0F 59 C9 F3 0F 58 C1 66 41 0F 6E C8 31 C0 0F 2F C8 0F 97 C0 C3 31 C0 C3",
+      "why": "Live crew 5m horizontal and 3m altitude checks"
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x22778A",
+      "expect": "00 00 00 00",
+      "bytes": "00 00 40 40",
+      "why": "Live crew altitude cap in meters",
+      "operands": [
+        {
+          "key": "max_altitude_m",
+          "offset": 0,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "autoboard",
+      "rva": "0x6CBD9",
+      "expect": "0F 85 81 00 00 00",
+      "bytes": "E9 E2 A8 1B 00 90",
+      "why": "Use native passenger boarding on occupied candidate"
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x227B1D",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "48 05 46 05 00 00 44 89 E9 E9 C5 75 E6 FF",
+      "why": "After dismount wait 1350 ticks plus existing jitter",
+      "operands": [
+        {
+          "key": "dismount_cooldown_ticks",
+          "offset": 2,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x8F0E9",
+      "expect": "48 83 C0 69 41 8B CD",
+      "bytes": "E9 2F 8A 19 00 90 90",
+      "why": "Use mortar dismount cooldown"
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x8E74A",
+      "expect": "83 F9 01 77 27 C7 80 20 02 00 00 05 00 00 00 48 8D 0D 58 FA 1D 00 44 8B 43 64 41 8B D5 C7 45 24 05 00 00 00 E8 6D 70 03 00 8B 4D 24",
+      "bytes": "85 C9 7F 28 C6 83 B9 00 00 00 01 EB 1F 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90 90",
+      "why": "No auto-refill; request dismount at zero ammo",
+      "when": "disable_auto_refill",
+      "active": true
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x11DB4F",
+      "expect": "48 83 C2 18",
+      "bytes": "48 83 C2 5A",
+      "why": "Mortar poll 24 -> 90 ticks",
+      "operands": [
+        {
+          "key": "poll_interval_ticks",
+          "offset": 3,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x11DAF2",
+      "expect": "48 05 96 00 00 00",
+      "bytes": "48 05 46 05 00 00",
+      "why": "Mortar failed deploy 150 -> 1350 ticks",
+      "operands": [
+        {
+          "key": "failed_deploy_cooldown_ticks",
+          "offset": 2,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x11DC02",
+      "expect": "B9 08 00 00 00",
+      "bytes": "B9 01 00 00 00",
+      "why": "Mortar at most one per team",
+      "operands": [
+        {
+          "key": "team_limit",
+          "offset": 1,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x11E25A",
+      "expect": "BB 08 00 00 00",
+      "bytes": "BB 01 00 00 00",
+      "why": "Report actual mortar team cap",
+      "operands": [
+        {
+          "key": "team_limit",
+          "offset": 1,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x11E262",
+      "expect": "83 F8 08",
+      "bytes": "83 F8 01",
+      "why": "Keep native min for deploy logging",
+      "operands": [
+        {
+          "key": "team_limit",
+          "offset": 2,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x8E715",
+      "expect": "48 83 C0 48",
+      "bytes": "48 83 C0 78",
+      "why": "Mortar post-shot 72 -> 120 ticks",
+      "operands": [
+        {
+          "key": "post_shot_ticks",
+          "offset": 3,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "mortar_nerf",
+      "rva": "0x8EDC9",
+      "expect": "48 8D 46 5A",
+      "bytes": "48 8D 46 78",
+      "why": "Mortar no-discharge retry 90 -> 120 ticks",
+      "operands": [
+        {
+          "key": "no_discharge_retry_ticks",
+          "offset": 3,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "aircraft_anti_aa",
+      "rva": "0x227B40",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "45 84 E4 74 64 45 84 FF 74 5F 44 38 6E 49 75 59 0F 2F 35 84 00 00 00 77 50 F3 0F 11 4C 24 30 48 89 F9 48 8D 55 E0 E8 F5 C4 ED FF 84 C0 74 34 48 8D 4D 60 E8 C8 33 E8 FF 83 F8 01 75 26 48 8B 4D E8 E8 5A 98 E1 FF 48 8D 88 A8 00 00 00 E8 4E 98 E1 FF 48 85 C0 74 0C 41",
+      "why": "Aircraft gunner only: classify hostile occupied AA, extend acquisition"
+    },
+    {
+      "module": "aircraft_anti_aa",
+      "rva": "0x227B98",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "81 CC 00 01 00 00 E9 85 0E E3 FF F3 0F 10 4C 24 30 0F 2F F1 0F 87 22 13 E3 FF E9 71 0E E3 FF",
+      "why": "Aircraft gunner only: classify hostile occupied AA, extend acquisition"
+    },
+    {
+      "module": "aircraft_anti_aa",
+      "rva": "0x227BB7",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "41 F7 C4 00 01 00 00 74 0D F3 0F 5C 35 17 00 00 00 E9 E0 0F E3 FF 4C 39 28 0F 84 D7 0F E3 FF E9 45 0F E3 FF",
+      "why": "Prioritize occupied AA; preserve incoming-attacker bonus"
+    },
+    {
+      "module": "aircraft_anti_aa",
+      "rva": "0x227BDB",
+      "expect": "00 00 00 00 00 00 00 00",
+      "bytes": "00 40 9C 44 00 00 FA 43",
+      "why": "AA acquisition 1250m, selection bonus 500",
+      "operands": [
+        {
+          "key": "aa_acquisition_range_m",
+          "offset": 0,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "aa_priority_bonus",
+          "offset": 4,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "aircraft_anti_aa",
+      "rva": "0x58A1F",
+      "expect": "0F 2F F1 0F 87 AC 04 00 00",
+      "bytes": "E9 1C F1 1C 00 90 90 90 90",
+      "why": "Scope extra range to enemy AA in aircraft gunner candidate pass"
+    },
+    {
+      "module": "aircraft_anti_aa",
+      "rva": "0x58B17",
+      "expect": "4C 39 28 0F 84 8D 00 00 00",
+      "bytes": "E9 9B F0 1C 00 90 90 90 90",
+      "why": "Rank eligible enemy AA before visibility/arc checks"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0x227900",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "83 3D F1 66 5C 00 02 75 2C 8B 84 24 A4 00 00 00 6B C0 07 8D 14 55 1C 00 00 00 01 D0 8B 8C 24 A0 00 00 00 01 C9 29 C8 B9 06 00 00 00 39 C8 0F 4C C1 F3 0F 2A D0 F2 0F 10 44 24 30 E9 B7 8C E7 FF",
+      "why": "Operations objective pressure with friendly crowding penalty"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0x227940",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "83 3D B1 66 5C 00 02 75 71 80 7C 24 28 00 75 6A 85 D2 74 66 83 FA 40 77 61 41 89 D2 49 89 CB 0F 57 C0 31 C0 44 8D 04 40 43 80 3C 83 00 74 07 F3 43 0F 5F 44 83 04 FF C0 44 39 D0 72 E7 F3 0F 59 05 7D 00 00 00 44 89 C8 31 D2 41 F7 F2 44 89 D1 44 8D 04 52 43 80 3C 83",
+      "why": "Round-robin squads among near-best valid held objectives"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0x227998",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "00 74 08 43 0F 2F 44 83 04 76 14 FF C2 31 C0 44 39 D2 0F 43 D0 FF C9 75 DF B8 FF FF FF FF C3 89 D0 C3 E9 81 21 EC FF",
+      "why": "Round-robin squads among near-best valid held objectives"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0x2279BF",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "F3 44 0F 10 35 F4 16 00 00 83 3D 29 66 5C 00 02 75 09 F3 44 0F 10 35 2C 00 00 00 E9 30 15 F0 FF",
+      "why": "Operations spawn point crowding weight"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0x2279DF",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "83 3D 12 66 5C 00 02 75 0D F3 0F 5D 0D 1A 00 00 00 E9 F5 18 F0 FF F3 0F 5D 0D 5B BB 04 00 E9 E8 18 F0 FF",
+      "why": "Operations spawn point crowding cap"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0x227A02",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "00 00 40 3F 00 00 00 40 00 00 20 42",
+      "why": "Near-best 75 percent, local crowding 2.0 capped at 40",
+      "operands": [
+        {
+          "key": "near_best_ratio",
+          "offset": 0,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "crowding_weight",
+          "offset": 4,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "crowding_cap",
+          "offset": 8,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0xA05F1",
+      "expect": "F2 0F 10 44 24 30",
+      "bytes": "E9 0A 73 18 00 90",
+      "why": "Replace Operations objective score only"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0xA06FD",
+      "expect": "E8 3E 94 04 00",
+      "bytes": "E8 3E 72 18 00",
+      "why": "Keep native manual squad choice otherwise disperse"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0x128F06",
+      "expect": "F3 44 0F 10 35 AD 01 10 00",
+      "bytes": "E9 B4 EA 0F 00 90 90 90 90",
+      "why": "Use stronger Operations point-level crowding"
+    },
+    {
+      "module": "dynamic_deploy",
+      "rva": "0x1292E2",
+      "expect": "F3 0F 5D 0D 6E A2 14 00",
+      "bytes": "E9 F8 E6 0F 00 90 90 90",
+      "why": "Use Operations crowding ceiling"
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x227A80",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "44 39 F8 0F 84 12 54 E4 FF 48 89 F1 48 8D 55 40 41 B8 00 00 61 43 E8 34 00 00 00 84 C0 0F 85 F8 53 E4 FF E9 B8 51 E4 FF",
+      "why": "Weapon with no current target: accept only inside 15m",
+      "operands": [
+        {
+          "key": "no_target_approach_m",
+          "offset": 18,
+          "kind": "f",
+          "squared": true
+        }
+      ]
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x227A70",
+      "expect": "00 00 00 00 00 00 00",
+      "bytes": "E8 5B A8 EA FF EB 31",
+      "why": "Replay original target check in the AutoBoard frame"
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x227AA8",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "85 C0 0F 85 61 55 E4 FF 48 89 F1 48 8D 55 40 41 B8 00 00 A2 43 E8 0D 00 00 00 84 C0 0F 85 47 55 E4 FF E9 25 55 E4 FF",
+      "why": "Allow short standby approach out to 18m",
+      "operands": [
+        {
+          "key": "standby_hold_m",
+          "offset": 17,
+          "kind": "f",
+          "squared": true
+        }
+      ]
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x227ACF",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "F3 0F 10 41 04 F3 0F 5C 42 04 0F 54 05 E0 16 00 00 B8 00 00 C0 40 66 0F 6E C8 0F 2F C1 73 2C F3 0F 10 01 F3 0F 10 49 08 F3 0F 5C 02 F3 0F 5C 4A 08 F3 0F 59 C0 F3 0F 59 C9 F3 0F 58 C1 66 41 0F 6E C8 31 C0 0F 2F C8 0F 97 C0 C3 31 C0 C3",
+      "why": "Nearby fixed weapon distance and height test",
+      "operands": [
+        {
+          "key": "max_height_diff_m",
+          "offset": 18,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x6CE92",
+      "expect": "41 3B C7 0F 85 C5 FD FF FF",
+      "bytes": "E9 E9 AB 1B 00 90 90 90 90",
+      "why": "Allow nearby empty AA, field gun and heavy MG"
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x6CFEB",
+      "expect": "E8 E0 52 06 00 85 C0 75 1D",
+      "bytes": "E9 80 AA 1B 00 90 90 90 90",
+      "why": "Redirect whole call/test/jnz span; preserve failure LEA at 0x6CFF4"
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x6C9D4",
+      "expect": "0F 94 C1",
+      "bytes": "0F 93 C1",
+      "why": "Share the single non-AA fixed slot between cannon and MG",
+      "when": "allow_heavy_mg",
+      "active": true
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x6CC15",
+      "expect": "83 F9 01",
+      "bytes": "83 F9 02",
+      "why": "Admit native MG class 3",
+      "when": "allow_heavy_mg",
+      "active": true
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0xD23BE",
+      "expect": "83 F9 01",
+      "bytes": "83 F9 02",
+      "why": "Evaluate fixed MG with existing native aim path",
+      "when": "allow_heavy_mg",
+      "active": true
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x83DC0",
+      "expect": "41 83 FF 02 75 24",
+      "bytes": "41 83 FF 03 77 24",
+      "why": "Retain the short native idle window for fixed MG",
+      "when": "allow_heavy_mg",
+      "active": true
+    },
+    {
+      "module": "fixed_weapons",
+      "rva": "0x6D10E",
+      "expect": "75 18",
+      "bytes": "EB 18",
+      "why": "Enter only after native seat check; close fixed standby may have no enemy yet"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0xE4B8E",
+      "expect": "89 5C 24 78 39 5F 28",
+      "bytes": "E9 5D 30 14 00 90 90",
+      "why": "Reject stale attack squad assignment only while a valid new front exists"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0xE4BDE",
+      "expect": "48 63 47 28 85 C0",
+      "bytes": "E9 42 30 14 00 90",
+      "why": "Reset out-of-range cached goal before reading the active sector table"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0xE4C23",
+      "expect": "44 38 6D 84 75 75",
+      "bytes": "E9 1C 30 14 00 90",
+      "why": "Release completed attack route through native task reset"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0x227BF0",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "83 3D 01 64 5C 00 02 75 20 80 7C 24 70 00 75 19 C7 44 24 20 00 00 00 00 49 6B C4 38 48 8D 15 8D C9 0E 00 48 8B 04 02 EB 58 89 5C 24 78 39 5F 28 E9 70 CF EB FF 48 63 47 28 85 C0 0F 88 B3 CF EB FF 3B 05 61 BC 5C 00 0F 83 24 D0 EB FF 85 C0 E9 A0 CF EB FF 44 38 6D 84",
+      "why": "Ops capture and active alternative; keep defenders, manual orders and empty transitions"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0x227C48",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "0F 85 50 D0 EB FF 83 3D A3 63 5C 00 02 0F 85 CE CF EB FF 80 7C 24 70 00 0F 85 C3 CF EB FF C7 44 24 20 01 00 00 00 48 89 D8 48 89 44 24 28 48 8D 88 80 01 00 00 E8 4E 91 E1 FF 3B 45 D8 0F 85 A2 00 00 00 48 8B 44 24 28 48 8D 88 EC 02 00 00 E8 B4 91 E1 FF 41 0F 2F C3",
+      "why": "Ops capture and active alternative; keep defenders, manual orders and empty transitions"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0x227CA0",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "0F 82 87 00 00 00 C7 44 24 30 00 00 00 00 8B 44 24 30 83 F8 40 73 76 3B 05 DB BB 5C 00 73 6E 48 6B C0 38 48 8D 15 D6 C8 0E 00 80 7C 02 34 00 74 56 48 8B 04 02 48 85 C0 74 4D 48 3B 44 24 28 74 46 48 89 44 24 38 48 8D 88 FC 02 00 00 E8 5E 8F E1 FF 24 12 3C 12 75 2F",
+      "why": "Ops capture and active alternative; keep defenders, manual orders and empty transitions"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0x227CF8",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "48 8B 44 24 38 48 8D 88 80 01 00 00 E8 C7 90 E1 FF 3B 45 D8 75 2F 48 8B 44 24 38 48 8D 88 EC 02 00 00 E8 31 91 E1 FF 41 0F 2F C3 7A 02 72 16 FF 44 24 30 EB 81 83 7C 24 20 00 0F 84 E1 FE FF FF E9 EC CE EB FF 83 7C 24 20 00 0F 84 5F CE EB FF 44 8B 47 28 45 39 C4 75",
+      "why": "Ops capture and active alternative; keep defenders, manual orders and empty transitions"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0x227D50",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "0B 41 BC FF FF FF FF 44 89 64 24 78 44 89 FA 48 8D 0D 0A 00 00 00 E8 75 DA E9 FF E9 F1 CE EB FF",
+      "why": "Ops capture and active alternative; keep defenders, manual orders and empty transitions"
+    },
+    {
+      "module": "frontline_fix",
+      "rva": "0x227D70",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "66 72 6F 6E 74 6C 69 6E 65 5F 74 61 73 6B 5F 69 6E 76 61 6C 69 64 61 74 65 64 20 69 6E 64 65 78 3D 25 75 20 67 6F 61 6C 3D 25 64 20 72 65 61 73 6F 6E 3D 66 72 69 65 6E 64 6C 79 5F 63 6F 6D 70 6C 65 74 65 00",
+      "why": "Native log of frontline task expiry"
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0xE8B16",
+      "expect": "44 0F 2F FA F3 0F 11 97 0C 10 00 00",
+      "bytes": "E9 9A F2 13 00 90 90 90 90 90 90 90",
+      "why": "Stall sample 1.00 to 0.65 seconds without changing speed"
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0xE8B34",
+      "expect": "44 0F 2F D8 76 0A",
+      "bytes": "E9 94 F2 13 00 90",
+      "why": "Stall sample minimum approach 0.35 to 0.25 metres"
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0xE8B48",
+      "expect": "0F 2F 15 B9 05 14 00",
+      "bytes": "0F 2F 15 C9 F2 13 00",
+      "why": "Cumulative stall 3.0 to 1.8 seconds"
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0xE9492",
+      "expect": "48 83 C0 0F",
+      "bytes": "48 83 C0 08",
+      "why": "Retry route 8 ticks after native obstruction",
+      "operands": [
+        {
+          "key": "obstruction_retry_ticks",
+          "offset": 3,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0xF51C2",
+      "expect": "BA 1E 00 00 00",
+      "bytes": "BA 0C 00 00 00",
+      "why": "Failed native vault: repath in 12 ticks; keep vault throttle and landing blacklist",
+      "operands": [
+        {
+          "key": "vault_fail_repath_ticks",
+          "offset": 1,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0x13DD3C",
+      "expect": "66 0F 6F 05 BC 5C 13 00",
+      "bytes": "66 0F 6F 05 AC A0 0E 00",
+      "why": "Prefer tested lateral +-90 then +-135 degrees on repeated stalls",
+      "when": "prefer_lateral_detour",
+      "active": true
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0x13DD47",
+      "expect": "66 0F 6F 0D 61 5B 13 00",
+      "bytes": "66 0F 6F 0D B1 A0 0E 00",
+      "why": "Keep native alternate angles and geometry validation",
+      "when": "prefer_lateral_detour",
+      "active": true
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0x227DB5",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "F3 0F 10 1D 53 00 00 00 0F 2F DA F3 0F 11 97 0C 10 00 00 E9 55 0D EC FF F3 0F 10 1D 3F 00 00 00 0F 2F D8 0F 86 66 0D EC FF E9 57 0D EC FF",
+      "why": "Isolated stall comparisons; no shared float or native vault changes"
+    },
+    {
+      "module": "stuck_recovery",
+      "rva": "0x227DF0",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "DA 0F C9 3F DA 0F C9 BF E4 CB 16 40 E4 CB 16 C0 DB 0F 49 3F DB 0F 49 BF DB 0F 49 40 00 00 00 00 66 66 26 3F 00 00 80 3E 66 66 E6 3F",
+      "why": "Aligned recovery angle table and isolated floats",
+      "operands": [
+        {
+          "key": "sample_seconds",
+          "offset": 32,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "min_progress_m",
+          "offset": 36,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "total_stall_seconds",
+          "offset": 40,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0xF4D0C",
+      "expect": "F3 0F 10 0D 60 E6 17 00",
+      "bytes": "F3 0F 10 0D 70 31 13 00",
+      "why": "Set low-motion sample to under 0.020m horizontal step"
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0xF4D2E",
+      "expect": "0F 2F 05 57 E6 17 00",
+      "bytes": "0F 2F 05 4F 31 13 00",
+      "why": "Reset low-motion timer once horizontal motion resumes"
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0xF4D35",
+      "expect": "76 0A",
+      "bytes": "72 0A",
+      "why": "Also reset the low-motion timer exactly at the 0.020m threshold"
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0xF5165",
+      "expect": "B9 1B 00 00 00",
+      "bytes": "B9 27 00 00 00",
+      "why": "Successful native vault cooldown 27 to 39 ticks; keep failed-attempt throttles",
+      "operands": [
+        {
+          "key": "success_cooldown_ticks",
+          "offset": 1,
+          "kind": "I",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0xF5A49",
+      "expect": "F3 0F 58 3D 6F 36 13 00",
+      "bytes": "E9 D2 23 13 00 90 90 90",
+      "why": "After 0.33s of low motion on a forward route, probe 0.42m above feet; keep stock probe and native checks otherwise"
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0xF5AFD",
+      "expect": "48 83 C1 0C",
+      "bytes": "48 83 C1 08",
+      "why": "Probe retry skew 12–17 to 8–13 ticks; retain four native requests per tick",
+      "operands": [
+        {
+          "key": "probe_retry_ticks",
+          "offset": 3,
+          "kind": "b",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0x14777E",
+      "expect": "0F 2F 0D 1F 19 0E 00",
+      "bytes": "0F 2F 0D 03 07 0E 00",
+      "why": "Native candidate lower height 0.35m to 0.28m"
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0x14778B",
+      "expect": "F3 0F 10 05 79 19 0E 00",
+      "bytes": "F3 0F 10 05 F9 06 0E 00",
+      "why": "Native candidate upper height 3.05m to 2.85m"
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0x227E20",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "40 84 FF 75 4A F3 0F 10 8B 8C 00 00 00 0F 2F 0D 48 00 00 00 72 39 F3 41 0F 10 0E 0F 2F 0D 46 12 00 00 72 2B 49 69 C5 A8 15 00 00 48 8D 0D C6 81 10 00 83 3C 01 00 7D 0A 80 BC 01 30 15 00 00 00 74 0D F3 0F 58 3D 16 00 00 00 E9 E2 DB EC FF F3 0F 58 3D 49 12 00 00 E9 D5 DB EC FF",
+      "why": "Leaf vault probe selector; no stack adjustment or calls"
+    },
+    {
+      "module": "vault_optimization",
+      "rva": "0x227E7C",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "C3 F5 A8 3E 3D 0A D7 3E 0A D7 A3 3C 29 5C 8F 3E 66 66 36 40",
+      "why": "Private vault thresholds; do not edit shared floats",
+      "operands": [
+        {
+          "key": "low_motion_trigger_seconds",
+          "offset": 0,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "low_probe_height_m",
+          "offset": 4,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "low_motion_step_m",
+          "offset": 8,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "candidate_min_height_m",
+          "offset": 12,
+          "kind": "f",
+          "squared": false
+        },
+        {
+          "key": "candidate_max_height_m",
+          "offset": 16,
+          "kind": "f",
+          "squared": false
+        }
+      ]
+    },
+    {
+      "module": "dense_contact",
+      "rva": "0x227E90",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "41 83 FC 02 72 09 0F 2F 0D 13 00 00 00 EB 03 0F 2F C8 0F 82 24 58 EF FF E9 39 54 EF FF",
+      "why": "Compare native contact age only; crowd >=2 uses a private threshold."
+    },
+    {
+      "module": "dense_contact",
+      "rva": "0x227EB0",
+      "expect": "00 00 00 00",
+      "bytes": "AE 47 61 3E",
+      "why": "Dense contact seconds (INI)."
+    },
+    {
+      "module": "dense_contact",
+      "rva": "0x11D2DD",
+      "expect": "0F 2F C8 0F 82 E6 03 00 00",
+      "bytes": "E9 AE AB 10 00 90 90 90 90",
+      "why": "Dense contact gate, native failure/success continuations."
+    },
+    {
+      "module": "dense_contact",
+      "rva": "0x11D6B3",
+      "expect": "48 05 C2 01 00 00",
+      "bytes": "48 05 F8 00 00 00",
+      "why": "Post-result cooldown base (INI); keep native per-bot jitter."
+    },
+    {
+      "module": "driver_retry",
+      "rva": "0x966F0",
+      "expect": "49 8D 81 8C 0A 00 00",
+      "bytes": "49 8D 81 2C 01 00 00",
+      "why": "Failed driver route: 2700 -> 300 ticks; transport delivery untouched"
+    },
+    {
+      "module": "driver_retry",
+      "rva": "0x96733",
+      "expect": "41 B8 5A 00 00 00",
+      "bytes": "41 B8 0A 00 00 00",
+      "why": "Matching nominal cooldown log: 90 -> 10 seconds"
+    },
+    {
+      "rva": "0xB4FA9",
+      "expect": "0F 87 01 01 00 00",
+      "bytes": "0F 87 67 FF FF FF",
+      "why": "① 当前路径点与人机高度差 >3m 时返回 -1（无 gate）；时间超限分支保持不变",
+      "module": "corridor_roof_guard"
+    },
+    {
+      "rva": "0xD09C7",
+      "expect": "48 8B 05 1A D2 AD 00",
+      "bytes": "E9 E8 74 15 00 90 90",
+      "why": "② 走廊返回端点后挂钩：跳转到洞穴检查该点高度",
+      "module": "corridor_roof_guard"
+    },
+    {
+      "rva": "0x227EB4",
+      "expect": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "bytes": "F3 0F 10 85 B4 00 00 00 F3 41 0F 5C 45 04 0F 2F 05 3F 12 00 00 77 0C 48 8B 05 16 5D 98 00 E9 F7 8A EA FF E9 41 8C EA FF",
+      "why": "② 洞穴：端点 y - 人机 y > 3.0 时走拒绝路径（无目标），否则恢复原指令继续",
+      "module": "corridor_roof_guard"
+    },
+    {
+      "rva": "0x9CDE9",
+      "expect": "F3 0F 10 3D BB 67 1D 00",
+      "bytes": "F3 0F 10 3D EF B0 18 00",
+      "why": "迟滞常量 A：65.0 → 洞穴 350.0（距离 >= 350 时的奖励）",
+      "module": "vehicle_goal_hysteresis"
+    },
+    {
+      "rva": "0x9CE1E",
+      "expect": "F3 44 0F 10 15 B1 67 1D 00",
+      "bytes": "F3 44 0F 10 15 BD B0 18 00",
+      "why": "迟滞常量 B：95.0 → 洞穴 380.0（距离 < 350 时的奖励）",
+      "module": "vehicle_goal_hysteresis"
+    },
+    {
+      "rva": "0x227EE0",
+      "expect": "00 00 00 00 00 00 00 00",
+      "bytes": "00 00 AF 43 00 00 BE 43",
+      "why": "洞穴：350.0f, 380.0f 两个迟滞常量",
+      "module": "vehicle_goal_hysteresis"
+    }
+  ],
+  "builtins": {
+    "v34_default": {
+      "modules": {
+        "dense_contact": {
+          "enabled": true
+        },
+        "driver_retry": {
+          "enabled": true
+        },
+        "grenades": {
+          "enabled": true,
+          "max_distance_m": 40,
+          "contact_mode": "fast",
+          "min_targets": 1,
+          "cooldown_ticks": 20
+        },
+        "support": {
+          "enabled": true,
+          "heal_health_threshold": 95.0,
+          "search_radius_m": 15.0,
+          "max_vertical_diff_m": 4.0,
+          "ammo_reserve_threshold": 40,
+          "cooldown_ticks": 360,
+          "remove_heal_score_bias": true
+        },
+        "vehicle_crew": {
+          "enabled": true,
+          "max_seat_limit": 8
+        },
+        "autoboard": {
+          "enabled": true,
+          "max_horizontal_m": 5.0,
+          "max_altitude_m": 3.0,
+          "team_vehicle_cap": 14
+        },
+        "mortar_nerf": {
+          "enabled": true,
+          "team_limit": 1,
+          "aim_accuracy_pct": 65,
+          "disable_auto_refill": true,
+          "dismount_cooldown_ticks": 1350,
+          "failed_deploy_cooldown_ticks": 1350,
+          "poll_interval_ticks": 90,
+          "post_shot_ticks": 120,
+          "no_discharge_retry_ticks": 120
+        },
+        "aircraft_anti_aa": {
+          "enabled": true,
+          "aa_acquisition_range_m": 1250.0,
+          "aa_priority_bonus": 500.0
+        },
+        "dynamic_deploy": {
+          "enabled": true,
+          "near_best_ratio": 0.75,
+          "crowding_weight": 2.0,
+          "crowding_cap": 40.0
+        },
+        "fixed_weapons": {
+          "enabled": true,
+          "allow_heavy_mg": true,
+          "use_frequency_pct": 150,
+          "no_target_approach_m": 15.0,
+          "standby_hold_m": 18.0,
+          "max_height_diff_m": 6.0
+        },
+        "frontline_fix": {
+          "enabled": true
+        },
+        "stuck_recovery": {
+          "enabled": true,
+          "sample_seconds": 0.65,
+          "min_progress_m": 0.25,
+          "total_stall_seconds": 1.8,
+          "obstruction_retry_ticks": 8,
+          "vault_fail_repath_ticks": 12,
+          "prefer_lateral_detour": true
+        },
+        "vault_optimization": {
+          "enabled": true,
+          "low_motion_trigger_seconds": 0.33,
+          "low_probe_height_m": 0.42,
+          "low_motion_step_m": 0.02,
+          "candidate_min_height_m": 0.28,
+          "candidate_max_height_m": 2.85,
+          "success_cooldown_ticks": 39,
+          "probe_retry_ticks": 8
+        }
+      },
+      "weapon_extensions": {
+        "corridor_roof_guard": true
+      }
+    },
+    "vanilla_conservative": {
+      "modules": {
+        "dense_contact": {
+          "enabled": true
+        },
+        "driver_retry": {
+          "enabled": true
+        },
+        "grenades": {
+          "enabled": true,
+          "max_distance_m": 38,
+          "contact_mode": "stock",
+          "min_targets": 2,
+          "cooldown_ticks": 65
+        },
+        "support": {
+          "enabled": true,
+          "heal_health_threshold": 88.0,
+          "search_radius_m": 11.0,
+          "max_vertical_diff_m": 3.0,
+          "ammo_reserve_threshold": 25,
+          "cooldown_ticks": 660,
+          "remove_heal_score_bias": false
+        },
+        "vehicle_crew": {
+          "enabled": true,
+          "max_seat_limit": 8
+        },
+        "autoboard": {
+          "enabled": true,
+          "max_horizontal_m": 4.0,
+          "max_altitude_m": 2.5,
+          "team_vehicle_cap": 14
+        },
+        "mortar_nerf": {
+          "enabled": true,
+          "team_limit": 1,
+          "aim_accuracy_pct": 65,
+          "disable_auto_refill": true,
+          "dismount_cooldown_ticks": 1350,
+          "failed_deploy_cooldown_ticks": 1350,
+          "poll_interval_ticks": 90,
+          "post_shot_ticks": 120,
+          "no_discharge_retry_ticks": 120
+        },
+        "aircraft_anti_aa": {
+          "enabled": true,
+          "aa_acquisition_range_m": 900.0,
+          "aa_priority_bonus": 350.0
+        },
+        "dynamic_deploy": {
+          "enabled": true,
+          "near_best_ratio": 0.75,
+          "crowding_weight": 2.0,
+          "crowding_cap": 40.0
+        },
+        "fixed_weapons": {
+          "enabled": true,
+          "allow_heavy_mg": true,
+          "use_frequency_pct": 150,
+          "no_target_approach_m": 11.0,
+          "standby_hold_m": 14.0,
+          "max_height_diff_m": 6.0
+        },
+        "frontline_fix": {
+          "enabled": true
+        },
+        "stuck_recovery": {
+          "enabled": true,
+          "sample_seconds": 0.65,
+          "min_progress_m": 0.25,
+          "total_stall_seconds": 1.8,
+          "obstruction_retry_ticks": 8,
+          "vault_fail_repath_ticks": 12,
+          "prefer_lateral_detour": true
+        },
+        "vault_optimization": {
+          "enabled": true,
+          "low_motion_trigger_seconds": 0.55,
+          "low_probe_height_m": 0.42,
+          "low_motion_step_m": 0.02,
+          "candidate_min_height_m": 0.33,
+          "candidate_max_height_m": 2.85,
+          "success_cooldown_ticks": 39,
+          "probe_retry_ticks": 12
+        }
+      },
+      "weapon_extensions": {
+        "corridor_roof_guard": true
+      }
+    },
+    "no_mortar_infantry": {
+      "modules": {
+        "dense_contact": {
+          "enabled": true
+        },
+        "driver_retry": {
+          "enabled": true
+        },
+        "grenades": {
+          "enabled": true,
+          "max_distance_m": 40,
+          "contact_mode": "fast",
+          "min_targets": 1,
+          "cooldown_ticks": 20
+        },
+        "support": {
+          "enabled": true,
+          "heal_health_threshold": 95.0,
+          "search_radius_m": 15.0,
+          "max_vertical_diff_m": 4.0,
+          "ammo_reserve_threshold": 40,
+          "cooldown_ticks": 360,
+          "remove_heal_score_bias": true
+        },
+        "vehicle_crew": {
+          "enabled": false,
+          "max_seat_limit": 8
+        },
+        "autoboard": {
+          "enabled": false,
+          "max_horizontal_m": 5.0,
+          "max_altitude_m": 3.0,
+          "team_vehicle_cap": 14
+        },
+        "mortar_nerf": {
+          "enabled": true,
+          "team_limit": 0,
+          "aim_accuracy_pct": 65,
+          "disable_auto_refill": true,
+          "dismount_cooldown_ticks": 1350,
+          "failed_deploy_cooldown_ticks": 1350,
+          "poll_interval_ticks": 90,
+          "post_shot_ticks": 120,
+          "no_discharge_retry_ticks": 120
+        },
+        "aircraft_anti_aa": {
+          "enabled": false,
+          "aa_acquisition_range_m": 1250.0,
+          "aa_priority_bonus": 500.0
+        },
+        "dynamic_deploy": {
+          "enabled": false,
+          "near_best_ratio": 0.75,
+          "crowding_weight": 2.0,
+          "crowding_cap": 40.0
+        },
+        "fixed_weapons": {
+          "enabled": false,
+          "allow_heavy_mg": true,
+          "use_frequency_pct": 150,
+          "no_target_approach_m": 15.0,
+          "standby_hold_m": 18.0,
+          "max_height_diff_m": 6.0
+        },
+        "frontline_fix": {
+          "enabled": true
+        },
+        "stuck_recovery": {
+          "enabled": true,
+          "sample_seconds": 0.65,
+          "min_progress_m": 0.25,
+          "total_stall_seconds": 1.8,
+          "obstruction_retry_ticks": 8,
+          "vault_fail_repath_ticks": 12,
+          "prefer_lateral_detour": true
+        },
+        "vault_optimization": {
+          "enabled": true,
+          "low_motion_trigger_seconds": 0.33,
+          "low_probe_height_m": 0.42,
+          "low_motion_step_m": 0.02,
+          "candidate_min_height_m": 0.28,
+          "candidate_max_height_m": 2.85,
+          "success_cooldown_ticks": 39,
+          "probe_retry_ticks": 8
+        }
+      },
+      "weapon_extensions": {
+        "corridor_roof_guard": true
+      }
+    },
+    "intense_battlefield": {
+      "modules": {
+        "dense_contact": {
+          "enabled": true
+        },
+        "driver_retry": {
+          "enabled": true
+        },
+        "grenades": {
+          "enabled": true,
+          "max_distance_m": 50,
+          "contact_mode": "fast",
+          "min_targets": 1,
+          "cooldown_ticks": 15
+        },
+        "support": {
+          "enabled": true,
+          "heal_health_threshold": 95.0,
+          "search_radius_m": 18.0,
+          "max_vertical_diff_m": 4.0,
+          "ammo_reserve_threshold": 40,
+          "cooldown_ticks": 240,
+          "remove_heal_score_bias": true
+        },
+        "vehicle_crew": {
+          "enabled": true,
+          "max_seat_limit": 8
+        },
+        "autoboard": {
+          "enabled": true,
+          "max_horizontal_m": 5.0,
+          "max_altitude_m": 3.0,
+          "team_vehicle_cap": 14
+        },
+        "mortar_nerf": {
+          "enabled": true,
+          "team_limit": 1,
+          "aim_accuracy_pct": 65,
+          "disable_auto_refill": true,
+          "dismount_cooldown_ticks": 1350,
+          "failed_deploy_cooldown_ticks": 1350,
+          "poll_interval_ticks": 90,
+          "post_shot_ticks": 120,
+          "no_discharge_retry_ticks": 120
+        },
+        "aircraft_anti_aa": {
+          "enabled": true,
+          "aa_acquisition_range_m": 1250.0,
+          "aa_priority_bonus": 500.0
+        },
+        "dynamic_deploy": {
+          "enabled": true,
+          "near_best_ratio": 0.75,
+          "crowding_weight": 2.0,
+          "crowding_cap": 40.0
+        },
+        "fixed_weapons": {
+          "enabled": true,
+          "allow_heavy_mg": true,
+          "use_frequency_pct": 150,
+          "no_target_approach_m": 20.0,
+          "standby_hold_m": 20.0,
+          "max_height_diff_m": 6.0
+        },
+        "frontline_fix": {
+          "enabled": true
+        },
+        "stuck_recovery": {
+          "enabled": true,
+          "sample_seconds": 0.45,
+          "min_progress_m": 0.25,
+          "total_stall_seconds": 1.25,
+          "obstruction_retry_ticks": 6,
+          "vault_fail_repath_ticks": 8,
+          "prefer_lateral_detour": true
+        },
+        "vault_optimization": {
+          "enabled": true,
+          "low_motion_trigger_seconds": 0.25,
+          "low_probe_height_m": 0.42,
+          "low_motion_step_m": 0.02,
+          "candidate_min_height_m": 0.28,
+          "candidate_max_height_m": 2.85,
+          "success_cooldown_ticks": 34,
+          "probe_retry_ticks": 6
+        }
+      },
+      "weapon_extensions": {
+        "corridor_roof_guard": true
+      }
+    },
+    "training_range": {
+      "modules": {
+        "dense_contact": {
+          "enabled": true
+        },
+        "driver_retry": {
+          "enabled": true
+        },
+        "grenades": {
+          "enabled": true,
+          "max_distance_m": 40,
+          "contact_mode": "fast",
+          "min_targets": 1,
+          "cooldown_ticks": 20
+        },
+        "support": {
+          "enabled": true,
+          "heal_health_threshold": 95.0,
+          "search_radius_m": 15.0,
+          "max_vertical_diff_m": 4.0,
+          "ammo_reserve_threshold": 40,
+          "cooldown_ticks": 360,
+          "remove_heal_score_bias": true
+        },
+        "vehicle_crew": {
+          "enabled": true,
+          "max_seat_limit": 8
+        },
+        "autoboard": {
+          "enabled": true,
+          "max_horizontal_m": 5.0,
+          "max_altitude_m": 3.0,
+          "team_vehicle_cap": 14
+        },
+        "mortar_nerf": {
+          "enabled": true,
+          "team_limit": 1,
+          "aim_accuracy_pct": 65,
+          "disable_auto_refill": true,
+          "dismount_cooldown_ticks": 1350,
+          "failed_deploy_cooldown_ticks": 1350,
+          "poll_interval_ticks": 90,
+          "post_shot_ticks": 120,
+          "no_discharge_retry_ticks": 120
+        },
+        "aircraft_anti_aa": {
+          "enabled": true,
+          "aa_acquisition_range_m": 1250.0,
+          "aa_priority_bonus": 500.0
+        },
+        "dynamic_deploy": {
+          "enabled": true,
+          "near_best_ratio": 0.75,
+          "crowding_weight": 2.0,
+          "crowding_cap": 40.0
+        },
+        "fixed_weapons": {
+          "enabled": true,
+          "allow_heavy_mg": true,
+          "use_frequency_pct": 150,
+          "no_target_approach_m": 15.0,
+          "standby_hold_m": 18.0,
+          "max_height_diff_m": 6.0
+        },
+        "frontline_fix": {
+          "enabled": true
+        },
+        "stuck_recovery": {
+          "enabled": true,
+          "sample_seconds": 0.65,
+          "min_progress_m": 0.25,
+          "total_stall_seconds": 1.8,
+          "obstruction_retry_ticks": 8,
+          "vault_fail_repath_ticks": 12,
+          "prefer_lateral_detour": true
+        },
+        "vault_optimization": {
+          "enabled": true,
+          "low_motion_trigger_seconds": 0.33,
+          "low_probe_height_m": 0.42,
+          "low_motion_step_m": 0.02,
+          "candidate_min_height_m": 0.28,
+          "candidate_max_height_m": 2.85,
+          "success_cooldown_ticks": 39,
+          "probe_retry_ticks": 8
+        }
+      },
+      "weapon_extensions": {
+        "corridor_roof_guard": true
+      }
+    },
+    "stock_gameplay": {
+      "modules": {
+        "dense_contact": {
+          "enabled": false
+        },
+        "driver_retry": {
+          "enabled": false
+        },
+        "grenades": {
+          "enabled": false,
+          "max_distance_m": 40,
+          "contact_mode": "fast",
+          "min_targets": 1,
+          "cooldown_ticks": 20
+        },
+        "support": {
+          "enabled": false,
+          "heal_health_threshold": 95.0,
+          "search_radius_m": 15.0,
+          "max_vertical_diff_m": 4.0,
+          "ammo_reserve_threshold": 40,
+          "cooldown_ticks": 360,
+          "remove_heal_score_bias": true
+        },
+        "vehicle_crew": {
+          "enabled": false,
+          "max_seat_limit": 8
+        },
+        "autoboard": {
+          "enabled": false,
+          "max_horizontal_m": 5.0,
+          "max_altitude_m": 3.0,
+          "team_vehicle_cap": 14
+        },
+        "mortar_nerf": {
+          "enabled": false,
+          "team_limit": 1,
+          "aim_accuracy_pct": 65,
+          "disable_auto_refill": true,
+          "dismount_cooldown_ticks": 1350,
+          "failed_deploy_cooldown_ticks": 1350,
+          "poll_interval_ticks": 90,
+          "post_shot_ticks": 120,
+          "no_discharge_retry_ticks": 120
+        },
+        "aircraft_anti_aa": {
+          "enabled": false,
+          "aa_acquisition_range_m": 1250.0,
+          "aa_priority_bonus": 500.0
+        },
+        "dynamic_deploy": {
+          "enabled": false,
+          "near_best_ratio": 0.75,
+          "crowding_weight": 2.0,
+          "crowding_cap": 40.0
+        },
+        "fixed_weapons": {
+          "enabled": false,
+          "allow_heavy_mg": true,
+          "use_frequency_pct": 150,
+          "no_target_approach_m": 15.0,
+          "standby_hold_m": 18.0,
+          "max_height_diff_m": 6.0
+        },
+        "frontline_fix": {
+          "enabled": false
+        },
+        "stuck_recovery": {
+          "enabled": false,
+          "sample_seconds": 0.65,
+          "min_progress_m": 0.25,
+          "total_stall_seconds": 1.8,
+          "obstruction_retry_ticks": 8,
+          "vault_fail_repath_ticks": 12,
+          "prefer_lateral_detour": true
+        },
+        "vault_optimization": {
+          "enabled": false,
+          "low_motion_trigger_seconds": 0.33,
+          "low_probe_height_m": 0.42,
+          "low_motion_step_m": 0.02,
+          "candidate_min_height_m": 0.28,
+          "candidate_max_height_m": 2.85,
+          "success_cooldown_ticks": 39,
+          "probe_retry_ticks": 8
+        }
+      },
+      "weapon_extensions": {}
+    }
+  }
+}

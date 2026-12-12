@@ -16,7 +16,7 @@ procedure PrepareOriginal(Schema:TJSONArray; Docs:TSettingsFiles);
 procedure SavePersonal(const Root,Dir,Title:string; DraftNames:TStrings=nil);
 procedure DeletePersonal(const Root:string; const P:TPresetInfo);
 implementation
-uses GameSettings,LocalFiles,jsonparser,RegExpr,BotNames;
+uses BehaviorRules,GameSettings,LocalFiles,jsonparser,RegExpr,BotNames;
 const Builtins:array[0..5] of string=('v34_default','vanilla_conservative','no_mortar_infantry',
   'intense_battlefield','training_range','stock_gameplay');
 function UserDir(const Root:string):string;
@@ -170,7 +170,7 @@ end;
 
 procedure LoadScenario(const Root:string; const P:TPresetInfo; Schema:TJSONArray; Docs:TSettingsFiles);
 var O,Defaults,Values:TJSONObject; K:TSettingsFile; Text:RawByteString;
-  S:TJSONObject; V:TJSONData; I:Integer; Table,Known:string; Matched:Boolean;
+  S:TJSONObject; V:TJSONData; I:Integer; Table,Known:string; Matched:Boolean; Model,Behavior:TJSONObject;
 begin
   O:=ScenarioData(Root,P);
   Defaults:=nil;
@@ -183,6 +183,13 @@ begin
       for Known in Builtins do if Table=Known then Matched:=True;
       if not Matched then raise Exception.Create('预设规则表标识无效。');
       Docs.SetText(sfTable,ReadBytes(Root+'/assets/profiles/'+Table+'.txt'));
+    end;
+    if O.Find('behavior')<>nil then begin
+      Model:=LoadJSON(Root+'/assets/behavior.json') as TJSONObject;
+      try
+        Behavior:=NormalizeBehavior(Model,O.Objects['behavior']);
+        try StageBehavior(Model,Behavior,Docs) finally Behavior.Free end;
+      finally Model.Free end;
     end;
     PrepareOriginal(Schema,Docs);
     Defaults:=GetJSON(Docs.Text(sfOriginal)) as TJSONObject;
@@ -203,7 +210,7 @@ begin
   finally Defaults.Free; O.Free end;
 end;
 procedure SavePersonalDraft(const Root,Title:string; Schema:TJSONArray; Docs:TSettingsFiles);
-var O:TJSONObject; Id:TGUID; Known,Table:string;
+var O,Model:TJSONObject; Id:TGUID; Known,Table:string;
 begin
   if (Trim(Title)='') or (Length(Title)>180) then raise Exception.Create('请输入简短的预设名。');
   ValidateClasses(Docs);
@@ -214,6 +221,10 @@ begin
     O.Add('values',Capture(Schema,Docs)); Table:='';
     for Known in Builtins do if SameBytes(Docs.Text(sfTable),ReadBytes(Root+'/assets/profiles/'+Known+'.txt')) then begin
       Table:=Known; Break;
+    end;
+    if (Table='') and (Trim(Docs.Text(sfTable))<>'') then begin
+      Model:=LoadJSON(Root+'/assets/behavior.json') as TJSONObject;
+      try O.Add('behavior',ReadBehavior(Root,Model,Docs)) finally Model.Free end;
     end;
     O.Add('table',Table);
     if not ForceDirectories(UserDir(Root)) then raise Exception.Create('无法创建个人预设目录。');

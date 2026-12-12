@@ -6,11 +6,12 @@ uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, Dialogs, fpjson,
 type
   TGameplayForm = class(TForm)
     Actions: TPanel;
-    SaveDraftButton:TButton;
+    SaveDraftButton, BehaviorButton:TButton;
     Fields: TListView;
     Help: TLabel;
     Filter: TEdit;
     EditButton, SaveButton, CancelButton: TButton;
+    procedure BehaviorClick(Sender:TObject);
     procedure FilterChange(Sender: TObject);
     procedure FieldSelect(Sender: TObject; Item: TListItem; Selected: Boolean);
     procedure EditClick(Sender: TObject);
@@ -26,7 +27,7 @@ type
   end;
 procedure EditGameplay(const Root, Dir: string; Owner: TComponent; Scenario: PPresetInfo=nil);
 implementation
-uses GameSettings, DiagnosticExport, LazUTF8;
+uses BehaviorEditor, GameSettings, DiagnosticExport, LazUTF8;
 {$R *.lfm}
 procedure TGameplayForm.Populate;
 var I: Integer; S: TJSONObject; R: TListItem; V,LabelText: string;
@@ -122,6 +123,11 @@ begin
     ApplySetting(Docs,S,V);
     Fields.Selected.SubItems[1]:=NormalizeValue(S,V);
   except on E: Exception do MessageDlg('参数无效',E.Message,mtError,[mbOK],0) end;
+end;
+procedure TGameplayForm.BehaviorClick(Sender:TObject);
+begin
+  try EditBehavior(RootDir,Docs,Self); Populate
+  except on E:Exception do MessageDlg(E.Message,mtError,[mbOK],0) end;
 end;
 procedure TGameplayForm.SaveDraftClick(Sender:TObject);
 var Title:string;

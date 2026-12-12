@@ -13,10 +13,10 @@ function ReadPresets(const Root:string):TPresetList;
 procedure LoadScenario(const Root:string; const P:TPresetInfo; Schema:TJSONArray; Docs:TSettingsFiles);
 procedure SavePersonalDraft(const Root,Title:string; Schema:TJSONArray; Docs:TSettingsFiles);
 procedure PrepareOriginal(Schema:TJSONArray; Docs:TSettingsFiles);
-procedure SavePersonal(const Root,Dir,Title:string);
+procedure SavePersonal(const Root,Dir,Title:string; DraftNames:TStrings=nil);
 procedure DeletePersonal(const Root:string; const P:TPresetInfo);
 implementation
-uses GameSettings,LocalFiles,jsonparser,RegExpr;
+uses GameSettings,LocalFiles,jsonparser,RegExpr,BotNames;
 const Builtins:array[0..5] of string=('v34_default','vanilla_conservative','no_mortar_infantry',
   'intense_battlefield','training_range','stock_gameplay');
 function UserDir(const Root:string):string;
@@ -126,6 +126,48 @@ begin
     Docs.SetText(sfOriginal,Snapshot.AsJSON);
   finally Snapshot.Free end;
 end;
+procedure StageNames(Docs:TSettingsFiles; Items:TStrings);
+var Clean:TStringList;
+begin
+  Clean:=TStringList.Create;
+  try
+    NormalizeNames(Items,Clean);
+    Clean.LineBreak:=#10;
+    Docs.SetText(sfNames,Clean.Text);
+  finally Clean.Free end;
+end;
+
+procedure LoadNames(Entry:TJSONObject; Docs:TSettingsFiles);
+var Data:TJSONData; Names:TStringList; I:Integer;
+begin
+  Data:=Entry.Find('bot_names');
+  if (Data=nil) or (Data.JSONType=jtNull) then Exit;
+  if Data.JSONType<>jtArray then raise Exception.Create('预设呼号须为数组。');
+  Names:=TStringList.Create;
+  try
+    for I:=0 to Data.Count-1 do begin
+      if Data.Items[I].JSONType<>jtString then raise Exception.Create('预设呼号须为文本。');
+      Names.Add(Data.Items[I].AsString);
+    end;
+    StageNames(Docs,Names);
+  finally Names.Free end;
+end;
+
+procedure CaptureNames(Entry:TJSONObject; Docs:TSettingsFiles);
+var Items:TStringList; Data:TJSONArray; Name,Path:string;
+begin
+  Path:=GameFile(Docs.Directory,'bf1bot_names.txt');
+  if not Docs.Loaded(sfNames) and not FileExists(Path) then Exit;
+  Items:=TStringList.Create;
+  try
+    if Docs.Loaded(sfNames) then Items.Text:=Docs.Text(sfNames)
+    else ImportNames(Path,Items);
+    Data:=TJSONArray.Create;
+    Entry.Add('bot_names',Data);
+    for Name in Items do Data.Add(Name);
+  finally Items.Free end;
+end;
+
 procedure LoadScenario(const Root:string; const P:TPresetInfo; Schema:TJSONArray; Docs:TSettingsFiles);
 var O,Defaults,Values:TJSONObject; K:TSettingsFile; Text:RawByteString;
   S:TJSONObject; V:TJSONData; I:Integer; Table,Known:string; Matched:Boolean;
@@ -133,6 +175,7 @@ begin
   O:=ScenarioData(Root,P);
   Defaults:=nil;
   try
+    LoadNames(O,Docs);
     Values:=O.Objects['values'];
     Table:=O.Get('table',P.Id);
     if Table<>'' then begin
@@ -167,6 +210,7 @@ begin
   O:=TJSONObject.Create;
   try
     O.Add('name',Trim(Title)); O.Add('description','个人预设');
+    CaptureNames(O,Docs);
     O.Add('values',Capture(Schema,Docs)); Table:='';
     for Known in Builtins do if SameBytes(Docs.Text(sfTable),ReadBytes(Root+'/assets/profiles/'+Known+'.txt')) then begin
       Table:=Known; Break;
@@ -176,12 +220,13 @@ begin
     CreateGUID(Id); WriteBytesAtomic(UserFile(Root,GUIDToString(Id)),O.FormatJSON);
   finally O.Free end;
 end;
-procedure SavePersonal(const Root,Dir,Title:string);
+procedure SavePersonal(const Root,Dir,Title:string; DraftNames:TStrings);
 var Docs:TSettingsFiles; Schema:TJSONArray;
 begin
   Docs:=TSettingsFiles.Create(Dir); Schema:=nil;
   try
     Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
+    if DraftNames<>nil then StageNames(Docs,DraftNames);
     SavePersonalDraft(Root,Title,Schema,Docs);
   finally Schema.Free; Docs.Free end;
 end;

@@ -3,7 +3,7 @@ unit SettingsDocuments;
 interface
 uses Classes, SysUtils;
 type
-  TSettingsFile = (sfTweaks,sfSpot,sfGame,sfTable,sfOriginal,sfMaps);
+  TSettingsFile = (sfTweaks,sfSpot,sfGame,sfTable,sfOriginal,sfMaps,sfNames);
   TSettingsFiles = class
   private
     FDir: string;
@@ -15,6 +15,7 @@ type
   public
     property Directory:string read FDir;
     constructor Create(const Dir: string);
+    function Loaded(K: TSettingsFile): Boolean;
     function Text(K: TSettingsFile): RawByteString;
     procedure SetText(K: TSettingsFile; const Value: RawByteString);
     procedure Commit;
@@ -25,7 +26,7 @@ procedure SetValue(var Text: RawByteString; const Section, Key, Value: RawByteSt
 implementation
 uses Windows, LocalFiles;
 const Names: array[TSettingsFile] of string =
-  ('bf1bot_tweaks.ini','bf1bot_spot.ini','config.txt','bf1bot_patches.txt','.bf1bot-original-settings.json','MapList.txt');
+  ('bf1bot_tweaks.ini','bf1bot_spot.ini','config.txt','bf1bot_patches.txt','.bf1bot-original-settings.json','MapList.txt','bf1bot_names.txt');
 
 function WideBytes(const W: UnicodeString; Big: Boolean): RawByteString;
 var I,N: Integer;
@@ -84,6 +85,8 @@ begin
   if FExists[K] then FOriginal[K]:=ReadBytes(P);
   FText[K]:=FOriginal[K]; FCodec[K]:=Decode(FText[K]); FLoaded[K]:=True;
 end;
+function TSettingsFiles.Loaded(K:TSettingsFile):Boolean;
+begin Result:=FLoaded[K] end;
 function TSettingsFiles.Text(K: TSettingsFile): RawByteString;
 begin Load(K); Result:=FText[K] end;
 procedure TSettingsFiles.SetText(K: TSettingsFile; const Value: RawByteString);

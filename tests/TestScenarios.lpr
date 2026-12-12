@@ -27,6 +27,7 @@ begin
       if not SameBytes(ReadBytes(Dir+'/bf1bot_patches.txt'),ReadBytes(Dir+'/assets/profiles/'+P.Id+'.txt')) then Halt(3);
       if P.Id='training_range' then begin
         if not FindValue(Docs.Text(sfTweaks),'rules','player_damage_taken_percent',V) or (V<>'25') then Halt(4);
+        Docs.SetText(sfNames,'Alpha'+#10+'Beta'+#10);
         SavePersonalDraft(Dir,'训练快照',S,Docs);
       end;
     end;
@@ -34,8 +35,10 @@ begin
     if Pos('never_copy',Docs.Text(sfOriginal))>0 then Halt(8);
     List:=ReadPresets(Dir);
     if Length(List)<>7 then Halt(6);
+    WriteBytesAtomic(Dir+'/bf1bot_names.txt','Other'+#10);
     P:=List[6]; LoadScenario(Dir,P,S,Docs); Docs.Commit;
     if not FindValue(Docs.Text(sfTweaks),'rules','player_damage_taken_percent',V) or (V<>'25') then Halt(7);
+    if ReadBytes(Dir+'/bf1bot_names.txt')<>'Alpha'+#10+'Beta'+#10 then Halt(9);
     DeletePersonal(Dir,P);
   finally
     S.Free; Docs.Free;
@@ -44,7 +47,7 @@ begin
     RemoveDir(Dir+'/.bf1bot_gui_backups/20240101_170000'); RemoveDir(Dir+'/.bf1bot_gui_backups');
     for I:=0 to 5 do DeleteFile(Dir+'/assets/profiles/'+List[I].Id+'.txt');
     for Path in ['assets/settings.json','assets/presets.json','bf1.exe','config.txt',
-      'bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini','.bf1bot-original-settings.json'] do
+      'bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini','bf1bot_names.txt','.bf1bot-original-settings.json'] do
       DeleteFile(Dir+'/'+Path);
     RemoveDir(Dir+'/assets/profiles'); RemoveDir(Dir+'/assets'); RemoveDir(Dir+'/user-presets'); RemoveDir(Dir);
   end;

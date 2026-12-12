@@ -49,6 +49,7 @@ type
   private
     FRoot, FPackGameDir: string;
     FNames: TStringList;
+    FNamesImported: Boolean;
     FPresets: TPresetList;
     function SelectedPack: string;
     procedure RefreshPacks;
@@ -78,6 +79,7 @@ procedure TLauncherWindow.LoadCatalogs;
 var Preset: TPresetInfo;
 begin
   try
+    FNamesImported:=False;
     if HasGameFile(DirectoryEdit.Text,'bf1bot_names.txt') then
       ImportNames(GameFile(DirectoryEdit.Text,'bf1bot_names.txt'),FNames)
     else ReadNames(FRoot,FNames);
@@ -301,7 +303,8 @@ begin
     if Sender=SavePresetButton then begin
       Title:='';
       if not InputQuery('保存当前游戏配置','个人预设名称',Title) then Exit;
-      SavePersonal(FRoot,DirectoryEdit.Text,Title);
+      if FNamesImported then SavePersonal(FRoot,DirectoryEdit.Text,Title,FNames)
+      else SavePersonal(FRoot,DirectoryEdit.Text,Title);
     end else begin
       if (I<0) or (I>=Length(FPresets)) then Exit;
       if Sender=LoadPresetButton then begin
@@ -330,6 +333,7 @@ begin
     if not D.Execute then Exit;
     try
       ImportNames(D.FileName,FNames);
+      FNamesImported:=True;
       SearchEdit.Clear;
       FilterChanged(nil);
       Status.SimpleText := '名单已导入，点击「写入游戏」保存。';

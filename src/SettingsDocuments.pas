@@ -8,6 +8,7 @@ type
   private
     FDir: string;
     FOriginal, FText: array[TSettingsFile] of RawByteString;
+    FRestoreExisting:array[TSettingsFile] of Boolean;
     FRemove:array[TSettingsFile] of Boolean;
     FExists, FLoaded: array[TSettingsFile] of Boolean;
     FCodec: array[TSettingsFile] of Byte;
@@ -166,6 +167,7 @@ begin
         Path:=Folder+'/'+Name;
         if (K=sfGame) and Manifest.Get('config_bak',False) then Path:=GameFile(Dir,Name+'.'+Id+'.bak');
         if G=0 then CheckLocalEntry(Path);
+        Docs.FRestoreExisting[K]:=G=0;
         if K=sfGame then begin
           Prior:=''; if G=0 then Prior:=ReadSettingsText(Path);
           Current:=Docs.Text(K);
@@ -198,7 +200,7 @@ begin
     if not (WaitForSingleObject(Guard,5000) in [WAIT_OBJECT_0,WAIT_ABANDONED]) then
       raise Exception.Create('配置正在由其他窗口保存。');
     try
-      for K in TSettingsFile do if FLoaded[K] then begin
+      for K in TSettingsFile do if FLoaded[K] and ((K<>sfGame) or SyncConfig) then begin
         Path:=FilePath(K);
         if (FileExists(Path)<>FExists[K]) or (FExists[K] and not SameBytes(ReadBytes(Path),FOriginal[K])) then
           raise Exception.Create('配置已变化，请重新读取。');
@@ -206,7 +208,8 @@ begin
       Changed:=[];
       for K in TSettingsFile do if FLoaded[K] and ((K<>sfGame) or SyncConfig) then begin
         if FRemove[K] then begin if FExists[K] then Include(Changed,K) end
-        else if not SameBytes(Encode(FText[K],FCodec[K]),FOriginal[K]) then Include(Changed,K);
+        else if (FRestoreExisting[K] and not FExists[K]) or
+          not SameBytes(Encode(FText[K],FCodec[K]),FOriginal[K]) then Include(Changed,K);
       end;
       if Changed-[sfOriginal]<>[] then begin
         Folder:=NewBackupFolder(FDir,Id); Manifest:=TJSONObject.Create;
@@ -231,7 +234,6 @@ begin
             Include(Done,K); Continue;
           end;
           Bytes:=Encode(FText[K],FCodec[K]);
-          if SameBytes(Bytes,FOriginal[K]) then Continue;
           WriteBytesAtomic(FilePath(K),Bytes); Include(Done,K);
         end;
       except
@@ -241,7 +243,7 @@ begin
         end;
         raise;
       end;
-      for K in TSettingsFile do begin FLoaded[K]:=False; FRemove[K]:=False; FOriginal[K]:='' end;
+      for K in TSettingsFile do begin FLoaded[K]:=False; FRemove[K]:=False; FRestoreExisting[K]:=False; FOriginal[K]:='' end;
     finally ReleaseMutex(Guard) end;
   finally CloseHandle(Guard) end;
 end;

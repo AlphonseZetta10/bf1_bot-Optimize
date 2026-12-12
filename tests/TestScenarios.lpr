@@ -79,6 +79,8 @@ begin
       Docs.SetText(sfTweaks,'before revert');
       Docs.SetText(sfGame,'discarded');
       Before:=ReadBytes(Dir+'/config.txt');
+      Before:=Before+#10+'; external change';
+      WriteBytesAtomic(Dir+'/config.txt',Before);
       Docs.Commit(False);
       if ReadBytes(Dir+'/config.txt')<>Before then Halt(13);
       ListBackups(Dir,History);
@@ -87,6 +89,12 @@ begin
       if ReadBytes(Dir+'/bf1bot_tweaks.ini')='before revert' then Halt(15);
       RestoreBackup(Dir,Dir,'20240101_170000');
       if Pos('opaque=keep',ReadBytes(Dir+'/config.txt'))=0 then Halt(16);
+      Path:=Dir+'/.bf1bot_gui_backups/20240101_180000';
+      ForceDirectories(Path);
+      WriteBytesAtomic(Path+'/manifest.json','{"files":["bf1bot_names.txt"],"absent":[]}');
+      WriteBytesAtomic(Path+'/bf1bot_names.txt',''); DeleteFile(Dir+'/bf1bot_names.txt');
+      RestoreBackup(Dir,Dir,'20240101_180000');
+      if not FileExists(Dir+'/bf1bot_names.txt') or (ReadBytes(Dir+'/bf1bot_names.txt')<>'') then Halt(18);
     finally History.Free end;
   finally
     S.Free; Docs.Free;

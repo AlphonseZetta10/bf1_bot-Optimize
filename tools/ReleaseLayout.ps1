@@ -2,6 +2,7 @@
 function Get-LauncherFiles {
     'BF1BotSrvLauncher.exe', 'VERSION', 'LICENSE', 'README.md',
     'assets/behavior.json', 'assets/names.txt', 'assets/settings.json', 'assets/presets.json'
+    'assets/screenshots/presets.png', 'assets/screenshots/preset-preview.png'
     foreach ($id in 'v34_default','vanilla_conservative','no_mortar_infantry',
                      'intense_battlefield','training_range','stock_gameplay') {
         "assets/profiles/$id.txt"

@@ -115,6 +115,20 @@ object LauncherWindow: TLauncherWindow
         Align = alBottom
         Height = 38
         BevelOuter = bvNone
+        object ImportPresetButton: TButton
+          Left = 422
+          Width = 78
+          Height = 28
+          Caption = '导入旧版…'
+          OnClick = ScenarioClick
+        end
+        object ExportPresetButton: TButton
+          Left = 506
+          Width = 78
+          Height = 28
+          Caption = '导出旧版…'
+          OnClick = ScenarioClick
+        end
         object LoadPresetButton: TButton
           Left = 8
           Width = 110

@@ -14,6 +14,8 @@ procedure LoadScenario(const Root:string; const P:TPresetInfo; Schema:TJSONArray
 procedure SavePersonalDraft(const Root,Title:string; Schema:TJSONArray; Docs:TSettingsFiles);
 procedure PrepareOriginal(Schema:TJSONArray; Docs:TSettingsFiles);
 procedure SavePersonal(const Root,Dir,Title:string; DraftNames:TStrings=nil);
+procedure ImportLegacyPreset(const Root,Path:string);
+procedure ExportLegacyPreset(const Root,Path:string; const P:TPresetInfo);
 procedure DeletePersonal(const Root:string; const P:TPresetInfo);
 implementation
 uses BehaviorRules,GameSettings,LocalFiles,jsonparser,RegExpr,BotNames;
@@ -240,6 +242,110 @@ begin
     if DraftNames<>nil then StageNames(Docs,DraftNames);
     SavePersonalDraft(Root,Title,Schema,Docs);
   finally Schema.Free; Docs.Free end;
+end;
+function LegacyGroup(Config,Spec:TJSONObject; out Key:string):TJSONObject;
+var Group,FileKind,Section:string;
+  function Child(O:TJSONObject; const K:string):TJSONObject;
+  begin
+    if O.Find(K)=nil then O.Add(K,TJSONObject.Create);
+    Result:=O.Objects[K];
+  end;
+begin
+  FileKind:=Spec.Strings['file']; Section:=Spec.Strings['section']; Key:=Spec.Strings['key']; Group:=Section;
+  if FileKind='map' then Group:='map_list'
+  else if FileKind='spot' then Group:='spot'
+  else if FileKind='game' then begin
+    if Section='Operations' then Group:='operations'
+    else begin
+      Result:=Child(Config,'mod_config');
+      if Key='Count' then Key:='bots'
+      else if (Section='Bots') and (Spec.Strings['type']='bool') then Result:=Child(Result,'bots_switches');
+      Exit;
+    end;
+  end else if Section='operations' then Group:='tweak_operations'
+  else if (Section='support') or (Section='mortar') or (Section='fixed_weapons') then begin
+    if (Section='mortar') and (Key='enabled') then begin Key:='mortar_enabled'; Exit(Config) end;
+    if Section='mortar' then Group:='mortar_nerf';
+    if Key='radius_m' then Key:='search_radius_m' else if Key='ammo_threshold' then Key:='ammo_reserve_threshold';
+    Exit(Child(Child(Config,'modules'),Group));
+  end;
+  Result:=Child(Config,Group);
+end;
+
+procedure ExportLegacyPreset(const Root,Path:string; const P:TPresetInfo);
+var Model,Entry,Config,Output,Values,Group,Spec:TJSONObject; Schema:TJSONArray;
+  I:Integer; Key,V,Table:string; D:TJSONData; FS:TFormatSettings;
+begin
+  Model:=nil; Entry:=nil; Schema:=nil; Output:=TJSONObject.Create;
+  try
+    Entry:=ScenarioData(Root,P); Model:=LoadJSON(Root+'/assets/behavior.json') as TJSONObject;
+    Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
+    Table:=Entry.Get('table',P.Id);
+    if Entry.Find('behavior')<>nil then Config:=NormalizeBehavior(Model,Entry.Objects['behavior'])
+    else if Table<>'' then Config:=Model.Objects['builtins'].Objects[Table].Clone as TJSONObject
+    else Config:=Model.Objects['builtins'].Objects['v34_default'].Clone as TJSONObject;
+    Output.Add('config',Config); Output.Add('name',P.Title); Output.Add('description',P.Description);
+    Values:=Entry.Objects['values']; FS:=DefaultFormatSettings; FS.DecimalSeparator:='.';
+    for I:=0 to Schema.Count-1 do begin
+      Spec:=Schema.Objects[I]; D:=Values.Find(Spec.Strings['id']); if D=nil then Continue;
+      Group:=LegacyGroup(Config,Spec,Key); V:=NormalizeValue(Spec,D.AsString);
+      case Spec.Strings['type'] of
+        'bool':Group.Booleans[Key]:=V='1';
+        'int':Group.Int64s[Key]:=StrToInt64(V);
+        'float':Group.Floats[Key]:=StrToFloat(V,FS);
+        else if (Spec.Strings['type']='enum') and (Spec.Find('default').JSONType=jtNumber) then
+          Group.Integers[Key]:=StrToInt(V) else Group.Strings[Key]:=V;
+      end;
+    end;
+    if Entry.Find('bot_names')<>nil then Config.Add('bot_names',Entry.Find('bot_names').Clone);
+    WriteBytesAtomic(Path,Output.FormatJSON);
+  finally Schema.Free; Model.Free; Entry.Free; Output.Free end;
+end;
+
+procedure ImportLegacyPreset(const Root,Path:string);
+var Model,Input,Config,Entry,Values,Spec,Group,Behavior:TJSONObject; Schema,A:TJSONArray;
+  I:Integer; Key,Title:string; Builtin:Boolean; D:TJSONData; Id:TGUID; Names:TStringList;
+begin
+  Input:=nil; Model:=nil; Schema:=nil; Names:=nil; Entry:=TJSONObject.Create;
+  try
+    Input:=LoadJSON(Path) as TJSONObject; Config:=Input.Objects['config'];
+    Title:=Trim(Input.Strings['name']); if Title='' then raise Exception.Create('预设缺少名称。');
+    Entry.Add('name',Title); Entry.Add('description',Input.Get('description',''));
+    Model:=LoadJSON(Root+'/assets/behavior.json') as TJSONObject;
+    Schema:=LoadJSON(Root+'/assets/settings.json') as TJSONArray;
+    if Config.Find('weapon_extensions')=nil then begin
+      Builtin:=False;
+      for I:=0 to Model.Objects['legacyBuiltins'].Count-1 do begin
+        Group:=Model.Objects['legacyBuiltins'].Items[I] as TJSONObject;
+        if (Title=Group.Strings['name']) and (Config.AsJSON=Group.Objects['config'].AsJSON) then Builtin:=True;
+      end;
+      if not Builtin then Config.Add('weapon_extensions',TJSONObject.Create);
+    end;
+    Behavior:=NormalizeBehavior(Model,Config); Entry.Add('behavior',Behavior);
+    CompileBehavior(Model,Behavior);
+    Values:=TJSONObject.Create; Entry.Add('values',Values); Entry.Add('table','');
+    for I:=0 to Schema.Count-1 do begin
+      Spec:=Schema.Objects[I]; Group:=LegacyGroup(Config,Spec,Key); D:=Group.Find(Key);
+      if (D=nil) and (Spec.Strings['file']='tweaks') and
+         ((Spec.Strings['section']='support') or (Spec.Strings['section']='mortar') or (Spec.Strings['section']='fixed_weapons')) then begin
+        if Key<>'mortar_enabled' then begin Group:=LegacyGroup(Behavior,Spec,Key); D:=Group.Find(Key) end;
+      end;
+      if D=nil then D:=Spec.Find('default');
+      if D.JSONType<>jtNull then Values.Add(Spec.Strings['id'],NormalizeValue(Spec,D.AsString));
+    end;
+    D:=Config.Find('bot_names');
+    if (D<>nil) and (D.JSONType<>jtNull) then begin
+      A:=D as TJSONArray; Names:=TStringList.Create;
+      for I:=0 to A.Count-1 do begin
+        if A.Items[I].JSONType<>jtString then raise Exception.Create('呼号须为文本。');
+        Names.Add(A.Strings[I]);
+      end;
+      NormalizeNames(Names,Names); A:=TJSONArray.Create; Entry.Add('bot_names',A);
+      for I:=0 to Names.Count-1 do A.Add(Names[I]);
+    end;
+    if not ForceDirectories(UserDir(Root)) then raise Exception.Create('无法创建个人预设目录。');
+    CreateGUID(Id); WriteBytesAtomic(UserFile(Root,GUIDToString(Id)),Entry.FormatJSON);
+  finally Names.Free; Schema.Free; Model.Free; Input.Free; Entry.Free end;
 end;
 procedure DeletePersonal(const Root:string; const P:TPresetInfo);
 begin

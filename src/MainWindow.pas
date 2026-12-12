@@ -22,6 +22,7 @@ type
     PatchReport: TMemo;
     FilesMenu: TPopupMenu;
     RevealFileItem: TMenuItem;
+    ImportPresetButton,ExportPresetButton:TButton;
     PresetsList: TListBox;
     LoadPresetButton, SavePresetButton, DeletePresetButton: TButton;
     PresetInfo: TMemo;
@@ -296,11 +297,23 @@ begin
   except on E: Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.ScenarioClick(Sender:TObject);
-var I:Integer; Title:string;
+var I:Integer; Title:string; Dialog:TOpenDialog;
 begin
   I:=PresetsList.ItemIndex;
   try
-    if Sender=SavePresetButton then begin
+    if (Sender=ImportPresetButton) or (Sender=ExportPresetButton) then begin
+      if Sender=ImportPresetButton then Dialog:=TOpenDialog.Create(Self)
+      else begin
+        if I<0 then Exit;
+        Dialog:=TSaveDialog.Create(Self); Dialog.Options:=[ofOverwritePrompt,ofPathMustExist];
+      end;
+      try
+        Dialog.Filter:='v0.5.21 预设 (*.json)|*.json'; Dialog.DefaultExt:='json';
+        if not Dialog.Execute then Exit;
+        if Sender=ImportPresetButton then ImportLegacyPreset(FRoot,Dialog.FileName)
+        else ExportLegacyPreset(FRoot,Dialog.FileName,FPresets[I]);
+      finally Dialog.Free end;
+    end else if Sender=SavePresetButton then begin
       Title:='';
       if not InputQuery('保存当前游戏配置','个人预设名称',Title) then Exit;
       if FNamesImported then SavePersonal(FRoot,DirectoryEdit.Text,Title,FNames)

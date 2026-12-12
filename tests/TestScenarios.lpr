@@ -62,7 +62,14 @@ begin
     P:=List[6]; LoadScenario(Dir,P,S,Docs); Docs.Commit;
     if not FindValue(Docs.Text(sfTweaks),'rules','player_damage_taken_percent',V) or (V<>'25') then Halt(7);
     if ReadBytes(Dir+'/bf1bot_names.txt')<>'Alpha'+#10+'Beta'+#10 then Halt(9);
+    ExportLegacyPreset(Dir,Dir+'/legacy.json',P);
     DeletePersonal(Dir,P);
+    ImportLegacyPreset(Dir,Dir+'/legacy.json');
+    List:=ReadPresets(Dir); P:=List[6]; LoadScenario(Dir,P,S,Docs);
+    if Docs.Text(sfNames)<>'Alpha'+#10+'Beta'+#10 then Halt(11);
+    if not FindValue(Docs.Text(sfTweaks),'rules','player_damage_taken_percent',V) or (V<>'25') then Halt(12);
+    DeletePersonal(Dir,P);
+    DeleteFile(Dir+'/legacy.json');
   finally
     S.Free; Docs.Free;
     DeleteFile(Dir+'/config.txt.20240101_170000.bak');

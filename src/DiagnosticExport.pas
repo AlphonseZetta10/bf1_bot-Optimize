@@ -78,14 +78,17 @@ begin
   finally L.Free; Level.Free; M.Free end;
 end;
 procedure BuildReport(const Root,Dir:string; Output:TStrings; const RuntimePath:string);
-var L:TStringList; M:TRegExpr; Line,Path:string;
+var L:TStringList; M:TRegExpr; Line,Path,ProxyDir:string;
 begin
   L:=TStringList.Create; M:=TRegExpr.Create;
   try
     Path:=RuntimePath; if Path='' then Path:=LatestRuntime(Dir);
     if Path='' then begin DescribePatch(Dir,Output); Output.Add('尚无对局遥测日志。') end
     else begin
-      DescribePatch(Dir,Output,RuntimePID(Path)); Output.Add('');
+      ProxyDir:=ExtractFileDir(ExpandFileName(Path));
+      if not FileExists(ProxyDir+'/bf1bot_patch.log') and SameText(ExtractFileName(ProxyDir),'reports') then
+        ProxyDir:=ExtractFileDir(ProxyDir);
+      DescribePatch(ProxyDir,Output,RuntimePID(Path)); Output.Add('');
       AnalyzeRuntime(Path,Output);
     end;
     Output.Add('');

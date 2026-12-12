@@ -5,7 +5,7 @@ uses Classes,SysUtils;
 function RuntimePID(const Path:string):string;
 procedure AnalyzeRuntime(const Path:string; Report:TStrings);
 implementation
-uses RegExpr,Math,FGL,StreamEx;
+uses RegExpr,Math,FGL,StreamEx,MatchTelemetry,MortarTelemetry;
 type TSamples=specialize TFPGList<Double>;
 const Events='alpha_infantry_spawn_actual ammo bots_level bots_spawn_requested bots_spawn_wait '+
   'commorose corridor_path_suspended enemy_spotted fixed_native_discharge flare '+
@@ -39,16 +39,9 @@ begin
     Result:=R.Match[1];
   finally R.Free end;
 end;
-function Field(const Line,Key:string):string;
-var P,Q:SizeInt;
-begin
-  P:=Pos(' '+Key+'=',Line); if P=0 then Exit('');
-  Inc(P,Length(Key)+2); Q:=P;
-  while (Q<=Length(Line)) and (Line[Q]>' ') do Inc(Q);
-  Result:=Copy(Line,P,Q-P);
-end;
 procedure AnalyzeRuntime(const Path:string; Report:TStrings);
 var Reader:TStreamReader; Header:TRegExpr; Stream:TFileStream;
+  Detail:TMatchTelemetry; Mortar:TMortarTelemetry;
   Names,Stuck,Candidate,Repeated,Objectives,Points:TStringList;
   Stalls,FromStuck,FromCandidate,Distances:TSamples; Counts:array of Int64;
   FS:TFormatSettings; Key,Index,Event,L,Goal:string;
@@ -66,6 +59,7 @@ var Reader:TStreamReader; Header:TRegExpr; Stream:TFileStream;
   end;
 begin
   Report.Add('对局遥测 PID '+RuntimePID(Path));
+  Detail:=TMatchTelemetry.Create; Mortar:=TMortarTelemetry.Create;
   Header:=TRegExpr.Create; Names:=TStringList.Create; Stuck:=TStringList.Create;
   Candidate:=TStringList.Create; Repeated:=TStringList.Create; Objectives:=TStringList.Create; Points:=TStringList.Create;
   Stalls:=TSamples.Create; FromStuck:=TSamples.Create; FromCandidate:=TSamples.Create; Distances:=TSamples.Create;
@@ -82,6 +76,7 @@ begin
         Reader.ReadLine(L); if not Header.Exec(L) then Continue;
         if not TryStrToInt64(Header.Match[1],Ms) then Continue;
         Event:=Header.Match[2]; Inc(Total);
+        Detail.Observe(Ms,Event,L); Mortar.Observe(Ms,Event,L);
         I:=Names.IndexOf(Event); if I>=0 then Inc(Counts[I]);
         if Event='sparta_level_unload_cleanup' then begin
           Stuck.Clear; Candidate.Clear; Repeated.Clear; Inc(Match); Continue;
@@ -115,8 +110,9 @@ begin
     DescribeSamples('候选至翻越（秒）',FromCandidate,Report);
     Report.Add(Format('部署目标 %d，部署点 %d',[Objectives.Count,Points.Count]));
     DescribeSamples('部署距前线（米）',Distances,Report);
+    Detail.Finish(Report); Mortar.WriteReport(Report);
   finally
-    Distances.Free; FromCandidate.Free; FromStuck.Free; Stalls.Free; Points.Free; Objectives.Free;
+    Mortar.Free; Detail.Free; Distances.Free; FromCandidate.Free; FromStuck.Free; Stalls.Free; Points.Free; Objectives.Free;
     Repeated.Free; Candidate.Free; Stuck.Free; Names.Free; Header.Free;
   end;
 end;

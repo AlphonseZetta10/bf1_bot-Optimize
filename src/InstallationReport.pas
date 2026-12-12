@@ -34,10 +34,9 @@ procedure DescribePatch(const Dir: string; Report: TStrings; const PID:string);
 var
   F: TFileStream;
   Reader:TStreamReader;
-  Header, Counts, Watch, VersionField: TRegExpr;
-  Path, Line, Body, Session, Summary, Watchdog, VersionText: string;
-  N, Reverted: Integer;
-  Data: RawByteString;
+  Header, Counts, Watch, VersionField, RevisionField, CommitField, HookField: TRegExpr;
+  Path, Line, Body, Session, Summary, Watchdog, VersionText, Hooks: string;
+  Reverted: Integer;
 begin
   Report.Clear;
   Path := IncludeTrailingPathDelimiter(Dir)+'bf1bot_patch.log';
@@ -47,6 +46,7 @@ begin
   end;
   Reader:=nil;
   VersionField:=TRegExpr.Create;
+  RevisionField:=TRegExpr.Create; CommitField:=TRegExpr.Create; HookField:=TRegExpr.Create;
   Header := TRegExpr.Create;
   Counts := TRegExpr.Create;
   Watch := TRegExpr.Create;
@@ -57,7 +57,10 @@ begin
     Header.Expression := '^\[\d\d:\d\d:\d\d\.\d+ pid=(\d+)\]\s*(.*)$';
     Counts.Expression := '^patch summary:\s*ok=(\d+)\s+fail=(\d+)\s+skipped=(\d+)';
     Watch.Expression := '^watchdog end:\s*applied=(\d+)\s+failed=(\d+)\s+total=(\d+)';
-    VersionField.Expression:='(?:^| )version=(v?[0-9]+\.[0-9]+(?:\.[0-9]+)?)(?: |$)';
+    RevisionField.Expression:='(?:^| )revision=([0-9a-f]{7,64}(-dirty)?)( |$)';
+    CommitField.Expression:='(?:^| )commit=([0-9a-f]{40}([0-9a-f]{24})?)( |$)';
+    HookField.Expression:='v35_hooks installed=([0-9]+)';
+    VersionField.Expression:='(?:^| )version=(v?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[a-zA-Z]+(?:\.[0-9]+)?)?)(?: |$)';
     Session := '';
     Summary := '';
     Watchdog := '';
@@ -69,9 +72,12 @@ begin
       Body := Header.Match[2];
       if Pos('=== dinput8 proxy attach',Body)=1 then begin
         VersionText:=''; if VersionField.Exec(Body) then VersionText:=' · '+VersionField.Match[1];
-        Session := Header.Match[1]; Summary := ''; Watchdog := ''; Reverted := 0;
+        if RevisionField.Exec(Body) then VersionText:=VersionText+' · 修订 '+RevisionField.Match[1];
+        if CommitField.Exec(Body) then VersionText:=VersionText+' · Git '+CommitField.Match[1];
+        Hooks:=''; Session := Header.Match[1]; Summary := ''; Watchdog := ''; Reverted := 0;
       end;
       if (Session='') or (Header.Match[1]<>Session) then Continue;
+      if (Hooks='') and HookField.Exec(Body) then Hooks:=HookField.Match[1];
       if Counts.Exec(Body) then
         Summary := Format('应用 %s，失败 %s，跳过 %s',[Counts.Match[1],Counts.Match[2],Counts.Match[3]]);
       if Watch.Exec(Body) then
@@ -82,8 +88,9 @@ begin
     Report.Add('最近记录的代理会话 PID '+Session+VersionText);
     if Summary='' then Summary := '尚无补丁应用汇总';
     Report.Add(Summary);
+    if Hooks<>'' then Report.Add('载具与行动钩子数 '+Hooks);
     if Watchdog<>'' then Report.Add(Watchdog);
     if Reverted>0 then Report.Add(Format('检测到 %d 次补丁被还原。',[Reverted]));
-  finally VersionField.Free; Watch.Free; Counts.Free; Header.Free; Reader.Free end;
+  finally HookField.Free; CommitField.Free; RevisionField.Free; VersionField.Free; Watch.Free; Counts.Free; Header.Free; Reader.Free end;
 end;
 end.

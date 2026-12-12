@@ -55,6 +55,11 @@ begin
   Failed:=F.Fields.Items.Count<100;
   if Failed then F.ModalResult:=mrCancel else F.SaveButton.Click;
 end;
+function FlatText(const S: string): string;
+begin
+  Result := StringReplace(Trim(AdjustLineBreaks(S)),LineEnding,' ',[rfReplaceAll]);
+end;
+
 var W:TLauncherWindow; Runner:TProbe; Root,Game:string; I:Integer;
 begin
   try
@@ -62,6 +67,9 @@ begin
   RequireDerivedFormResource:=True;
   Application.Initialize; Application.CreateForm(TLauncherWindow,W);
   W.OpenProject(Root,Game); W.Show; Application.ProcessMessages;
+  if (W.Pages.ActivePage <> W.OverviewTab) or
+     (W.DiagnosticTab.PageIndex <> W.NamesTab.PageIndex + 1) or
+     (W.AboutTab.PageIndex <> W.DiagnosticTab.PageIndex + 1) then Halt(34);
   WriteBytesAtomic(Game+'/BF1OFFLINE.exe','fixture');
   ForceDirectories(Game+'/ModData/GUI Pack/Data');
   ForceDirectories(Game+'/ModData/GUI Pack/Patch');
@@ -107,6 +115,20 @@ begin
   W.Pages.ActivePage:=W.DiagnosticTab; W.AnalyzeButton.Click;
   if Pos('preset',W.DiagnosticText.Text)=0 then Halt(13);
   if (Pos('example.invalid', W.DiagnosticText.Text)>0) or (Pos('abc#12', W.DiagnosticText.Text)>0) then Halt(29);
+  W.Height := W.Constraints.MinHeight;
+  W.Pages.ActivePage := W.AboutTab;
+  Application.ProcessMessages;
+  if (W.ProjectURL.Caption <> 'https://github.com/AlphonseZetta10/bf1_bot-Optimize') or
+     (W.ProjectURL.Cursor <> crHandPoint) or not Assigned(W.ProjectURL.OnClick) or
+     not Assigned(W.OpenProjectButton.OnClick) or (W.ProjectURL.PopupMenu <> W.ProjectMenu) or
+     not Assigned(W.CopyProjectItem.OnClick) then Halt(30);
+  if not W.LicenseText.ReadOnly or (FlatText(W.LicenseText.Text) <>
+     FlatText(ReadBytes(Root+'/LICENSE'))) then Halt(31);
+  if (W.CreditsText.Lines.Count <> 8) or (Pos('Misaka_Mikoto_01',W.CreditsText.Text)=0) or
+     (Pos('社区贡献者与测试玩家',W.CreditsText.Text)=0) then Halt(32);
+  if (W.ProjectURL.Left + W.ProjectURL.Width > W.OpenProjectButton.Left) or
+     (W.LicenseGroup.Left + W.LicenseGroup.Width > W.CreditsGroup.Left) or
+     (W.LicenseText.ClientHeight < 60) then Halt(33);
   Runner.Clock.Free; Runner.Free;
   except on E:Exception do begin WriteBytesAtomic(Root+'/gui-error.txt',E.ClassName+': '+E.Message); Halt(45) end end;
 end.

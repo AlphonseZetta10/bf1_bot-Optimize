@@ -176,44 +176,6 @@ object LauncherWindow: TLauncherWindow
         TabOrder = 1
       end
     end
-    object DiagnosticTab: TTabSheet
-      Caption = '诊断'
-      object DiagnosticActions: TPanel
-        Align = alTop
-        Height = 40
-        BevelOuter = bvNone
-        object AnalyzeButton: TButton
-          Left = 8
-          Top = 4
-          Width = 94
-          Height = 30
-          Caption = '分析日志'
-          OnClick = DiagnosticsClick
-        end
-        object ExportButton: TButton
-          Left = 115
-          Top = 4
-          Width = 130
-          Height = 30
-          Caption = '导出诊断包…'
-          OnClick = DiagnosticsClick
-        end
-        object SelectLogButton: TButton
-          Left = 258
-          Top = 4
-          Width = 90
-          Height = 30
-          Caption = '选择日志…'
-          OnClick = DiagnosticsClick
-        end
-      end
-      object DiagnosticText: TMemo
-        Align = alClient
-        BorderSpacing.Around = 8
-        ScrollBars = ssAutoVertical
-        ReadOnly = True
-      end
-    end
     object NamesTab: TTabSheet
       Caption = '名称库'
       object SearchLabel: TLabel
@@ -261,6 +223,133 @@ object LauncherWindow: TLauncherWindow
         BorderSpacing.Right = 12
         BorderSpacing.Bottom = 12
         TabOrder = 1
+      end
+    end
+    object DiagnosticTab: TTabSheet
+      Caption = '诊断'
+      object DiagnosticActions: TPanel
+        Align = alTop
+        Height = 40
+        BevelOuter = bvNone
+        object AnalyzeButton: TButton
+          Left = 8
+          Top = 4
+          Width = 94
+          Height = 30
+          Caption = '分析日志'
+          OnClick = DiagnosticsClick
+        end
+        object ExportButton: TButton
+          Left = 115
+          Top = 4
+          Width = 130
+          Height = 30
+          Caption = '导出诊断包…'
+          OnClick = DiagnosticsClick
+        end
+        object SelectLogButton: TButton
+          Left = 258
+          Top = 4
+          Width = 90
+          Height = 30
+          Caption = '选择日志…'
+          OnClick = DiagnosticsClick
+        end
+      end
+      object DiagnosticText: TMemo
+        Align = alClient
+        BorderSpacing.Around = 8
+        ScrollBars = ssAutoVertical
+        ReadOnly = True
+      end
+    end
+    object AboutTab: TTabSheet
+      Caption = '关于'
+      object ProjectBar: TPanel
+        Align = alTop
+        BorderSpacing.Left = 12
+        BorderSpacing.Right = 12
+        BorderSpacing.Top = 10
+        Height = 30
+        BevelOuter = bvNone
+        TabOrder = 0
+        object ProjectURL: TLabel
+          Align = alLeft
+          Layout = tlCenter
+          Caption = 'https://github.com/AlphonseZetta10/bf1_bot-Optimize'
+          Cursor = crHandPoint
+          Font.Color = clHotLight
+          Font.Style = [fsUnderline]
+          Hint = '单击打开 GitHub，右键复制链接'
+          ShowHint = True
+          PopupMenu = ProjectMenu
+          OnClick = OpenProjectClick
+        end
+        object OpenProjectButton: TButton
+          Align = alRight
+          BorderSpacing.Left = 10
+          Width = 122
+          Caption = '打开 GitHub'
+          PopupMenu = ProjectMenu
+          OnClick = OpenProjectClick
+          TabOrder = 0
+        end
+      end
+      object CreditsGroup: TGroupBox
+        Align = alRight
+        BorderSpacing.Left = 12
+        BorderSpacing.Right = 12
+        BorderSpacing.Top = 6
+        BorderSpacing.Bottom = 8
+        Width = 246
+        Caption = '致谢'
+        TabOrder = 2
+        object CreditsText: TMemo
+          Align = alClient
+          BorderSpacing.Left = 10
+          BorderSpacing.Top = 4
+          BorderSpacing.Right = 6
+          BorderSpacing.Bottom = 4
+          BorderStyle = bsNone
+          Font.Height = -13
+          ParentColor = True
+          ReadOnly = True
+          ScrollBars = ssAutoVertical
+          Lines.Strings = (
+            'Misaka_Mikoto_01'
+            'moom1zzziii-glitch'
+            'siilm'
+            'Faolanation'
+            'bili-22/BF1.ServerAdminTools'
+            'Battlefield 1 Wiki'
+            'Frosty Toolsuite'
+            '社区贡献者与测试玩家'
+          )
+          TabOrder = 0
+        end
+      end
+      object LicenseGroup: TGroupBox
+        Align = alClient
+        BorderSpacing.Left = 12
+        BorderSpacing.Right = 12
+        BorderSpacing.Top = 6
+        BorderSpacing.Bottom = 8
+        Caption = 'MIT 许可证'
+        TabOrder = 1
+        object LicenseText: TMemo
+          Align = alClient
+          BorderSpacing.Left = 10
+          BorderSpacing.Top = 4
+          BorderSpacing.Right = 6
+          BorderSpacing.Bottom = 4
+          BorderStyle = bsNone
+          Font.Height = -13
+          ParentColor = True
+          ReadOnly = True
+          ScrollBars = ssAutoVertical
+          WordWrap = True
+          TabOrder = 0
+        end
       end
     end
   end
@@ -316,6 +405,14 @@ object LauncherWindow: TLauncherWindow
   end
   object Status: TStatusBar
     SimplePanel = True
+  end
+  object ProjectMenu: TPopupMenu
+    Left = 312
+    Top = 390
+    object CopyProjectItem: TMenuItem
+      Caption = '复制项目链接'
+      OnClick = CopyProjectClick
+    end
   end
   object FilesMenu: TPopupMenu
     Left = 260

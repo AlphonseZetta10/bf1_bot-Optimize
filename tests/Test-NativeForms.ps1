@@ -11,6 +11,7 @@ try {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'TestNativeForms.lpr') -Destination (Join-Path $fixtureDir 'BF1Native.lpr') -Force
   Copy-Item -LiteralPath (Join-Path $repo 'assets') -Destination (Join-Path $case 'assets') -Recurse
   Copy-Item -LiteralPath (Join-Path $repo 'VERSION') -Destination $case
+  Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $case
   $game=Join-Path $case 'fixture game'
   [void][IO.Directory]::CreateDirectory($game)
   [IO.File]::WriteAllText((Join-Path $game 'bf1.exe'),'')
@@ -19,7 +20,7 @@ try {
   $proc=Start-Process -FilePath (Join-Path $case 'build/BF1BotSrvLauncher.exe') -ArgumentList ('"'+$case+'" "'+$game+'"') -WindowStyle Hidden -PassThru
   if (!$proc.WaitForExit(12000)) { $proc.Kill(); $proc.WaitForExit(); throw 'GUI flow timed out' }
   if ($proc.ExitCode) { $message=Get-Content -LiteralPath (Join-Path $case 'gui-error.txt') -ErrorAction SilentlyContinue; throw "GUI flow failed: $($proc.ExitCode) $message" }
-  'PASS: native main form -> account save/cancel -> training-range preset -> edit dialog -> game files -> diagnostic history'
+  'PASS: native main form -> account save/cancel -> training-range preset -> edit dialog -> game files -> diagnostic history -> about page'
 } finally {
   $actual=(Resolve-Path -LiteralPath $case).Path
   if ([IO.Path]::GetDirectoryName($actual) -eq $parent.TrimEnd('\') -and [IO.Path]::GetFileName($actual) -eq $caseName) {

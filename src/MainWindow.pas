@@ -14,7 +14,14 @@ type
     Pages: TPageControl;
     OverviewTab, PresetsTab, NamesTab: TTabSheet;
     GameplayButton, AccountButton: TButton;
-    DiagnosticTab: TTabSheet;
+    DiagnosticTab, AboutTab: TTabSheet;
+    ProjectBar: TPanel;
+    ProjectURL: TLabel;
+    ProjectMenu: TPopupMenu;
+    CopyProjectItem: TMenuItem;
+    OpenProjectButton: TButton;
+    LicenseGroup, CreditsGroup: TGroupBox;
+    LicenseText, CreditsText: TMemo;
     DiagnosticText: TMemo;
     AnalyzeButton, ExportButton, SelectLogButton: TButton;
     NamesActions, PresetActions, DiagnosticActions: TPanel;
@@ -36,6 +43,8 @@ type
     procedure ImportNamesClick(Sender: TObject);
     procedure SaveNamesClick(Sender: TObject);
     procedure ScenarioClick(Sender:TObject);
+    procedure OpenProjectClick(Sender: TObject);
+    procedure CopyProjectClick(Sender: TObject);
     procedure DiagnosticsClick(Sender:TObject);
     procedure GameplayClick(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
@@ -64,12 +73,37 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses SettingsDocuments, FrostyPacks, DiagnosticExport, AccountEditor, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses LCLIntf, Clipbrd, SettingsDocuments, FrostyPacks, DiagnosticExport, AccountEditor, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
+function LicenseParagraphs(const FileName: string): string;
+var Lines: TStringList; I: Integer;
+begin
+  Lines := TStringList.Create;
+  try
+    Lines.Text := ReadBytes(FileName, 65536);
+    Result := '';
+    for I := 0 to Lines.Count - 1 do begin
+      if Lines[I] = '' then Continue;
+      if I > 0 then begin
+        if Lines[I-1] = '' then Result := Result + LineEnding + LineEnding
+        else Result := Result + ' ';
+      end;
+      Result := Result + Lines[I];
+    end;
+  finally
+    Lines.Free;
+  end;
+end;
+
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
   FRoot := Root;
   Caption := Application.Title;
+  try
+    LicenseText.Text := LicenseParagraphs(Root + '/LICENSE');
+  except
+    on E: Exception do LicenseText.Text := '无法读取 LICENSE 文件，请检查启动器目录。';
+  end;
   FNames := TStringList.Create;
   try
     if ExplicitGameDir <> '' then DirectoryEdit.Text := ExplicitGameDir
@@ -264,6 +298,18 @@ begin
   RefreshGame;
   LoadCatalogs;
 end;
+procedure TLauncherWindow.CopyProjectClick(Sender: TObject);
+begin
+  Clipboard.AsText := ProjectURL.Caption;
+  Status.SimpleText := '已复制 GitHub 项目链接。';
+end;
+
+procedure TLauncherWindow.OpenProjectClick(Sender: TObject);
+begin
+  if not OpenURL(ProjectURL.Caption) then
+    Status.SimpleText := '无法打开默认浏览器，请复制项目地址到浏览器中打开。';
+end;
+
 procedure TLauncherWindow.DiagnosticsClick(Sender:TObject);
 var D:TSaveDialog; OpenLog:TOpenDialog; ReportDir:string;
 begin

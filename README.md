@@ -74,11 +74,11 @@ lazbuild --widgetset=win32 src/BF1Native.lpi
 
 ## 致谢
 
-- **Misaka_Mikoto_01** 开发了原版 MSK 离线人机模组（`BF1BOT_3779779 Pre-Alpha v0.3`）。启动器所启动的离线对局及其人机 AI 均由该模组提供。
+- **[Misaka_Mikoto_01](https://space.bilibili.com/519603070)** 开发了原版离线人机模组（`BF1BOT_3779779 Pre-Alpha v0.3`）。启动器所启动的离线对局及其人机 AI 均由该模组提供。
 - 感谢 **moom1zzziii-glitch** 维护上游项目 [BF1BOT AI Patch](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize)。该项目提供了离线人机 AI 行为补丁和中文参数控制台，Lazarus 启动器沿用了其中的预设说明和名称资料。
 - 特别感谢 **[siilm](https://github.com/siilm)**。旧版补丁在设计人机首枪反应延迟、烟雾对人机视线的遮挡和参数控制台交互时，参考了其以 MIT 许可证发布的 [Battlefield-Director v0.1.0](https://github.com/siilm/battlefield-director/releases/tag/v0.1.0)，也参考了其中的装备资料。
 - **[Faolanation](https://github.com/Faolanation)** 为旧版补丁的重生时间机制提供了实机测试和验证数据。
 - **[bili-22/BF1.ServerAdminTools](https://github.com/bili-22/BF1.ServerAdminTools)** 的 `Features/Data/WeaponData.cs` 为原项目整理《战地 1》中文武器与装备目录提供了参考。
 - **[Battlefield 1 Wiki](https://battlefield1-archive.fandom.com/wiki/Weapons)** 的武器资料帮助原项目核对了各兵种及 DLC 的武器条目。
-- **Frosty Toolsuite**（Frosty Editor 1.0.6.3 和 Frosty Mod Manager）为旧版补丁制作和加载征服胜分、精英兵及地图出生点等可选资源提供了工具。
+- **[Frosty Toolsuite](https://github.com/CadeEvs/FrostyToolsuite)**（Frosty Editor 1.0.6.3 和 Frosty Mod Manager）为旧版补丁制作和加载征服胜分、精英兵及地图出生点等可选资源提供了工具。
 - 感谢**社区贡献者与测试玩家**参与逆向分析和代码协作，记录出现问题的地图、整理复现步骤，并回传实机日志。

@@ -1,5 +1,11 @@
 # BF1BOT 原生启动器
 
+[![Downloads](https://img.shields.io/github/downloads/AlphonseZetta10/bf1_bot-Optimize/total?style=flat-square&color=brightgreen)](https://github.com/AlphonseZetta10/bf1_bot-Optimize/releases)
+[![Release](https://img.shields.io/github/v/release/AlphonseZetta10/bf1_bot-Optimize?style=flat-square&color=blue)](https://github.com/AlphonseZetta10/bf1_bot-Optimize/releases/latest)
+![platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-lightgrey?style=flat-square)
+[![license: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+![developed with AI assistance](https://img.shields.io/badge/developed%20with-AI%20assistance-purple?style=flat-square)
+
 本项目是用 Lazarus LCL 和 Free Pascal 编写的 Windows x64 启动器，专为《战地 1》设计，且仅面向单机 / 离线人机模式研究与游玩，**不适用于任何官方联机对局**。离线对局和人机 AI 由 Misaka_Mikoto_01 开发的闭源 MSK 模组（`BF1BOT_3779779 Pre-Alpha v0.3`）提供。启动器负责检查本机已部署的组件、管理六套开局预设、编辑玩法和呼号，并按已保存配置启动游戏。
 
 **仓库与发行包均不提供《战地 1》游戏本体、MSK 模组的二进制文件或其他闭源模组文件。** 使用前须自行安装游戏和原版 MSK 模组。本项目源码采用 [MIT 许可证](LICENSE)，该许可证不授予分发游戏或 MSK 模组文件的权利。启动器版本见 [VERSION](VERSION)。

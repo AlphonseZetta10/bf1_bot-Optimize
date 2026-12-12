@@ -1,12 +1,45 @@
 program TestNativeFlow;
 {$mode objfpc}{$H+}{$codepage utf8}
-uses Interfaces,Forms,Controls,ExtCtrls,SysUtils,MainWindow,GameplayEditor,
+uses Interfaces,Forms,Controls,ExtCtrls,SysUtils,MainWindow,GameplayEditor,AccountEditor,
   LocalFiles,FrostyPacks,Classes,LazUTF8;
 type TProbe=class
   Clock:TTimer;
   Seen,Failed:Boolean;
+  AccountStep: Integer;
+  procedure InspectAccount(Sender: TObject);
   procedure Inspect(Sender:TObject);
 end;
+procedure TProbe.InspectAccount(Sender: TObject);
+var Form: TAccountForm;
+begin
+  if not (Screen.ActiveCustomForm is TAccountForm) then Exit;
+  Clock.Enabled := False;
+  Form := TAccountForm(Screen.ActiveCustomForm);
+  if (Form.PasswordEdit.Text <> '') or (Form.PasswordEdit.PasswordChar = #0) then Halt(20);
+  case AccountStep of
+    0: begin
+      Form.EmailEdit.Text := 'test+bot@example.invalid';
+      Form.PasswordEdit.Text := 'abc#12;3=4';
+      Form.ShowPassword.Checked := True;
+      if Form.PasswordEdit.PasswordChar <> #0 then Halt(21);
+      Form.ShowPassword.Checked := False;
+      if Form.PasswordEdit.PasswordChar = #0 then Halt(22);
+      Form.NameEdit.Text := '测试昵称';
+      Form.SaveButton.Click;
+    end;
+    1: begin
+      if (Form.EmailEdit.Text <> 'test+bot@example.invalid') or (Form.NameEdit.Text <> '测试昵称') then Halt(23);
+      Form.PasswordEdit.Text := 'discard';
+      Form.CancelButton.Click;
+    end;
+    2: begin
+      Form.NameEdit.Text := '改名';
+      Form.SaveButton.Click;
+    end;
+  end;
+  Inc(AccountStep);
+end;
+
 procedure TProbe.Inspect(Sender:TObject);
 var F:TGameplayForm; I:Integer; Found:Boolean;
 begin
@@ -51,13 +84,29 @@ begin
   for I:=0 to W.PresetsList.Count-1 do
     if W.PresetsList.Items[I]='靶场训练' then W.PresetsList.ItemIndex:=I;
   Runner:=TProbe.Create;
-  Runner.Clock:=TTimer.Create(W); Runner.Clock.Interval:=100; Runner.Clock.OnTimer:=@Runner.Inspect;
+  Runner.Clock:=TTimer.Create(W); Runner.Clock.Interval:=100;
+  W.Width := W.Constraints.MinWidth;
+  Application.ProcessMessages;
+  if (W.AccountButton.Left < W.HistoryButton.Left + W.HistoryButton.Width) or
+     (W.AccountButton.Left + W.AccountButton.Width > W.StartButton.Left) or
+     (W.AccountButton.Top <> W.StartButton.Top) then Halt(24);
+  Runner.Clock.OnTimer := @Runner.InspectAccount;
+  for I := 1 to 3 do begin
+    Runner.Clock.Enabled := True;
+    W.AccountButton.Click;
+    if Runner.AccountStep <> I then Halt(25);
+    if Pos('EA_password=abc#12;3=4', ReadBytes(Game+'/config.txt'))=0 then Halt(26);
+  end;
+  if Pos('Name=改名', ReadBytes(Game+'/config.txt'))=0 then Halt(27);
+  if DirectoryExists(Game+'/.bf1bot_gui_backups') then Halt(28);
+  Runner.Clock.OnTimer:=@Runner.Inspect;
   Runner.Clock.Enabled:=True;
   W.LoadPresetButton.Click;
   if not Runner.Seen or Runner.Failed then Halt(11);
   if Pos('player_damage_taken_percent=25',ReadBytes(Game+'/bf1bot_tweaks.ini'))=0 then Halt(12);
   W.Pages.ActivePage:=W.DiagnosticTab; W.AnalyzeButton.Click;
   if Pos('preset',W.DiagnosticText.Text)=0 then Halt(13);
+  if (Pos('example.invalid', W.DiagnosticText.Text)>0) or (Pos('abc#12', W.DiagnosticText.Text)>0) then Halt(29);
   Runner.Clock.Free; Runner.Free;
   except on E:Exception do begin WriteBytesAtomic(Root+'/gui-error.txt',E.ClassName+': '+E.Message); Halt(45) end end;
 end.

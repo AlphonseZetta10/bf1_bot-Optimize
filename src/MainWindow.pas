@@ -13,7 +13,7 @@ type
     BrowseButton, DetectButton, StartButton, RefreshButton: TButton;
     Pages: TPageControl;
     OverviewTab, PresetsTab, NamesTab: TTabSheet;
-    GameplayButton: TButton;
+    GameplayButton, AccountButton: TButton;
     OnlineUpdateButton, LocalUpdateButton: TButton;
     DiagnosticTab: TTabSheet;
     DiagnosticText: TMemo;
@@ -47,6 +47,7 @@ type
     procedure PackChanged(Sender: TObject);
     procedure ConquestClick(Sender:TObject);
     procedure HistoryClick(Sender:TObject);
+    procedure AccountClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
     procedure PresetChanged(Sender: TObject);
     procedure FilterChanged(Sender: TObject);
@@ -65,7 +66,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses SettingsDocuments, Process, FrostyPacks, DiagnosticExport, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses SettingsDocuments, Process, FrostyPacks, DiagnosticExport, AccountEditor, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -113,6 +114,7 @@ const Assets: array[0..6] of string =
 var I: Integer; Item: TListItem; Dir: string;
 begin
   Dir := DirectoryEdit.Text;
+  AccountButton.Enabled := HasGameFile(Dir, 'bf1.exe') or HasGameFile(Dir, 'BF1OFFLINE.exe');
   if FPackGameDir<>Dir then FRuntimeLog:='';
   FilesView.Items.BeginUpdate;
   try
@@ -345,6 +347,16 @@ begin
       Status.SimpleText:='已恢复备份 '+Id;
     except on E:Exception do ShowError(E.Message) end;
   finally D.Free end;
+end;
+
+procedure TLauncherWindow.AccountClick(Sender: TObject);
+begin
+  try
+    if EditAccount(DirectoryEdit.Text, Self) then
+      Status.SimpleText := '账号设置已保存到游戏目录的 config.txt。';
+  except
+    on E: Exception do ShowError(E.Message);
+  end;
 end;
 
 procedure TLauncherWindow.StartClick(Sender: TObject);

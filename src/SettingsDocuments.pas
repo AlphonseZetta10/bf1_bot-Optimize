@@ -14,12 +14,15 @@ type
     FCodec: array[TSettingsFile] of Byte;
     function FilePath(K: TSettingsFile): string;
     procedure Load(K: TSettingsFile);
+    procedure CommitChanges(SyncConfig, AccountOnly: Boolean);
   public
     property Directory:string read FDir;
     constructor Create(const Dir: string);
     function Loaded(K: TSettingsFile): Boolean;
     function Text(K: TSettingsFile): RawByteString;
     procedure SetText(K: TSettingsFile; const Value: RawByteString);
+    procedure ReadAccount(out Email, PlayerName: string; out HasPassword: Boolean);
+    procedure SaveAccount(const Email, Password, PlayerName: string);
     procedure Commit(SyncConfig:Boolean=True);
   end;
 procedure ListBackups(const Dir:string; List:TStrings);
@@ -189,7 +192,73 @@ begin
   finally Schema.Free; Manifest.Free; Docs.Free; Seen.Free; IDs.Free end;
 end;
 
+function ConfigBackup(const Original: RawByteString): RawByteString;
+var Codec: Byte;
+begin
+  Result := Original;
+  Codec := Decode(Result);
+  SetValue(Result, 'EA', 'EA_email', '', True);
+  SetValue(Result, 'EA', 'EA_password', '', True);
+  SetValue(Result, 'Player', 'Name', '', True);
+  Result := Encode(Result, Codec);
+end;
+
+procedure TSettingsFiles.ReadAccount(out Email, PlayerName: string; out HasPassword: Boolean);
+var Config, Value: RawByteString;
+begin
+  Config := Text(sfGame);
+  Email := '';
+  PlayerName := '';
+  if FindValue(Config, 'EA', 'EA_email', Value) then Email := Value;
+  if FindValue(Config, 'Player', 'Name', Value) then PlayerName := Value;
+  HasPassword := FindValue(Config, 'EA', 'EA_password', Value) and (Value <> '');
+end;
+
+procedure TSettingsFiles.SaveAccount(const Email, Password, PlayerName: string);
+var
+  Config, Original: RawByteString;
+  OldEmail, OldName, Address, Nickname: string;
+  HasPassword: Boolean;
+  AtPos: Integer;
+  procedure CheckSingleLine(const Value: string);
+  var C: Char;
+  begin
+    for C in Value do
+      if C < ' ' then raise Exception.Create('账号设置不能包含换行或控制字符。');
+  end;
+begin
+  CheckSingleLine(Email);
+  CheckSingleLine(PlayerName);
+  CheckSingleLine(Password);
+  ReadAccount(OldEmail, OldName, HasPassword);
+  Address := Trim(Email);
+  Nickname := Trim(PlayerName);
+  AtPos := Pos('@', Address);
+  if (AtPos <= 1) or (AtPos = Length(Address)) or (Pos('@', Address, AtPos+1) > 0)
+    or (Pos(' ', Address) > 0) then raise Exception.Create('请输入有效的 EA 邮箱。');
+  if (Password = '') and not HasPassword then raise Exception.Create('首次设置时请输入 EA 密码。');
+  if Nickname = '' then raise Exception.Create('请输入玩家昵称。');
+
+  Original := Text(sfGame);
+  Config := Original;
+  if Address <> OldEmail then SetValue(Config, 'EA', 'EA_email', Address);
+  if Password <> '' then SetValue(Config, 'EA', 'EA_password', Password);
+  if Nickname <> OldName then SetValue(Config, 'Player', 'Name', Nickname);
+  SetText(sfGame, Config);
+  try
+    CommitChanges(True, True);
+  except
+    SetText(sfGame, Original);
+    raise;
+  end;
+end;
+
 procedure TSettingsFiles.Commit(SyncConfig:Boolean);
+begin
+  CommitChanges(SyncConfig, False);
+end;
+
+procedure TSettingsFiles.CommitChanges(SyncConfig, AccountOnly: Boolean);
 var K: TSettingsFile; Done: set of TSettingsFile; Path: string; Bytes: RawByteString; Guard: THandle;
   Folder,Id,BackupPath:string; Manifest:TJSONObject; Existing,Absent:TJSONArray;
   Changed:set of TSettingsFile;
@@ -211,7 +280,9 @@ begin
         else if (FRestoreExisting[K] and not FExists[K]) or
           not SameBytes(Encode(FText[K],FCodec[K]),FOriginal[K]) then Include(Changed,K);
       end;
-      if Changed-[sfOriginal]<>[] then begin
+      if AccountOnly and (Changed - [sfGame] <> []) then
+        raise Exception.Create('账号设置须单独保存。');
+      if not AccountOnly and (Changed-[sfOriginal]<>[]) then begin
         Folder:=NewBackupFolder(FDir,Id); Manifest:=TJSONObject.Create;
         try
           Existing:=TJSONArray.Create; Absent:=TJSONArray.Create;
@@ -220,8 +291,10 @@ begin
           for K in Changed-[sfOriginal] do begin
             if not FExists[K] then begin Absent.Add(Names[K]); Continue end;
             Existing.Add(Names[K]); BackupPath:=Folder+'/'+Names[K];
-            if K=sfGame then BackupPath:=FilePath(K)+'.'+Id+'.bak';
-            WriteBytesAtomic(BackupPath,FOriginal[K]);
+            if K=sfGame then begin
+              BackupPath:=FilePath(K)+'.'+Id+'.bak';
+              WriteBytesAtomic(BackupPath, ConfigBackup(FOriginal[K]));
+            end else WriteBytesAtomic(BackupPath,FOriginal[K]);
           end;
           WriteBytesAtomic(Folder+'/manifest.json',Manifest.FormatJSON);
         finally Manifest.Free end;
@@ -276,9 +349,14 @@ begin
     if (Eq=0) or not SameText(Trim(Copy(Line,1,Eq-1)),Key) then Continue;
     Left:=Eq+1;
     while (Left<=Length(Line)) and (Line[Left] in [' ',#9]) do Inc(Left);
-    Right:=Left;
-    while (Right<=Length(Line)) and not (Line[Right] in [';','#']) do Inc(Right);
-    while (Right>Left) and (Line[Right-1] in [' ',#9]) do Dec(Right);
+    // Account values can contain semicolons, hashes and additional equals signs.
+    if SameText(Section,'EA') or (SameText(Section,'Player') and SameText(Key,'Name')) then
+      Right:=Length(Line)+1
+    else begin
+      Right:=Left;
+      while (Right<=Length(Line)) and not (Line[Right] in [';','#']) do Inc(Right);
+      while (Right>Left) and (Line[Right-1] in [' ',#9]) do Dec(Right);
+    end;
     Result:=True;
     if not WriteValue then Value:=Trim(Copy(Line,Left,Right-Left)).DeQuotedString('"')
     else if Remove then begin

@@ -48,6 +48,8 @@ end.
     $argsText = '--root "' + $root + '" --play --game-dir "' + $game + '"'
     CheckExit '--unknown' 2
     CheckExit ('--root "' + $root + '" --play --game-dir "' + (Join-Path $case 'missing') + '"') 1
+    CheckExit ($argsText + ' --launch-profile none --launch-profile auto') 2
+    CheckExit ($argsText + ' --launch-profile invalid') 2
     CheckExit ($argsText + ' --frosty-pack') 2
     CheckExit ($argsText + ' --frosty-pack "missing"') 1
     CheckExit ($argsText + ' --frosty-pack ".."') 1

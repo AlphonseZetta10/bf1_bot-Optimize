@@ -6,7 +6,7 @@ uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, ExtCtrls, Dialogs, 
 type
   TLauncherWindow = class(TForm)
     DirectoryBox: TGroupBox;
-    HistoryButton:TButton;
+    HistoryButton, ConquestButton:TButton;
     PackLabel: TLabel;
     PackList: TComboBox;
     DirectoryEdit, SearchEdit: TEdit;
@@ -45,6 +45,7 @@ type
     procedure BrowseClick(Sender: TObject);
     procedure RefreshClick(Sender: TObject);
     procedure PackChanged(Sender: TObject);
+    procedure ConquestClick(Sender:TObject);
     procedure HistoryClick(Sender:TObject);
     procedure StartClick(Sender: TObject);
     procedure PresetChanged(Sender: TObject);
@@ -52,7 +53,7 @@ type
   private
     FRoot, FPackGameDir, FRuntimeLog: string;
     FNames: TStringList;
-    FNamesImported: Boolean;
+    FNamesImported, FLoadingPacks: Boolean;
     FPresets: TPresetList;
     function SelectedPack: string;
     procedure RefreshPacks;
@@ -131,42 +132,63 @@ begin
 end;
 function TLauncherWindow.SelectedPack: string;
 begin
-  if PackList.ItemIndex > 0 then Result := PackList.Items[PackList.ItemIndex]
+  if PackList.ItemIndex = 1 then Exit(AutoPack);
+  if PackList.ItemIndex > 1 then Result := PackList.Items[PackList.ItemIndex]
   else Result := '';
 end;
 
 procedure TLauncherWindow.RefreshPacks;
 var PreviousPack: string; Index: Integer;
 begin
-  PreviousPack := '';
-  if FPackGameDir = DirectoryEdit.Text then PreviousPack := SelectedPack;
+  if (PackList.ItemIndex >= 0) and SameText(FPackGameDir,DirectoryEdit.Text) then
+    PreviousPack := SelectedPack
+  else PreviousPack := RememberedPack(FRoot, DirectoryEdit.Text);
+  FLoadingPacks := True;
   FPackGameDir := DirectoryEdit.Text;
   PackList.Items.BeginUpdate;
   try
     ListFrostyPacks(FPackGameDir, PackList.Items);
     Index := PackList.Items.IndexOf(PreviousPack);
     PackList.Items.Insert(0, '原版资源');
-    if PreviousPack = '' then PackList.ItemIndex := 0
-    else if Index >= 0 then PackList.ItemIndex := Index + 1
+    PackList.Items.Insert(1, '自动匹配精英兵');
+    if PreviousPack = AutoPack then PackList.ItemIndex := 1
+    else if PreviousPack = '' then PackList.ItemIndex := 0
+    else if Index >= 0 then PackList.ItemIndex := Index + 2
     else PackList.ItemIndex := PackList.Items.Add(PreviousPack);
-  finally PackList.Items.EndUpdate end;
+  finally PackList.Items.EndUpdate; FLoadingPacks := False end;
   PackChanged(nil);
 end;
 
 procedure TLauncherWindow.PackChanged(Sender: TObject);
+var Resolved:string;
 begin
+  if FLoadingPacks then Exit;
   StartButton.Enabled := HasGameFile(DirectoryEdit.Text, 'BF1OFFLINE.exe');
-  if SelectedPack = '' then begin
-    if Sender <> nil then Status.SimpleText := '使用原版资源。';
-    Exit;
-  end;
   try
-    FrostyDataPath(DirectoryEdit.Text, SelectedPack);
-    Status.SimpleText := Format('Frosty 方案：%s', [SelectedPack]);
+    Resolved:=FrostyDataPath(DirectoryEdit.Text, SelectedPack);
+    if Sender<>nil then RememberPack(FRoot,DirectoryEdit.Text,SelectedPack);
+    if DirectoryEdit.Text='' then Exit;
+    if Resolved='' then Status.SimpleText:='使用原版资源。'
+    else Status.SimpleText:=Format('Frosty 方案：%s',[ExtractFileName(Resolved)]);
   except on E: Exception do begin
     StartButton.Enabled := False;
     Status.SimpleText := E.Message;
   end end;
+end;
+
+procedure TLauncherWindow.ConquestClick(Sender:TObject);
+var S:string; Target,I:Integer;
+begin
+  try
+    try S:=IntToStr(ConquestTarget) except on E:Exception do S:='' end;
+    if not InputQuery('Frosty 征服胜分','征服目标分（1 至 100000）',S) then Exit;
+    S:=Trim(S);
+    for I:=1 to Length(S) do if not (S[I] in ['0'..'9']) then
+      raise Exception.Create('请输入 1 至 100000 之间的整数。');
+    if not TryStrToInt(S,Target) then raise Exception.Create('请输入有效目标分。');
+    SaveConquestTarget(Target);
+    Status.SimpleText:='目标分已保存。请在 Frosty Editor 导出征服胜分模组，再用 Mod Manager 应用。';
+  except on E:Exception do ShowError(E.Message) end;
 end;
 
 procedure TLauncherWindow.FilesContextPopup(Sender: TObject; MousePos: TPoint;

@@ -38,6 +38,16 @@ object LauncherWindow: TLauncherWindow
       OnChange = PackChanged
       TabOrder = 3
     end
+    object ConquestButton: TButton
+      Left = 462
+      Top = 46
+      Width = 100
+      Height = 28
+      Anchors = [akTop, akRight]
+      Caption = '征服目标分…'
+      OnClick = ConquestClick
+      TabOrder = 4
+    end
     object DirectoryEdit: TEdit
       Left = 12
       Top = 8

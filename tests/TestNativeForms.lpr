@@ -1,7 +1,7 @@
 program TestNativeFlow;
 {$mode objfpc}{$H+}{$codepage utf8}
 uses Interfaces,Forms,Controls,ExtCtrls,SysUtils,MainWindow,GameplayEditor,
-  LocalFiles,Classes,LazUTF8;
+  LocalFiles,FrostyPacks,Classes,LazUTF8;
 type TProbe=class
   Clock:TTimer;
   Seen,Failed:Boolean;
@@ -35,16 +35,17 @@ begin
   WriteBytesAtomic(Game+'/ModData/GUI Pack/Patch/layout.toc','layout');
   WriteBytesAtomic(Game+'/ModData/GUI Pack/Patch/mods.json','[]');
   W.RefreshButton.Click;
-  if (W.PackList.Items.Count<>2) or (W.PackList.ItemIndex<>0) then Halt(14);
+  if (W.PackList.Items.Count<>3) or (W.PackList.ItemIndex<>1) then Halt(14);
   W.PackList.ItemIndex:=W.PackList.Items.IndexOf('GUI Pack');
   W.PackChanged(W.PackList);
   if not W.StartButton.Enabled or (Pos('GUI Pack',W.Status.SimpleText)=0) then Halt(15);
+  if RememberedPack(Root,Game)<>'GUI Pack' then Halt(18);
   WriteBytesAtomic(Game+'/ModData/GUI Pack/Patch/layout.toc','');
   W.RefreshButton.Click;
-  if W.StartButton.Enabled or (W.PackList.ItemIndex<>1) or (Pos('layout.toc',W.Status.SimpleText)=0) then Halt(16);
+  if W.StartButton.Enabled or (W.PackList.ItemIndex<>2) or (Pos('layout.toc',W.Status.SimpleText)=0) then Halt(16);
   W.PackList.ItemIndex:=0;
   W.PackChanged(W.PackList);
-  if not W.StartButton.Enabled then Halt(17);
+  if not W.StartButton.Enabled or (RememberedPack(Root,Game)<>'') then Halt(17);
   W.Pages.ActivePage:=W.PresetsTab;
   if W.PresetsList.Count<>6 then Halt(10);
   for I:=0 to W.PresetsList.Count-1 do

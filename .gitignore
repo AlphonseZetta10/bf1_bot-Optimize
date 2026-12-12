@@ -17,3 +17,5 @@
 /user-presets/
 /.lcl-game-directory
 /.lcl-game-directory*.tmp
+/.lcl-frosty.json
+/.lcl-frosty.json*.tmp

@@ -28,8 +28,10 @@ GUI 和快捷启动共用原生启动逻辑。游戏进程创建后，启动器�
 ## Frosty Mod Manager 1.0.6.3
 
 1. 在 [Frosty 1.0.6.3](https://github.com/CadeEvs/FrostyToolsuite/releases/tag/v1.0.6.3) 的 Mod Manager 中选择同一份 `bf1.exe`，导入模组、设置加载顺序，然后使用 Launch 生成方案。若 Frosty 启动了游戏，先退出游戏。
-2. 回到本启动器，点击「刷新」，在「资源方案」中选择游戏目录 `ModData` 下的方案，再点击「启动离线游戏」。状态栏会指出缺失的方案文件。默认选项「原版资源」沿用普通启动方式。
-3. 快捷启动可用 `--frosty-pack` 指定已经生成的子目录名。加载顺序和资源更新由 Mod Manager 管理。每次重新打开启动器默认使用原版资源。
+2. 回到启动器并点击「刷新」。默认的「自动匹配精英兵」读取已部署的 AI 与玩家精英兵开关。启用时会核对已应用的方案、精英兵模组及其版本；均关闭时使用原版资源。也可手动选择「原版资源」或一个已生成的方案。启动器会记住当前游戏目录上一次成功选择的方案。
+3. 状态栏显示实际方案或校验失败原因。已知游戏补丁版本不一致时需用当前安装重新生成方案。PostSpawn 与凡尔登出生点的指定方案还会核对所需模组组合。
+4. 「征服目标分…」保存 1 至 100000 的目标分至 `%LOCALAPPDATA%\BF1BotPatch\conquest-target.txt`。在已安装对应导出插件的 Frosty Editor 中导出胜分模组，再用 Mod Manager 应用。
+5. 命令行启动默认沿用已记忆的选择。`--frosty-pack` 指定方案目录名，`--launch-profile` 接受 `auto`、`none`、`frontline`、`elite` 和 `elite-frontline`，仅对本次启动生效。
 
 ```powershell
 .\build\BF1BotSrvLauncher.exe --play --game-dir 'D:\Games\Battlefield 1' --frosty-pack 'My BF1 Pack'

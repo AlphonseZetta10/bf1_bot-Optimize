@@ -15,7 +15,7 @@ $env:TEMP=$out
 $env:TMP=$out
 Push-Location -LiteralPath $root
 try {
-    foreach ($test in 'TestBotNames','TestInstallationReport','TestGameplaySettings','TestScenarios','TestDiagnosticExport') {
+    foreach ($test in 'TestBotNames','TestInstallationReport','TestGameplaySettings','TestScenarios','TestDiagnosticExport','TestFrostyPacks') {
         & $Compiler "-Fu$root/src" "-Fu$units" "-FE$out" "-FU$out" (Join-Path $PSScriptRoot "$test.lpr") | Out-Host
         if ($LASTEXITCODE) { throw "Compile failed: $test" }
         & (Join-Path $out "$test.exe")

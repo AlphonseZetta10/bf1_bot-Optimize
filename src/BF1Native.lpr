@@ -1,23 +1,34 @@
 program BF1Native;
 {$mode objfpc}{$H+}{$codepage utf8}
-uses Interfaces, Forms, Dialogs, SysUtils, LazUTF8, LauncherCore, MainWindow;
+uses Interfaces, Forms, Dialogs, SysUtils, LazUTF8, LauncherCore, FrostyPacks, MainWindow;
 {$R *.res}
 var
   Root, GameDir, Arg, FrostyPack: string;
   I: Integer;
-  Play: Boolean;
+  Play, HasPack: Boolean;
 begin
   RequireDerivedFormResource := True;
+  Play:=False; HasPack:=False;
   FrostyPack := '';
   I := 1;
   while I <= ParamCount do begin
     Arg := ParamStrUTF8(I);
     if Arg = '--play' then Play := True
-    else if (Arg = '--frosty-pack') and (I < ParamCount) then begin
-      if FrostyPack <> '' then Halt(2);
+    else if ((Arg = '--launch-profile') or (Arg = '--frosty-pack')) and (I < ParamCount) then begin
+      if HasPack then Halt(2);
+      HasPack:=True;
       Inc(I);
       FrostyPack := ParamStrUTF8(I);
       if Trim(FrostyPack) = '' then Halt(2);
+      if Arg='--launch-profile' then
+        case FrostyPack of
+          'none': FrostyPack:='';
+          'auto': FrostyPack:=AutoPack;
+          'frontline': FrostyPack:='BF1Bot-Frontline';
+          'elite': FrostyPack:='BF1Bot-Elite-AI-PostSpawn';
+          'elite-frontline': FrostyPack:='BF1Bot-Elite-AI-PostSpawn-Frontline';
+          else Halt(2);
+        end;
     end
     else if ((Arg = '--root') or (Arg = '--game-dir')) and (I < ParamCount) then begin
       Inc(I);
@@ -26,10 +37,11 @@ begin
     Inc(I);
   end;
   try
-    if (FrostyPack <> '') and not Play then Halt(2);
+    if HasPack and not Play then Halt(2);
     Root := FindProjectRoot(Root);
     if Play then begin
       if GameDir = '' then GameDir := LoadGameDirectory(Root);
+      if not HasPack then FrostyPack:=RememberedPack(Root,GameDir);
       StartGame(GameDir, FrostyPack);
       Halt(0);
     end;

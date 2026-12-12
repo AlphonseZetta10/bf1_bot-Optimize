@@ -3,11 +3,12 @@ unit SettingsDocuments;
 interface
 uses Classes, SysUtils;
 type
-  TSettingsFile = (sfTweaks,sfSpot,sfGame,sfTable,sfOriginal,sfMaps,sfNames);
+  TSettingsFile = (sfTweaks,sfSpot,sfGame,sfTable,sfOriginal,sfMaps,sfNames,sfProxy);
   TSettingsFiles = class
   private
     FDir: string;
     FOriginal, FText: array[TSettingsFile] of RawByteString;
+    FRemove:array[TSettingsFile] of Boolean;
     FExists, FLoaded: array[TSettingsFile] of Boolean;
     FCodec: array[TSettingsFile] of Byte;
     function FilePath(K: TSettingsFile): string;
@@ -18,15 +19,17 @@ type
     function Loaded(K: TSettingsFile): Boolean;
     function Text(K: TSettingsFile): RawByteString;
     procedure SetText(K: TSettingsFile; const Value: RawByteString);
-    procedure Commit;
+    procedure Commit(SyncConfig:Boolean=True);
   end;
+procedure ListBackups(const Dir:string; List:TStrings);
+procedure RestoreBackup(const Root,Dir,Id:string);
 function ReadSettingsText(const Path:string):RawByteString;
 function FindValue(const Text, Section, Key: RawByteString; out Value: RawByteString): Boolean;
 procedure SetValue(var Text: RawByteString; const Section, Key, Value: RawByteString; Remove: Boolean=False);
 implementation
-uses Windows, LocalFiles;
+uses Windows, LocalFiles,fpjson,jsonparser,RegExpr;
 const Names: array[TSettingsFile] of string =
-  ('bf1bot_tweaks.ini','bf1bot_spot.ini','config.txt','bf1bot_patches.txt','.bf1bot-original-settings.json','MapList.txt','bf1bot_names.txt');
+  ('bf1bot_tweaks.ini','bf1bot_spot.ini','config.txt','bf1bot_patches.txt','.bf1bot-original-settings.json','MapList.txt','bf1bot_names.txt','dinput8.dll');
 
 function WideBytes(const W: UnicodeString; Big: Boolean): RawByteString;
 var I,N: Integer;
@@ -83,16 +86,111 @@ begin
   P:=FilePath(K);
   FExists[K]:=FileExists(P);
   if FExists[K] then FOriginal[K]:=ReadBytes(P);
-  FText[K]:=FOriginal[K]; FCodec[K]:=Decode(FText[K]); FLoaded[K]:=True;
+  FText[K]:=FOriginal[K]; if K<>sfProxy then FCodec[K]:=Decode(FText[K]); FLoaded[K]:=True;
 end;
 function TSettingsFiles.Loaded(K:TSettingsFile):Boolean;
 begin Result:=FLoaded[K] end;
 function TSettingsFiles.Text(K: TSettingsFile): RawByteString;
 begin Load(K); Result:=FText[K] end;
 procedure TSettingsFiles.SetText(K: TSettingsFile; const Value: RawByteString);
-begin Load(K); FText[K]:=Value end;
-procedure TSettingsFiles.Commit;
+begin Load(K); FText[K]:=Value; FRemove[K]:=False end;
+
+procedure CheckLocalEntry(const Path:string);
+var Attr:DWORD;
+begin
+  Attr:=GetFileAttributesW(PWideChar(UTF8Decode(Path)));
+  if (Attr<>INVALID_FILE_ATTRIBUTES) and ((Attr and FILE_ATTRIBUTE_REPARSE_POINT)<>0) then
+    raise Exception.Create('备份路径不能经过链接：'+ExtractFileName(Path));
+end;
+
+function BackupRoot(const Dir:string):string;
+begin
+  Result:=GameFile(Dir,'.bf1bot_gui_backups'); CheckLocalEntry(Result);
+end;
+
+procedure ListBackups(const Dir:string; List:TStrings);
+var Root:string; S:TSearchRec; ReId:TRegExpr; Sorted:TStringList; I:Integer;
+begin
+  List.Clear; Root:=BackupRoot(Dir); ReId:=TRegExpr.Create; Sorted:=TStringList.Create;
+  try
+    ReId.Expression:='^[0-9]{8}_[0-9]{6}(_[0-9]{3,})?$';
+    if FindFirst(Root+'/*',faDirectory,S)=0 then try
+      repeat
+        if ((S.Attr and faDirectory)<>0) and ReId.Exec(S.Name) then begin
+          CheckLocalEntry(Root+'/'+S.Name);
+          if FileExists(Root+'/'+S.Name+'/manifest.json') then Sorted.Add(S.Name);
+        end;
+      until FindNext(S)<>0;
+    finally SysUtils.FindClose(S) end;
+    Sorted.Sort; for I:=Sorted.Count-1 downto 0 do List.Add(Sorted[I]);
+  finally Sorted.Free; ReId.Free end;
+end;
+
+function NewBackupFolder(const Dir:string; out Id:string):string;
+var Root,Stamp:string; N:Integer;
+begin
+  Root:=BackupRoot(Dir);
+  if not ForceDirectories(Root) then raise Exception.Create('无法建立备份目录。');
+  Stamp:=FormatDateTime('yyyymmdd_hhnnss',Now); N:=0;
+  repeat
+    Id:=Stamp; if N>0 then Id:=Stamp+'_'+Format('%.3d',[N]);
+    Result:=Root+'/'+Id;
+    if CreateDir(Result) then Exit;
+    if not DirectoryExists(Result) then RaiseLastOSError;
+    Inc(N);
+  until False;
+end;
+
+procedure RestoreBackup(const Root,Dir,Id:string);
+var IDs,Seen:TStringList; Folder,Path,Name,Key,Section:string; Prior,Current:RawByteString;
+  Manifest:TJSONObject; Schema,A:TJSONArray; Spec:TJSONObject;
+  Docs:TSettingsFiles; K:TSettingsFile; I,J,G:Integer; V:RawByteString; Data:TJSONData;
+begin
+  IDs:=TStringList.Create; Seen:=TStringList.Create; Docs:=TSettingsFiles.Create(Dir);
+  Manifest:=nil; Schema:=nil;
+  try
+    ListBackups(Dir,IDs); if IDs.IndexOf(Id)<0 then raise Exception.Create('备份编号无效。');
+    Folder:=BackupRoot(Dir)+'/'+Id; Path:=Folder+'/manifest.json'; CheckLocalEntry(Path);
+    Manifest:=GetJSON(ReadBytes(Path)) as TJSONObject;
+    Schema:=GetJSON(ReadBytes(Root+'/assets/settings.json')) as TJSONArray;
+    for G:=0 to 1 do begin
+      if G=0 then A:=Manifest.Arrays['files'] else A:=Manifest.Arrays['absent'];
+      for I:=0 to A.Count-1 do begin
+        Data:=A.Items[I]; if Data.JSONType<>jtString then raise Exception.Create('备份文件名无效。');
+        Name:=Data.AsString;
+        K:=Low(TSettingsFile);
+        while (K<High(TSettingsFile)) and (Names[K]<>Name) do Inc(K);
+        if (Name<>Names[K]) or (K=sfOriginal) or (Seen.IndexOf(Name)>=0) then
+          raise Exception.Create('备份清单含不支持或重复的文件。');
+        Seen.Add(Name); CheckLocalEntry(GameFile(Dir,Name));
+        Path:=Folder+'/'+Name;
+        if (K=sfGame) and Manifest.Get('config_bak',False) then Path:=GameFile(Dir,Name+'.'+Id+'.bak');
+        if G=0 then CheckLocalEntry(Path);
+        if K=sfGame then begin
+          Prior:=''; if G=0 then Prior:=ReadSettingsText(Path);
+          Current:=Docs.Text(K);
+          for J:=0 to Schema.Count-1 do begin
+            Spec:=Schema.Objects[J]; if Spec.Strings['file']<>'game' then Continue;
+            Key:=Spec.Strings['key']; Section:=Spec.Strings['section'];
+            if FindValue(Prior,Section,Key,V) then SetValue(Current,Section,Key,V)
+            else SetValue(Current,Section,Key,'',True);
+          end;
+          Docs.SetText(K,Current);
+          Docs.FRemove[K]:=(Trim(Current)='') and (G=1);
+        end else begin
+          Docs.Load(K); Docs.FRemove[K]:=G=1;
+          if G=0 then begin Docs.FText[K]:=ReadBytes(Path); Docs.FCodec[K]:=0 end;
+        end;
+      end;
+    end;
+    Docs.Commit;
+  finally Schema.Free; Manifest.Free; Docs.Free; Seen.Free; IDs.Free end;
+end;
+
+procedure TSettingsFiles.Commit(SyncConfig:Boolean);
 var K: TSettingsFile; Done: set of TSettingsFile; Path: string; Bytes: RawByteString; Guard: THandle;
+  Folder,Id,BackupPath:string; Manifest:TJSONObject; Existing,Absent:TJSONArray;
+  Changed:set of TSettingsFile;
 begin
   Guard:=CreateMutexW(nil,False,'Local\BF1BotSrvLauncher.Settings');
   if Guard=0 then RaiseLastOSError;
@@ -105,9 +203,33 @@ begin
         if (FileExists(Path)<>FExists[K]) or (FExists[K] and not SameBytes(ReadBytes(Path),FOriginal[K])) then
           raise Exception.Create('配置已变化，请重新读取。');
       end;
+      Changed:=[];
+      for K in TSettingsFile do if FLoaded[K] and ((K<>sfGame) or SyncConfig) then begin
+        if FRemove[K] then begin if FExists[K] then Include(Changed,K) end
+        else if not SameBytes(Encode(FText[K],FCodec[K]),FOriginal[K]) then Include(Changed,K);
+      end;
+      if Changed-[sfOriginal]<>[] then begin
+        Folder:=NewBackupFolder(FDir,Id); Manifest:=TJSONObject.Create;
+        try
+          Existing:=TJSONArray.Create; Absent:=TJSONArray.Create;
+          Manifest.Add('files',Existing); Manifest.Add('absent',Absent);
+          Manifest.Add('config_bak',(sfGame in Changed) and FExists[sfGame]);
+          for K in Changed-[sfOriginal] do begin
+            if not FExists[K] then begin Absent.Add(Names[K]); Continue end;
+            Existing.Add(Names[K]); BackupPath:=Folder+'/'+Names[K];
+            if K=sfGame then BackupPath:=FilePath(K)+'.'+Id+'.bak';
+            WriteBytesAtomic(BackupPath,FOriginal[K]);
+          end;
+          WriteBytesAtomic(Folder+'/manifest.json',Manifest.FormatJSON);
+        finally Manifest.Free end;
+      end;
       Done:=[];
       try
-        for K in TSettingsFile do if FLoaded[K] then begin
+        for K in Changed do begin
+          if FRemove[K] then begin
+            if not SysUtils.DeleteFile(FilePath(K)) then RaiseLastOSError;
+            Include(Done,K); Continue;
+          end;
           Bytes:=Encode(FText[K],FCodec[K]);
           if SameBytes(Bytes,FOriginal[K]) then Continue;
           WriteBytesAtomic(FilePath(K),Bytes); Include(Done,K);
@@ -119,7 +241,7 @@ begin
         end;
         raise;
       end;
-      for K in TSettingsFile do FLoaded[K]:=False;
+      for K in TSettingsFile do begin FLoaded[K]:=False; FRemove[K]:=False; FOriginal[K]:='' end;
     finally ReleaseMutex(Guard) end;
   finally CloseHandle(Guard) end;
 end;

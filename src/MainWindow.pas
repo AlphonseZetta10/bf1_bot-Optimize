@@ -6,6 +6,7 @@ uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, ExtCtrls, Dialogs, 
 type
   TLauncherWindow = class(TForm)
     DirectoryBox: TGroupBox;
+    HistoryButton:TButton;
     PackLabel: TLabel;
     PackList: TComboBox;
     DirectoryEdit, SearchEdit: TEdit;
@@ -44,6 +45,7 @@ type
     procedure BrowseClick(Sender: TObject);
     procedure RefreshClick(Sender: TObject);
     procedure PackChanged(Sender: TObject);
+    procedure HistoryClick(Sender:TObject);
     procedure StartClick(Sender: TObject);
     procedure PresetChanged(Sender: TObject);
     procedure FilterChanged(Sender: TObject);
@@ -62,7 +64,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses Process, FrostyPacks, DiagnosticExport, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses SettingsDocuments, Process, FrostyPacks, DiagnosticExport, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
@@ -288,6 +290,27 @@ begin
   try EditGameplay(FRoot,DirectoryEdit.Text,Self); RefreshGame; LoadCatalogs
   except on E: Exception do ShowError(E.Message) end;
 end;
+procedure TLauncherWindow.HistoryClick(Sender:TObject);
+var D:TForm; L:TListBox; B:TButton; Id:string;
+begin
+  D:=TForm.CreateNew(Self);
+  try
+    D.Caption:='部署备份历史'; D.Position:=poOwnerFormCenter; D.SetBounds(100,100,420,320);
+    B:=TButton.Create(D); B.Parent:=D; B.Align:=alBottom; B.Caption:='恢复所选备份'; B.ModalResult:=mrOK;
+    L:=TListBox.Create(D); L.Parent:=D; L.Align:=alClient;
+    try
+      ListBackups(DirectoryEdit.Text,L.Items);
+      if L.Items.Count=0 then begin Status.SimpleText:='当前游戏目录尚无部署备份。'; Exit end;
+      L.ItemIndex:=0;
+      if (D.ShowModal<>mrOK) or (L.ItemIndex<0) then Exit;
+      Id:=L.Items[L.ItemIndex];
+      if MessageDlg('恢复备份','恢复 '+Id+' 的文件状态？',mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
+      RestoreBackup(FRoot,DirectoryEdit.Text,Id); RefreshClick(nil);
+      Status.SimpleText:='已恢复备份 '+Id;
+    except on E:Exception do ShowError(E.Message) end;
+  finally D.Free end;
+end;
+
 procedure TLauncherWindow.StartClick(Sender: TObject);
 begin
   try

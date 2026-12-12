@@ -2,7 +2,7 @@ program TestScenarios;
 {$mode objfpc}{$H+}{$codepage utf8}
 uses Classes,SysUtils,fpjson,GameSettings,SettingsDocuments,ScenarioStore,LocalFiles,BehaviorRules;
 var List:TPresetList; P:TPresetInfo; Dir,Path:string; Id:TGUID; Docs:TSettingsFiles;
-  Model,Normalized,Reloaded:TJSONObject; S:TJSONArray; Before,V:RawByteString; I:Integer;
+  Model,Normalized,Reloaded:TJSONObject; S:TJSONArray; Before,V:RawByteString; I:Integer; History:TStringList;
 procedure CopyAsset(const Name:string);
 begin WriteBytesAtomic(Dir+'/assets/'+Name,ReadBytes('assets/'+Name)) end;
 begin
@@ -70,6 +70,20 @@ begin
     if not FindValue(Docs.Text(sfTweaks),'rules','player_damage_taken_percent',V) or (V<>'25') then Halt(12);
     DeletePersonal(Dir,P);
     DeleteFile(Dir+'/legacy.json');
+    History:=TStringList.Create;
+    try
+      Docs.SetText(sfTweaks,'before revert');
+      Docs.SetText(sfGame,'discarded');
+      Before:=ReadBytes(Dir+'/config.txt');
+      Docs.Commit(False);
+      if ReadBytes(Dir+'/config.txt')<>Before then Halt(13);
+      ListBackups(Dir,History);
+      if History.Count<2 then Halt(14);
+      RestoreBackup(Dir,Dir,History[0]);
+      if ReadBytes(Dir+'/bf1bot_tweaks.ini')='before revert' then Halt(15);
+      RestoreBackup(Dir,Dir,'20240101_170000');
+      if Pos('opaque=keep',ReadBytes(Dir+'/config.txt'))=0 then Halt(16);
+    finally History.Free end;
   finally
     S.Free; Docs.Free;
     DeleteFile(Dir+'/config.txt.20240101_170000.bak');

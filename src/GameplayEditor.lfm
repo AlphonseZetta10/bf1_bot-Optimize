@@ -19,6 +19,14 @@ object GameplayForm: TGameplayForm
     WordWrap = True
     Caption = '选择参数可查看说明，双击修改。'
   end
+  object SyncConfig: TCheckBox
+    Align = alBottom
+    Height = 27
+    BorderSpacing.Left = 8
+    Checked = True
+    State = cbChecked
+    Caption = '同时保存 config.txt 的玩法字段'
+  end
   object Actions: TPanel
     Align = alBottom
     Height = 42

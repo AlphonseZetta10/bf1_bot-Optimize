@@ -262,6 +262,15 @@ object LauncherWindow: TLauncherWindow
       end
     end
   end
+  object HistoryButton: TButton
+    Left = 244
+    Top = 432
+    Width = 110
+    Height = 32
+    Anchors = [akLeft, akBottom]
+    Caption = '备份历史…'
+    OnClick = HistoryClick
+  end
   object GameplayButton: TButton
     Left = 122
     Top = 432

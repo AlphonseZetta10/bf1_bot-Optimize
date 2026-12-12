@@ -9,6 +9,10 @@ $units=Join-Path ([IO.Path]::GetDirectoryName($lazPath)) 'components/lazutils/li
 $parent=[IO.Path]::GetTempPath()
 $name='bf1-features-'+[guid]::NewGuid().ToString('N')
 $out=[IO.Directory]::CreateDirectory((Join-Path $parent $name)).FullName
+$previousTemp=$env:TEMP
+$previousTmp=$env:TMP
+$env:TEMP=$out
+$env:TMP=$out
 Push-Location -LiteralPath $root
 try {
     foreach ($test in 'TestBotNames','TestInstallationReport','TestGameplaySettings','TestScenarios','TestDiagnosticExport') {
@@ -20,6 +24,8 @@ try {
     & (Join-Path $PSScriptRoot 'Test-NativeForms.ps1') -Lazbuild $lazPath
 } finally {
     Pop-Location
+    $env:TEMP=$previousTemp
+    $env:TMP=$previousTmp
     $actual=(Resolve-Path -LiteralPath $out).Path
     if ([IO.Path]::GetDirectoryName($actual) -eq $parent.TrimEnd('\') -and [IO.Path]::GetFileName($actual) -eq $name) {
         Remove-Item -LiteralPath $actual -Recurse -Force

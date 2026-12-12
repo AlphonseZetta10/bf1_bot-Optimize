@@ -6,7 +6,7 @@ procedure NormalizeNames(Source, Dest: TStrings);
 procedure ImportNames(const Path: string; Dest: TStrings);
 procedure SaveNames(const Dir: string; Source: TStrings);
 implementation
-uses LocalFiles, LazUTF8, Character, Windows;
+uses SettingsDocuments, LazUTF8, Character, Windows;
 procedure NormalizeNames(Source, Dest: TStrings);
 var Unique, Keys: TStringList; I: Integer; Name, Key: string;
   W: UnicodeString; J: Integer; Category: TUnicodeCategory;
@@ -71,13 +71,14 @@ begin
   finally Lines.Free end;
 end;
 procedure SaveNames(const Dir: string; Source: TStrings);
-var Names: TStringList;
+var Names: TStringList; Docs:TSettingsFiles;
 begin
   Names := TStringList.Create;
   try
     NormalizeNames(Source,Names);
     Names.LineBreak := #10;
-    WriteBytesAtomic(GameFile(Dir,'bf1bot_names.txt'),Names.Text);
+    Docs:=TSettingsFiles.Create(Dir);
+    try Docs.SetText(sfNames,Names.Text); Docs.Commit finally Docs.Free end;
   finally Names.Free end;
 end;
 end.

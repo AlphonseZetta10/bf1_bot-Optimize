@@ -9,6 +9,7 @@ type
     SaveDraftButton, BehaviorButton:TButton;
     Fields: TListView;
     Help: TLabel;
+    SyncConfig:TCheckBox;
     Filter: TEdit;
     EditButton, SaveButton, CancelButton: TButton;
     procedure BehaviorClick(Sender:TObject);
@@ -141,7 +142,7 @@ begin
 end;
 procedure TGameplayForm.SaveClick(Sender: TObject);
 begin
-  try ValidateClasses(Docs); Docs.Commit; ModalResult:=mrOK
+  try ValidateClasses(Docs); Docs.Commit(SyncConfig.Checked); ModalResult:=mrOK
   except on E: Exception do MessageDlg('保存配置',E.Message,mtError,[mbOK],0) end;
 end;
 destructor TGameplayForm.Destroy;

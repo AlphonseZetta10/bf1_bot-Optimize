@@ -51,9 +51,10 @@ lazbuild --widgetset=win32 src/BF1Native.lpi
 
 ## 打包与校验
 
-[VERSION](VERSION) 提供窗口和发行包使用的三段式版本号。打包脚本会重新编译启动器。可用 `-Lazbuild` 指定工具路径，或用 `-OutputDirectory` 将试打包结果写到单独目录。
+[VERSION](VERSION) 提供窗口、代理和发行包使用的三段式版本号。完整打包还需安装 [WinLibs UCRT64](README.md#编译代理-dll可选)。脚本会重新编译启动器和代理，核对 DLL 版本，并将其放入 ZIP 的 `proxy/` 子目录。可用 `-Lazbuild` 和 `-Gcc` 指定工具路径，或用 `-OutputDirectory` 将试打包结果写到单独目录。
 
 ```powershell
+.\tests\Test-ComponentVersion.ps1
 $package = .\tools\Build-Release.ps1 -OutputDirectory .\build\package-check
 .\tests\Test-Release.ps1 -Package $package
 ```

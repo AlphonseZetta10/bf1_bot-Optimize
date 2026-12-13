@@ -24,6 +24,16 @@
 
 ## 使用
 
+### 可选的 AI 行为补丁
+
+从 v1.0.0 起，发行包在 `proxy/dinput8.dll` 提供开源代理。请将启动器解压到单独目录，先确认原版 MSK 能独立运行。只使用启动器时无需替换游戏目录中的 DLL。
+
+如需启用补丁，请先退出游戏并备份原有 DLL 和玩法配置。原版 MSK 的 `dinput8.dll` 和补丁代理同名。首次安装时，确认游戏目录中的文件是 MSK 原件且没有同名的 `bf1bot.dll`，再将原件重命名为 `bf1bot.dll`。已有补丁的用户请保留原版 `bf1bot.dll`，备份现有代理。无法确认文件来源时请勿覆盖。
+
+将发行包中 `proxy/dinput8.dll` 复制到离线游戏目录，按下文选择并保存预设。启动后可在「诊断」页核对本次补丁记录。回退时请退出游戏，恢复备份的文件、文件名和配置。
+
+### 启动与设置
+
 打开 `build\BF1BotSrvLauncher.exe` 后，启动器优先使用已保存的有效目录，否则读取 EA app、Origin 和 Steam 的安装记录，并在候选目录中检查 `bf1.exe`。Steam 的其他游戏库也会参与检测。可点击「自动检测」重新查找，或用「选择目录」指定其他安装。两种按钮选定的路径都会保存到程序资料根目录的 `.lcl-game-directory`。目录检测只识别本机安装文件，账号授权由游戏平台处理。
 
 点击「启动离线游戏」左侧的「账号设置」，可编辑 EA 邮箱、密码和玩家昵称。已保存的密码不会回显，留空即可保留。**游戏目录的 `config.txt` 以明文保存邮箱和密码，请勿分享该文件。** 保存账号不会创建备份。新建的玩法备份会排除这三项，旧备份可能仍含账号信息。
@@ -93,7 +103,7 @@ New-Item -ItemType Directory -Path .\build -Force | Out-Null
 .\proxy\build.ps1 -Gcc (Get-Command gcc.exe).Source -Out (Join-Path $PWD 'build\dinput8.dll')
 ```
 
-[代理源码](proxy/) 来自上游 [v0.5.21](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/tree/v0.5.21/proxy)。本项目用 PowerShell 读取 [VERSION](VERSION) 和 Git 修订信息，编译 DLL 无需 Python。生成的 `build\dinput8.dll` 不会自动复制到游戏目录，也不包含在启动器 ZIP 中。
+[代理源码](proxy/) 来自上游 [v0.5.21](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/tree/v0.5.21/proxy)。本项目用 PowerShell 读取 [VERSION](VERSION) 和 Git 修订信息，编译 DLL 无需 Python。完整打包脚本会重新构建启动器和代理，将 DLL 放在 ZIP 的 `proxy/` 子目录，不会自动修改游戏目录。
 
 ## 诊断
 

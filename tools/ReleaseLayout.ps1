@@ -1,6 +1,6 @@
 # Distribution contract shared by the packager and the release tests.
 function Get-LauncherFiles {
-    'BF1BotSrvLauncher.exe', 'VERSION', 'LICENSE', 'README.md',
+    'BF1BotSrvLauncher.exe', 'proxy/dinput8.dll', 'VERSION', 'LICENSE', 'README.md',
     'assets/behavior.json', 'assets/names.txt', 'assets/settings.json', 'assets/presets.json'
     'assets/screenshots/presets.png', 'assets/screenshots/preset-preview.png'
     foreach ($id in 'v34_default','vanilla_conservative','no_mortar_infantry',

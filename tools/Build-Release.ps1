@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$OutputDirectory, [string]$Lazbuild = 'lazbuild')
+param([string]$OutputDirectory, [string]$Lazbuild = 'lazbuild', [string]$Gcc = 'gcc.exe')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ReleaseLayout.ps1')
 Add-Type -AssemblyName System.IO.Compression
@@ -8,6 +8,12 @@ $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $version = Read-LauncherVersion ([IO.File]::ReadAllText((Join-Path $root 'VERSION')))
 & $Lazbuild --widgetset=win32 (Join-Path $root 'src/BF1Native.lpi') | Out-Host
 if ($LASTEXITCODE) { throw 'Launcher build failed' }
+$compiler = (Get-Command $Gcc -CommandType Application -ErrorAction Stop).Source
+$proxy = Join-Path $root 'build/dinput8.dll'
+& (Join-Path $root 'proxy/build.ps1') -Gcc $compiler -Out $proxy
+if ((Get-Item -LiteralPath $proxy).VersionInfo.ProductVersion -cne $version.ToString()) {
+    throw 'Proxy version does not match VERSION'
+}
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $root 'build/release' }
 $folder = [IO.Directory]::CreateDirectory($OutputDirectory).FullName
 $name = "BF1BotSrvLauncher-v$version-win-x64.zip"
@@ -23,6 +29,7 @@ try {
         foreach ($relative in Get-LauncherFiles) {
             $source = Join-Path $root $relative
             if ($relative -eq 'BF1BotSrvLauncher.exe') { $source = Join-Path $root "build/$relative" }
+            if ($relative -eq 'proxy/dinput8.dll') { $source = $proxy }
             $inputFile = [IO.File]::OpenRead($source)
             try {
                 $manifest.files[$relative] = Get-StreamHash $inputFile

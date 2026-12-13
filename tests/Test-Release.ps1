@@ -17,6 +17,10 @@ $files = @(Get-LauncherFiles)
 $zip = [IO.Compression.ZipFile]::OpenRead($package)
 try {
     if ($zip.Entries.Count -ne ($files.Count + 1)) { throw 'Unexpected archive entry count' }
+    $dlls = @($zip.Entries | Where-Object { $_.FullName -match '\.dll$' })
+    if ($dlls.Count -ne 1 -or $dlls[0].FullName -cne 'proxy/dinput8.dll') {
+        throw 'Expected only the optional proxy DLL in its own directory'
+    }
     foreach ($entry in $zip.Entries) {
         if ($entry.FullName -match '^tools/|\.ps1$') { throw "Unexpected tool: $($entry.FullName)" }
     }

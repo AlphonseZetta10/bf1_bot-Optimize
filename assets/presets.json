@@ -521,7 +521,7 @@
   },
   {
     "id": "stock_gameplay",
-    "name": "恢复原版",
+    "name": "恢复原版玩法",
     "description": "停用补丁、调度和服规。部署时从最早的本地配置备份恢复玩法键；没有备份则保留原文件。",
     "values": {
       "tweaks.rules.upstream_only": "1",

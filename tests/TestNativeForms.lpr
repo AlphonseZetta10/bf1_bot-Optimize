@@ -113,12 +113,20 @@ begin
      (W.AboutTab.PageIndex <> W.DiagnosticTab.PageIndex + 1) then Halt(34);
   if (W.PackList.Parent<>W.FrostyGroup) or (W.ConquestButton.Parent<>W.ConquestGroup) or
      (W.FrostyGroup.Parent<>W.ResourcesTab) or (W.ConquestGroup.Parent<>W.ResourcesTab) then Halt(35);
+  if (W.ProxyGroup.Parent<>W.OverviewTab) or W.ProxyButton.Enabled or W.RestoreProxyButton.Enabled or
+     not Assigned(W.ProxyButton.OnClick) or not Assigned(W.RestoreProxyButton.OnClick) or
+     not Assigned(W.ProxyInfoButton.OnClick) or not Assigned(W.ProxyHistoryButton.OnClick) then Halt(60);
   W.Pages.ActivePage:=W.ResourcesTab;
   CheckResourceLayout(W);
   if W.StartButton.Enabled or (W.TargetText.Caption<>'1000（默认）') or FileExists(TargetPath) then Halt(36);
   WriteBytesAtomic(Game+'/BF1OFFLINE.exe','fixture');
   W.RefreshButton.Click;
   if not W.StartButton.Enabled or (W.ResolvedPackText.Caption<>'原版资源') then Halt(37);
+  WriteBytesAtomic(Game+'/.bf1bot_proxy_pending.json','invalid');
+  W.RefreshButton.Click;
+  if W.StartButton.Enabled or (W.ProxyButton.Caption<>'恢复操作') then Halt(61);
+  DeleteFile(Game+'/.bf1bot_proxy_pending.json');
+  W.RefreshButton.Click;
   ForceDirectories(Game+'/ModData/GUI Pack/Data');
   ForceDirectories(Game+'/ModData/GUI Pack/Patch');
   WriteBytesAtomic(Game+'/ModData/GUI Pack/Patch/layout.toc','layout');
@@ -237,6 +245,13 @@ begin
     W.Width:=W.Constraints.MinWidth;
     W.Height:=W.Constraints.MinHeight;
     CheckResourceLayout(W);
+    W.Pages.ActivePage:=W.OverviewTab;
+    Application.ProcessMessages;
+    if (W.FilesView.BoundsRect.Bottom>W.ProxyGroup.Top) or
+       (W.ProxyStatus.BoundsRect.Bottom>W.ProxyButton.Top) or
+       (W.ProxyInfoButton.BoundsRect.Right>W.ProxyGroup.ClientWidth) or
+       (W.ProxyButton.BoundsRect.Bottom>W.ProxyGroup.ClientHeight) then Halt(62);
+    W.Pages.ActivePage:=W.ResourcesTab;
     W.Width:=W.Width+200;
     W.Height:=W.Height+150;
     CheckResourceLayout(W);

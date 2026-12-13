@@ -53,6 +53,11 @@ end.
     CheckExit ($argsText + ' --frosty-pack') 2
     CheckExit ($argsText + ' --frosty-pack "missing"') 1
     CheckExit ($argsText + ' --frosty-pack ".."') 1
+    $pending = Join-Path $game '.bf1bot_proxy_pending.json'
+    [IO.File]::WriteAllText($pending, 'unfinished')
+    CheckExit $argsText 1
+    if (Test-Path -LiteralPath (Join-Path $game 'started')) { throw 'Pending change did not block launch' }
+    [IO.File]::Delete($pending)
     CheckExit $argsText 0
     $ready = Join-Path $game 'started'
     $limit = (Get-Date).AddSeconds(8)

@@ -63,12 +63,61 @@ object LauncherWindow: TLauncherWindow
     TabOrder = 1
     object OverviewTab: TTabSheet
       Caption = '概览'
-      object PatchReport: TMemo
+      object ProxyGroup: TGroupBox
         Align = alBottom
-        Height = 58
-        ReadOnly = True
-        ScrollBars = ssVertical
-        TabStop = False
+        BorderSpacing.Around = 10
+        Height = 96
+        Caption = 'AI 行为补丁'
+        TabOrder = 1
+        object ProxyStatus: TLabel
+          Left = 12
+          Top = 4
+          Width = 552
+          Height = 22
+          Anchors = [akLeft, akTop, akRight]
+          AutoSize = False
+          ShowHint = True
+          ShowAccelChar = False
+          Caption = '正在检查代理…'
+        end
+        object ProxyButton: TButton
+          Left = 12
+          Top = 32
+          Width = 132
+          Height = 30
+          Caption = '安装补丁'
+          Enabled = False
+          OnClick = ProxyClick
+          TabOrder = 0
+        end
+        object RestoreProxyButton: TButton
+          Left = 154
+          Top = 32
+          Width = 144
+          Height = 30
+          Caption = '恢复原版 MSK'
+          Enabled = False
+          OnClick = ProxyClick
+          TabOrder = 1
+        end
+        object ProxyHistoryButton: TButton
+          Left = 308
+          Top = 32
+          Width = 116
+          Height = 30
+          Caption = '代理备份…'
+          OnClick = ProxyClick
+          TabOrder = 2
+        end
+        object ProxyInfoButton: TButton
+          Left = 434
+          Top = 32
+          Width = 104
+          Height = 30
+          Caption = '详情…'
+          OnClick = ProxyClick
+          TabOrder = 3
+        end
       end
       object FilesView: TListView
         Align = alClient
@@ -469,7 +518,7 @@ object LauncherWindow: TLauncherWindow
     Width = 100
     Height = 32
     Anchors = [akLeft, akBottom]
-    Caption = '备份历史…'
+    Caption = '配置备份…'
     OnClick = HistoryClick
     TabOrder = 4
   end

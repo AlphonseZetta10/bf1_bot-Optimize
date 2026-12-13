@@ -91,9 +91,15 @@ begin
       if Pos('opaque=keep',ReadBytes(Dir+'/config.txt'))=0 then Halt(16);
       Path:=Dir+'/.bf1bot_gui_backups/20240101_180000';
       ForceDirectories(Path);
-      WriteBytesAtomic(Path+'/manifest.json','{"files":["bf1bot_names.txt"],"absent":[]}');
+      WriteBytesAtomic(Path+'/manifest.json','{"files":["bf1bot_names.txt","dinput8.dll"],"absent":["bf1bot.dll"]}');
       WriteBytesAtomic(Path+'/bf1bot_names.txt',''); DeleteFile(Dir+'/bf1bot_names.txt');
-      RestoreBackup(Dir,Dir,'20240101_180000');
+      WriteBytesAtomic(Dir+'/dinput8.dll','keep entry');
+      WriteBytesAtomic(Dir+'/bf1bot.dll','keep original');
+      WriteBytesAtomic(Path+'/dinput8.dll','must not restore');
+      if not RestoreBackup(Dir,Dir,'20240101_180000') then Halt(19);
+      if (ReadBytes(Dir+'/dinput8.dll')<>'keep entry') or
+         (ReadBytes(Dir+'/bf1bot.dll')<>'keep original') then Halt(20);
+      DeleteFile(Dir+'/dinput8.dll'); DeleteFile(Dir+'/bf1bot.dll'); DeleteFile(Path+'/dinput8.dll');
       if not FileExists(Dir+'/bf1bot_names.txt') or (ReadBytes(Dir+'/bf1bot_names.txt')<>'') then Halt(18);
     finally History.Free end;
   finally

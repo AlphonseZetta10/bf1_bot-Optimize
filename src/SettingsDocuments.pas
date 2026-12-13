@@ -3,7 +3,7 @@ unit SettingsDocuments;
 interface
 uses Classes, SysUtils;
 type
-  TSettingsFile = (sfTweaks,sfSpot,sfGame,sfTable,sfOriginal,sfMaps,sfNames,sfProxy);
+  TSettingsFile = (sfTweaks,sfSpot,sfGame,sfTable,sfOriginal,sfMaps,sfNames);
   TSettingsFiles = class
   private
     FDir: string;
@@ -26,14 +26,14 @@ type
     procedure Commit(SyncConfig:Boolean=True);
   end;
 procedure ListBackups(const Dir:string; List:TStrings);
-procedure RestoreBackup(const Root,Dir,Id:string);
+function RestoreBackup(const Root,Dir,Id:string):Boolean;
 function ReadSettingsText(const Path:string):RawByteString;
 function FindValue(const Text, Section, Key: RawByteString; out Value: RawByteString): Boolean;
 procedure SetValue(var Text: RawByteString; const Section, Key, Value: RawByteString; Remove: Boolean=False);
 implementation
-uses Windows, LocalFiles,fpjson,jsonparser,RegExpr;
+uses Windows, GameGuard, LocalFiles,fpjson,jsonparser,RegExpr;
 const Names: array[TSettingsFile] of string =
-  ('bf1bot_tweaks.ini','bf1bot_spot.ini','config.txt','bf1bot_patches.txt','.bf1bot-original-settings.json','MapList.txt','bf1bot_names.txt','dinput8.dll');
+  ('bf1bot_tweaks.ini','bf1bot_spot.ini','config.txt','bf1bot_patches.txt','.bf1bot-original-settings.json','MapList.txt','bf1bot_names.txt');
 
 function WideBytes(const W: UnicodeString; Big: Boolean): RawByteString;
 var I,N: Integer;
@@ -90,7 +90,7 @@ begin
   P:=FilePath(K);
   FExists[K]:=FileExists(P);
   if FExists[K] then FOriginal[K]:=ReadBytes(P);
-  FText[K]:=FOriginal[K]; if K<>sfProxy then FCodec[K]:=Decode(FText[K]); FLoaded[K]:=True;
+  FText[K]:=FOriginal[K]; FCodec[K]:=Decode(FText[K]); FLoaded[K]:=True;
 end;
 function TSettingsFiles.Loaded(K:TSettingsFile):Boolean;
 begin Result:=FLoaded[K] end;
@@ -145,11 +145,12 @@ begin
   until False;
 end;
 
-procedure RestoreBackup(const Root,Dir,Id:string);
+function RestoreBackup(const Root,Dir,Id:string):Boolean;
 var IDs,Seen:TStringList; Folder,Path,Name,Key,Section:string; Prior,Current:RawByteString;
   Manifest:TJSONObject; Schema,A:TJSONArray; Spec:TJSONObject;
   Docs:TSettingsFiles; K:TSettingsFile; I,J,G:Integer; V:RawByteString; Data:TJSONData;
 begin
+  Result:=False;
   IDs:=TStringList.Create; Seen:=TStringList.Create; Docs:=TSettingsFiles.Create(Dir);
   Manifest:=nil; Schema:=nil;
   try
@@ -162,6 +163,10 @@ begin
       for I:=0 to A.Count-1 do begin
         Data:=A.Items[I]; if Data.JSONType<>jtString then raise Exception.Create('备份文件名无效。');
         Name:=Data.AsString;
+        if SameText(Name,'dinput8.dll') or SameText(Name,'bf1bot.dll') then begin
+          Result:=True;
+          Continue;
+        end;
         K:=Low(TSettingsFile);
         while (K<High(TSettingsFile)) and (Names[K]<>Name) do Inc(K);
         if (Name<>Names[K]) or (K=sfOriginal) or (Seen.IndexOf(Name)>=0) then
@@ -263,62 +268,57 @@ var K: TSettingsFile; Done: set of TSettingsFile; Path: string; Bytes: RawByteSt
   Folder,Id,BackupPath:string; Manifest:TJSONObject; Existing,Absent:TJSONArray;
   Changed:set of TSettingsFile;
 begin
-  Guard:=CreateMutexW(nil,False,'Local\BF1BotSrvLauncher.Settings');
-  if Guard=0 then RaiseLastOSError;
+  Guard:=AcquireGameLock(FDir);
   try
-    if not (WaitForSingleObject(Guard,5000) in [WAIT_OBJECT_0,WAIT_ABANDONED]) then
-      raise Exception.Create('配置正在由其他窗口保存。');
-    try
-      for K in TSettingsFile do if FLoaded[K] and ((K<>sfGame) or SyncConfig) then begin
-        Path:=FilePath(K);
-        if (FileExists(Path)<>FExists[K]) or (FExists[K] and not SameBytes(ReadBytes(Path),FOriginal[K])) then
-          raise Exception.Create('配置已变化，请重新读取。');
-      end;
-      Changed:=[];
-      for K in TSettingsFile do if FLoaded[K] and ((K<>sfGame) or SyncConfig) then begin
-        if FRemove[K] then begin if FExists[K] then Include(Changed,K) end
-        else if (FRestoreExisting[K] and not FExists[K]) or
-          not SameBytes(Encode(FText[K],FCodec[K]),FOriginal[K]) then Include(Changed,K);
-      end;
-      if AccountOnly and (Changed - [sfGame] <> []) then
-        raise Exception.Create('账号设置须单独保存。');
-      if not AccountOnly and (Changed-[sfOriginal]<>[]) then begin
-        Folder:=NewBackupFolder(FDir,Id); Manifest:=TJSONObject.Create;
-        try
-          Existing:=TJSONArray.Create; Absent:=TJSONArray.Create;
-          Manifest.Add('files',Existing); Manifest.Add('absent',Absent);
-          Manifest.Add('config_bak',(sfGame in Changed) and FExists[sfGame]);
-          for K in Changed-[sfOriginal] do begin
-            if not FExists[K] then begin Absent.Add(Names[K]); Continue end;
-            Existing.Add(Names[K]); BackupPath:=Folder+'/'+Names[K];
-            if K=sfGame then begin
-              BackupPath:=FilePath(K)+'.'+Id+'.bak';
-              WriteBytesAtomic(BackupPath, ConfigBackup(FOriginal[K]));
-            end else WriteBytesAtomic(BackupPath,FOriginal[K]);
-          end;
-          WriteBytesAtomic(Folder+'/manifest.json',Manifest.FormatJSON);
-        finally Manifest.Free end;
-      end;
-      Done:=[];
+    for K in TSettingsFile do if FLoaded[K] and ((K<>sfGame) or SyncConfig) then begin
+      Path:=FilePath(K);
+      if (FileExists(Path)<>FExists[K]) or (FExists[K] and not SameBytes(ReadBytes(Path),FOriginal[K])) then
+        raise Exception.Create('配置已变化，请重新读取。');
+    end;
+    Changed:=[];
+    for K in TSettingsFile do if FLoaded[K] and ((K<>sfGame) or SyncConfig) then begin
+      if FRemove[K] then begin if FExists[K] then Include(Changed,K) end
+      else if (FRestoreExisting[K] and not FExists[K]) or
+        not SameBytes(Encode(FText[K],FCodec[K]),FOriginal[K]) then Include(Changed,K);
+    end;
+    if AccountOnly and (Changed - [sfGame] <> []) then
+      raise Exception.Create('账号设置须单独保存。');
+    if not AccountOnly and (Changed-[sfOriginal]<>[]) then begin
+      Folder:=NewBackupFolder(FDir,Id); Manifest:=TJSONObject.Create;
       try
-        for K in Changed do begin
-          if FRemove[K] then begin
-            if not SysUtils.DeleteFile(FilePath(K)) then RaiseLastOSError;
-            Include(Done,K); Continue;
-          end;
-          Bytes:=Encode(FText[K],FCodec[K]);
-          WriteBytesAtomic(FilePath(K),Bytes); Include(Done,K);
+        Existing:=TJSONArray.Create; Absent:=TJSONArray.Create;
+        Manifest.Add('files',Existing); Manifest.Add('absent',Absent);
+        Manifest.Add('config_bak',(sfGame in Changed) and FExists[sfGame]);
+        for K in Changed-[sfOriginal] do begin
+          if not FExists[K] then begin Absent.Add(Names[K]); Continue end;
+          Existing.Add(Names[K]); BackupPath:=Folder+'/'+Names[K];
+          if K=sfGame then begin
+            BackupPath:=FilePath(K)+'.'+Id+'.bak';
+            WriteBytesAtomic(BackupPath, ConfigBackup(FOriginal[K]));
+          end else WriteBytesAtomic(BackupPath,FOriginal[K]);
         end;
-      except
-        for K in TSettingsFile do if K in Done then begin
-          if FExists[K] then WriteBytesAtomic(FilePath(K),FOriginal[K])
-          else if not SysUtils.DeleteFile(FilePath(K)) then RaiseLastOSError;
+        WriteBytesAtomic(Folder+'/manifest.json',Manifest.FormatJSON);
+      finally Manifest.Free end;
+    end;
+    Done:=[];
+    try
+      for K in Changed do begin
+        if FRemove[K] then begin
+          if not SysUtils.DeleteFile(FilePath(K)) then RaiseLastOSError;
+          Include(Done,K); Continue;
         end;
-        raise;
+        Bytes:=Encode(FText[K],FCodec[K]);
+        WriteBytesAtomic(FilePath(K),Bytes); Include(Done,K);
       end;
-      for K in TSettingsFile do begin FLoaded[K]:=False; FRemove[K]:=False; FRestoreExisting[K]:=False; FOriginal[K]:='' end;
-    finally ReleaseMutex(Guard) end;
-  finally CloseHandle(Guard) end;
+    except
+      for K in TSettingsFile do if K in Done then begin
+        if FExists[K] then WriteBytesAtomic(FilePath(K),FOriginal[K])
+        else if not SysUtils.DeleteFile(FilePath(K)) then RaiseLastOSError;
+      end;
+      raise;
+    end;
+    for K in TSettingsFile do begin FLoaded[K]:=False; FRemove[K]:=False; FRestoreExisting[K]:=False; FOriginal[K]:='' end;
+  finally ReleaseGameLock(Guard) end;
 end;
 
 function Field(var Text: RawByteString; const Section,Key: RawByteString;

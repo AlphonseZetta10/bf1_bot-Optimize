@@ -2,7 +2,7 @@ unit MainWindow;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Classes, SysUtils, Forms, Controls, StdCtrls, ComCtrls, ExtCtrls, Dialogs, Menus,
-  LauncherCore, ScenarioStore;
+  LauncherCore, ScenarioStore, ProxyDeployment;
 type
   TLauncherWindow = class(TForm)
     DirectoryBox: TGroupBox;
@@ -29,7 +29,9 @@ type
     AnalyzeButton, ExportButton, SelectLogButton: TButton;
     NamesActions, PresetActions, DiagnosticActions: TPanel;
     FilesView: TListView;
-    PatchReport: TMemo;
+    ProxyGroup:TGroupBox;
+    ProxyStatus:TLabel;
+    ProxyButton, RestoreProxyButton, ProxyHistoryButton, ProxyInfoButton:TButton;
     FilesMenu: TPopupMenu;
     RevealFileItem: TMenuItem;
     ImportPresetButton,ExportPresetButton:TButton;
@@ -58,6 +60,7 @@ type
     procedure RefreshResourcesClick(Sender: TObject);
     procedure PackChanged(Sender: TObject);
     procedure ConquestClick(Sender:TObject);
+    procedure ProxyClick(Sender:TObject);
     procedure HistoryClick(Sender:TObject);
     procedure AccountClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
@@ -68,6 +71,12 @@ type
     FNames: TStringList;
     FNamesImported, FLoadingPacks: Boolean;
     FPresets: TPresetList;
+    FPrimary:TOperation;
+    FPending:Boolean;
+    procedure RefreshProxy;
+    function ChooseSnapshot(const State:TProxyState):string;
+    procedure SnapshotChanged(Sender:TObject);
+    function ShowProxyText(const Title,Body:string; Confirm:Boolean):Boolean;
     function SelectedPack: string;
     procedure RefreshPacks;
     procedure RefreshConquestTarget;
@@ -81,7 +90,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses LCLIntf, Clipbrd, SettingsDocuments, FrostyPacks, DiagnosticExport, AccountEditor, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+uses LCLIntf, Clipbrd, SettingsDocuments, FrostyPacks, DiagnosticExport, AccountEditor, GameplayEditor, InstallationReport, BotNames, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX, ProxyFiles, ProxyStorage;
 {$R *.lfm}
 function LicenseParagraphs(const FileName: string): string;
 var Lines: TStringList; I: Integer;
@@ -150,7 +159,7 @@ procedure TLauncherWindow.RefreshGame(IncludeTarget: Boolean);
 const Assets: array[0..6] of string =
   ('bf1.exe','BF1OFFLINE.exe','bf1bot.dll','dinput8.dll','bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini');
   Roles: array[0..6] of string =
-  ('原版游戏','离线启动程序','上游人机模组','补丁加载器','行为补丁表','玩法参数','标记设置');
+  ('原版游戏','离线启动程序','MSK 原件副本','离线入口','行为补丁表','玩法参数','标记设置');
 var I: Integer; Item: TListItem; Dir: string;
 begin
   Dir := DirectoryEdit.Text;
@@ -166,10 +175,144 @@ begin
       Item.SubItems.Add(ComponentStatus(Dir,Assets[I]));
     end;
   finally FilesView.Items.EndUpdate end;
-  try DescribePatch(Dir, PatchReport.Lines)
-  except on E: Exception do PatchReport.Text := '暂时无法读取补丁日志。' end;
+  RefreshProxy;
   RefreshPacks;
   if IncludeTarget then RefreshConquestTarget;
+end;
+
+procedure TLauncherWindow.RefreshProxy;
+var S:TProxyState; Msg:string;
+begin
+  S:=InspectProxy(FRoot,DirectoryEdit.Text);
+  FPending:=S.Pending;
+  FPrimary:=S.Primary;
+  ProxyButton.Caption:=ActionTitles[FPrimary];
+  if S.Current then ProxyButton.Caption:='已是当前版本';
+  ProxyButton.Enabled:=FPrimary<>opNone;
+  RestoreProxyButton.Enabled:=S.CanRestore;
+  ProxyHistoryButton.Enabled:=(S.Key<>'') and not FPending;
+  ProxyInfoButton.Enabled:=DirectoryEdit.Text<>'';
+  Msg:=S.Summary;
+  if S.Reason<>'' then Msg:=Msg+'  ·  '+S.Reason;
+  ProxyStatus.Caption:=Msg;
+  ProxyStatus.Hint:=Msg;
+  if IsOriginal(S.Files[entry]) then begin
+    FilesView.Items[3].Caption:='MSK 原版入口';
+    if S.Files[original].Kind=dkMissing then FilesView.Items[2].SubItems[1]:='尚未创建';
+  end else if S.Files[entry].Kind=dkProxy then FilesView.Items[3].Caption:='补丁代理';
+end;
+
+function TLauncherWindow.ShowProxyText(const Title,Body:string; Confirm:Boolean):Boolean;
+var D:TForm; Memo:TMemo; Buttons:TPanel; Btn:TButton;
+begin
+  D:=TForm.CreateNew(Self);
+  try
+    D.Caption:=Title;
+    D.Position:=poOwnerFormCenter;
+    D.Font.Assign(Font);
+    D.SetBounds(0,0,Scale96ToForm(672),Scale96ToForm(410));
+    Buttons:=TPanel.Create(D);
+    Buttons.Parent:=D; Buttons.Align:=alBottom;
+    Buttons.Height:=Scale96ToForm(42); Buttons.BevelOuter:=bvNone;
+    Memo:=TMemo.Create(D);
+    Memo.Parent:=D; Memo.Align:=alClient; Memo.BorderSpacing.Around:=Scale96ToForm(10);
+    Memo.ReadOnly:=True; Memo.ScrollBars:=ssAutoVertical; Memo.WordWrap:=True;
+    Memo.Text:=Body; Memo.SelStart:=0;
+    Btn:=TButton.Create(D);
+    Btn.Parent:=Buttons; Btn.Align:=alRight; Btn.BorderSpacing.Around:=Scale96ToForm(6);
+    Btn.Width:=Scale96ToForm(100); Btn.Caption:='关闭'; Btn.ModalResult:=mrCancel;
+    Btn.Cancel:=True; Btn.Default:=True; D.ActiveControl:=Btn;
+    if Confirm then begin
+      Btn.Caption:='取消';
+      Btn:=TButton.Create(D);
+      Btn.Parent:=Buttons; Btn.Align:=alRight; Btn.BorderSpacing.Around:=Scale96ToForm(6);
+      Btn.Width:=Scale96ToForm(156); Btn.Caption:='确认'+Title; Btn.ModalResult:=mrOK;
+    end;
+    Result:=D.ShowModal=mrOK;
+  finally D.Free end;
+end;
+
+procedure TLauncherWindow.SnapshotChanged(Sender:TObject);
+var List:TListBox;
+begin
+  List:=TListBox(Sender);
+  TButton(List.Owner.FindComponent('RevertButton')).Enabled:=(List.ItemIndex>=0) and
+    (List.Items.Objects[List.ItemIndex]<>nil);
+end;
+
+function TLauncherWindow.ChooseSnapshot(const State:TProxyState):string;
+var D:TForm; List:TListBox; Btn:TButton; Ids:TStringList; Id,LabelText:string; B:TSnapshot;
+  Eligible:Boolean; First:Integer;
+begin
+  Result:='';
+  Ids:=TStringList.Create;
+  D:=TForm.CreateNew(Self);
+  try
+    ListSnapshots(State.Dir,Ids);
+    if Ids.Count=0 then begin
+      MessageDlg('代理备份','该目录尚无已完成的代理操作。',mtInformation,[mbOK],0);
+      Exit;
+    end;
+    D.Caption:='代理备份 · 操作前的文件'; D.Position:=poOwnerFormCenter; D.SetBounds(100,100,640,320);
+    Btn:=TButton.Create(D); Btn.Parent:=D; Btn.Align:=alBottom; Btn.Height:=36;
+    Btn.Name:='RevertButton'; Btn.Caption:='回到所选代理…'; Btn.ModalResult:=mrOK;
+    List:=TListBox.Create(D); List.Parent:=D; List.Align:=alClient;
+    First:=-1;
+    for Id in Ids do begin
+      Eligible:=False;
+      try
+        B:=LoadSnapshot(State.Dir,Id);
+        Eligible:=State.Ready and State.CanRestore and (State.Files[entry].Kind=dkProxy) and
+          (B.Prior[entry].Kind=dkProxy) and (B.Prior[entry].Hash<>State.Files[entry].Hash) and
+          (B.Prior[original].Hash=State.Files[original].Hash);
+        LabelText:=B.Action+'前  ·  '+B.Prior[entry].Description+'  '+Copy(B.Prior[entry].Hash,1,12);
+      except on E:Exception do LabelText:='备份不可用，无法恢复' end;
+      if Eligible then begin
+        if First<0 then First:=List.Items.Count;
+        List.Items.AddObject(Id+'    '+LabelText+'  ·  可回退',Btn);
+      end else List.Items.Add(Id+'    '+LabelText);
+    end;
+    if First<0 then First:=0;
+    List.ItemIndex:=First;
+    List.OnClick:=@SnapshotChanged;
+    SnapshotChanged(List);
+    if (D.ShowModal=mrOK) and (List.ItemIndex>=0) then Result:=Ids[List.ItemIndex];
+  finally D.Free; Ids.Free end;
+end;
+
+procedure TLauncherWindow.ProxyClick(Sender:TObject);
+var S:TProxyState; P:TProxyPlan; Op:TOperation; Archive,Id,Msg:string; D:TOpenDialog;
+begin
+  try
+    S:=InspectProxy(FRoot,DirectoryEdit.Text);
+    if Sender=ProxyInfoButton then begin
+      ShowProxyText('AI 行为补丁详情',ProxyDetails(S),False);
+      Exit;
+    end;
+    Op:=FPrimary; Id:=''; Archive:='';
+    if Sender=RestoreProxyButton then Op:=opRestore
+    else if Sender=ProxyHistoryButton then begin
+      Id:=ChooseSnapshot(S);
+      if Id='' then Exit;
+      Op:=opPrevious;
+    end;
+    if S.NeedZip then begin
+      D:=TOpenDialog.Create(Self);
+      try
+        D.Title:='选择原始 MSK 压缩包'; D.Filter:='MSK 原始包 (*.zip)|*.zip';
+        D.Options:=[ofFileMustExist,ofPathMustExist,ofNoChangeDir];
+        if not D.Execute then Exit;
+        Archive:=D.FileName;
+      finally D.Free end;
+    end;
+    P:=PlanProxy(FRoot,S.Dir,Op,Id,Archive);
+    if (P.Warning<>'') and (MessageDlg('请核实 MSK 原件来源',P.Warning+LineEnding+
+      '确认信任此原件并继续？',mtWarning,[mbYes,mbNo],0,mbNo)<>mrYes) then Exit;
+    if not ShowProxyText(ActionTitles[Op],P.Summary,True) then Exit;
+    Msg:=ExecuteProxy(P);
+    RefreshGame(False);
+    Status.SimpleText:=Msg;
+  except on E:Exception do begin RefreshGame(False); ShowError(E.Message) end end;
 end;
 
 procedure TLauncherWindow.PageChanged(Sender: TObject);
@@ -212,7 +355,7 @@ end;
 
 procedure TLauncherWindow.UpdateLaunchAvailability(PackValid: Boolean);
 begin
-  StartButton.Enabled:=PackValid and HasGameFile(DirectoryEdit.Text,'BF1OFFLINE.exe');
+  StartButton.Enabled:=not FPending and PackValid and HasGameFile(DirectoryEdit.Text,'BF1OFFLINE.exe');
 end;
 
 procedure TLauncherWindow.UpdatePackStatus(const Actual, Detail, Summary: string; Valid: Boolean);
@@ -409,18 +552,20 @@ var D:TForm; L:TListBox; B:TButton; Id:string;
 begin
   D:=TForm.CreateNew(Self);
   try
-    D.Caption:='部署备份历史'; D.Position:=poOwnerFormCenter; D.SetBounds(100,100,420,320);
+    D.Caption:='配置备份历史'; D.Position:=poOwnerFormCenter; D.SetBounds(100,100,420,320);
     B:=TButton.Create(D); B.Parent:=D; B.Align:=alBottom; B.Caption:='恢复所选备份'; B.ModalResult:=mrOK;
     L:=TListBox.Create(D); L.Parent:=D; L.Align:=alClient;
     try
       ListBackups(DirectoryEdit.Text,L.Items);
-      if L.Items.Count=0 then begin Status.SimpleText:='当前游戏目录尚无部署备份。'; Exit end;
+      if L.Items.Count=0 then begin Status.SimpleText:='当前游戏目录尚无配置备份。'; Exit end;
       L.ItemIndex:=0;
       if (D.ShowModal<>mrOK) or (L.ItemIndex<0) then Exit;
       Id:=L.Items[L.ItemIndex];
       if MessageDlg('恢复备份','恢复 '+Id+' 的文件状态？',mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
-      RestoreBackup(FRoot,DirectoryEdit.Text,Id); RefreshClick(nil);
-      Status.SimpleText:='已恢复备份 '+Id;
+      if RestoreBackup(FRoot,DirectoryEdit.Text,Id) then
+        MessageDlg('配置备份','已跳过旧备份中的 DLL。请在「概览」单独管理代理。',mtInformation,[mbOK],0);
+      RefreshClick(nil);
+      Status.SimpleText:='已恢复配置备份 '+Id;
     except on E:Exception do ShowError(E.Message) end;
   finally D.Free end;
 end;

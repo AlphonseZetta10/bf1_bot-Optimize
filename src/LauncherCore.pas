@@ -10,7 +10,7 @@ function HasGameFile(const Dir, Name: string): Boolean;
 procedure StartGame(const Dir: string; const FrostyPack: string = '');
 procedure ReadNames(const Root: string; Names: TStrings);
 implementation
-uses Windows, JwaTlHelp32, LazUTF8, GameInstallation, FrostyPacks, SettingsDocuments, Math;
+uses Windows, GameGuard, LazUTF8, GameInstallation, FrostyPacks, SettingsDocuments, Math;
 
 function IsRoot(const Dir: string): Boolean;
 begin
@@ -90,34 +90,6 @@ begin
   finally Lines.Free; SysUtils.DeleteFile(Temp) end;
 end;
 
-function QueryFullProcessImageNameW(Proc: THandle; Flags: DWORD; Name: PWideChar;
-  var Size: DWORD): BOOL; stdcall; external 'kernel32' name 'QueryFullProcessImageNameW';
-
-function GameRunning(const Exe: UnicodeString): Boolean;
-var Snapshot, Proc: THandle; Entry: TProcessEntry32W; Buf: UnicodeString; Size: DWORD;
-begin
-  Result := False;
-  Snapshot := CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if Snapshot = INVALID_HANDLE_VALUE then RaiseLastOSError;
-  try
-    Entry.dwSize := SizeOf(Entry);
-    if not Process32FirstW(Snapshot,Entry) then RaiseLastOSError;
-    repeat
-      if UnicodeCompareText(UnicodeString(PWideChar(@Entry.szExeFile[0])), 'BF1OFFLINE.exe') <> 0 then Continue;
-      Proc := OpenProcess($1000,False,Entry.th32ProcessID); // PROCESS_QUERY_LIMITED_INFORMATION
-      if Proc = 0 then Continue;
-      try
-        Size := 32768;
-        SetLength(Buf,Size);
-        if QueryFullProcessImageNameW(Proc,0,PWideChar(Buf),Size) then begin
-          SetLength(Buf,Size);
-          if UnicodeCompareText(Exe,Buf) = 0 then Exit(True);
-        end;
-      finally CloseHandle(Proc) end;
-    until not Process32NextW(Snapshot,Entry);
-  finally CloseHandle(Snapshot) end;
-end;
-
 procedure AddRespawnArguments(const Dir: string; Args: TStrings);
 var Text,V: RawByteString; Seconds: Double; FS: TFormatSettings;
   function Enabled(const Key: string; Fallback: Boolean): Boolean;
@@ -144,30 +116,23 @@ var Game: TProcess; Exe, DataPath: string; Guard: THandle;
 begin
   if not HasGameFile(Dir,'BF1OFFLINE.exe') then raise Exception.Create('游戏目录缺少 BF1OFFLINE.exe。');
   Exe := ExpandFileName(IncludeTrailingPathDelimiter(Dir) + 'BF1OFFLINE.exe');
-  Guard := CreateMutexW(nil,False,'Local\BF1Native.StartGame');
-  if Guard = 0 then RaiseLastOSError;
+  Guard := AcquireGameLock(Dir);
   try
-    case WaitForSingleObject(Guard,0) of
-      WAIT_FAILED: RaiseLastOSError;
-      WAIT_TIMEOUT: raise Exception.Create('正在处理另一次启动请求。');
-    end;
+    if GameRunning(UTF8Decode(Exe)) then raise Exception.Create('该目录的离线游戏已在运行。');
+    DataPath := FrostyDataPath(Dir, FrostyPack);
+    Game := TProcess.Create(nil);
     try
-      if GameRunning(UTF8Decode(Exe)) then raise Exception.Create('该目录的离线游戏已在运行。');
-      DataPath := FrostyDataPath(Dir, FrostyPack);
-      Game := TProcess.Create(nil);
-      try
-        Game.Executable := Exe;
-        Game.CurrentDirectory := ExtractFileDir(Exe);
-        Game.InheritHandles := False;
-        if DataPath <> '' then begin
-          Game.Parameters.Add('-dataPath');
-          Game.Parameters.Add(DataPath);
-        end;
-        AddRespawnArguments(Dir,Game.Parameters);
-        Game.Execute;
-      finally Game.Free end;
-    finally ReleaseMutex(Guard) end;
-  finally CloseHandle(Guard) end;
+      Game.Executable := Exe;
+      Game.CurrentDirectory := ExtractFileDir(Exe);
+      Game.InheritHandles := False;
+      if DataPath <> '' then begin
+        Game.Parameters.Add('-dataPath');
+        Game.Parameters.Add(DataPath);
+      end;
+      AddRespawnArguments(Dir,Game.Parameters);
+      Game.Execute;
+    finally Game.Free end;
+  finally ReleaseGameLock(Guard) end;
 end;
 
 procedure ReadNames(const Root: string; Names: TStrings);

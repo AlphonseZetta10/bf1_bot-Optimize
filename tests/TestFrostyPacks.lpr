@@ -2,7 +2,7 @@ program TestFrostyPacks;
 {$mode objfpc}{$H+}{$codepage utf8}
 uses SysUtils, Classes, Windows, FrostyPacks, FrostyLayout, LocalFiles;
 const AI='BF1 Bot Elite Deployment'; Player='BF1 Player Elite Menu';
-var Root,Game,Pack,Ini,Manifest:string; Head:LongInt;
+var Root,Game,Pack,Ini,Manifest,ScoreFile:string; Head:LongInt; IsDefault:Boolean;
 procedure Check(OK:Boolean; const Msg:string);
 begin if not OK then raise Exception.Create(Msg) end;
 function Layout(Value:LongInt):RawByteString;
@@ -16,6 +16,11 @@ procedure Reject(const Profile:string);
 begin
   try FrostyDataPath(Game,Profile) except on E:Exception do Exit end;
   raise Exception.Create('Unexpected success for '+Profile);
+end;
+procedure CheckRejectedScore(Value:Integer);
+begin
+  try SaveConquestTarget(Value) except on E:Exception do Exit end;
+  raise Exception.CreateFmt('Invalid score accepted: %d',[Value]);
 end;
 begin
   Root:=GetTempDir(False)+'frosty-profiles'; Game:=Root+'/game';
@@ -48,7 +53,15 @@ begin
   RememberPack(Root,Game,''); Check(RememberedPack(Root,Game)='','remember vanilla');
   Check(RememberedPack(Root,Root)=AutoPack,'directory changed');
   if not SetEnvironmentVariableW('LOCALAPPDATA',PWideChar(UTF8Decode(Root))) then RaiseLastOSError;
-  Check(ConquestTarget=1000,'initial score'); SaveConquestTarget(2500);
-  Check((ConquestTarget=2500) and (Trim(ReadBytes(Root+'/BF1BotPatch/conquest-target.txt'))='2500'),'export score');
+  ScoreFile:=Root+'/BF1BotPatch/conquest-target.txt';
+  Check((ReadConquestTarget(IsDefault)=1000) and IsDefault and not FileExists(ScoreFile),'default score without writes');
+  SaveConquestTarget(1000);
+  Check((ReadConquestTarget(IsDefault)=1000) and not IsDefault,'explicit default score');
+  SaveConquestTarget(1); Check(ConquestTarget=1,'minimum score');
+  SaveConquestTarget(100000); Check(ConquestTarget=100000,'maximum score');
+  CheckRejectedScore(0); CheckRejectedScore(100001);
+  Check(ConquestTarget=100000,'invalid score does not overwrite saved score');
+  SaveConquestTarget(2500);
+  Check((ConquestTarget=2500) and (Trim(ReadBytes(ScoreFile))='2500'),'export score');
   WriteLn('PASS Frosty auto selection, layouts, resource versions, preferences and conquest target');
 end.

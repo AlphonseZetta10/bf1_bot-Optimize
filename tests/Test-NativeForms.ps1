@@ -20,7 +20,7 @@ try {
   $proc=Start-Process -FilePath (Join-Path $case 'build/BF1BotSrvLauncher.exe') -ArgumentList ('"'+$case+'" "'+$game+'"') -WindowStyle Hidden -PassThru
   if (!$proc.WaitForExit(12000)) { $proc.Kill(); $proc.WaitForExit(); throw 'GUI flow timed out' }
   if ($proc.ExitCode) { $message=Get-Content -LiteralPath (Join-Path $case 'gui-error.txt') -ErrorAction SilentlyContinue; throw "GUI flow failed: $($proc.ExitCode) $message" }
-  'PASS: native main form -> account save/cancel -> training-range preset -> edit dialog -> game files -> diagnostic history -> about page'
+  'PASS: native forms, Frosty refresh, target save/cancel, accounts, presets, diagnostics, about, 96/120/144 PPI layout'
 } finally {
   $actual=(Resolve-Path -LiteralPath $case).Path
   if ([IO.Path]::GetDirectoryName($actual) -eq $parent.TrimEnd('\') -and [IO.Path]::GetFileName($actual) -eq $caseName) {

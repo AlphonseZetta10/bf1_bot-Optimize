@@ -7,12 +7,13 @@ const AutoPack=':auto';
 function RememberedPack(const Root,Dir:string):string;
 procedure RememberPack(const Root,Dir,Key:string);
 function ConquestTarget:Integer;
+function ReadConquestTarget(out IsDefault:Boolean):Integer;
 procedure SaveConquestTarget(Value:Integer);
 procedure ListFrostyPacks(const GameDir: string; Names: TStrings);
 function FrostyDataPath(const GameDir, Pack: string): string;
 
 implementation
-uses fpjson, jsonparser, LocalFiles,SettingsDocuments,FrostyLayout,RegExpr;
+uses Windows, fpjson, jsonparser, LocalFiles,SettingsDocuments,FrostyLayout,RegExpr;
 
 procedure ListFrostyPacks(const GameDir: string; Names: TStrings);
 var Entry: TSearchRec; Found: TStringList;
@@ -28,7 +29,7 @@ begin
         if ((Entry.Attr and faDirectory) <> 0) and (Entry.Name <> '.') and (Entry.Name <> '..') then
           Found.Add(Entry.Name);
       until FindNext(Entry) <> 0;
-    finally FindClose(Entry) end;
+    finally SysUtils.FindClose(Entry) end;
     Names.Assign(Found);
   finally Found.Free end;
 end;
@@ -72,16 +73,28 @@ end;
 function TargetFile:string;
 var Local:string;
 begin
-  Local:=GetEnvironmentVariable('LOCALAPPDATA'); if Local='' then raise Exception.Create('无法定位本地应用资料目录。');
+  Local:=SysUtils.GetEnvironmentVariable('LOCALAPPDATA'); if Local='' then raise Exception.Create('无法定位本地应用资料目录。');
   Result:=Local+'/BF1BotPatch/conquest-target.txt';
 end;
 function ConquestTarget:Integer;
-var Path,Value:string;
+var IsDefault:Boolean;
 begin
-  Path:=TargetFile; if not FileExists(Path) then Exit(1000);
+  Result:=ReadConquestTarget(IsDefault);
+end;
+function ReadConquestTarget(out IsDefault:Boolean):Integer;
+var Path,Value:string; Err:DWORD;
+begin
+  IsDefault:=False;
+  Path:=TargetFile;
+  if GetFileAttributesW(PWideChar(UTF8Decode(Path)))=INVALID_FILE_ATTRIBUTES then begin
+    Err:=GetLastError;
+    if (Err<>ERROR_FILE_NOT_FOUND) and (Err<>ERROR_PATH_NOT_FOUND) then RaiseLastOSError(Err);
+    IsDefault:=True;
+    Exit(1000);
+  end;
   Value:=Trim(ReadBytes(Path,64));
   if not TryStrToInt(Value,Result) or (Result<1) or (Result>100000) then
-    raise Exception.Create('征服目标分须为 1 至 100000。');
+    raise EConvertError.Create('征服目标分须为 1 至 100000。');
 end;
 procedure SaveConquestTarget(Value:Integer);
 var Path:string;

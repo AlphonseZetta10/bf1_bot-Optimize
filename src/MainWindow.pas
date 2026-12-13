@@ -7,12 +7,15 @@ type
   TLauncherWindow = class(TForm)
     DirectoryBox: TGroupBox;
     HistoryButton, ConquestButton:TButton;
-    PackLabel: TLabel;
+    FrostyGroup, ConquestGroup: TGroupBox;
+    PackLabel, ResolvedPackLabel, ResolvedPackText, PackStatusLabel, PackStatusText, PackHelp: TLabel;
+    TargetLabel, TargetText, ConquestHelp: TLabel;
+    RefreshResourcesButton: TButton;
     PackList: TComboBox;
     DirectoryEdit, SearchEdit: TEdit;
     BrowseButton, DetectButton, StartButton, RefreshButton: TButton;
     Pages: TPageControl;
-    OverviewTab, PresetsTab, NamesTab: TTabSheet;
+    OverviewTab, PresetsTab, ResourcesTab, NamesTab: TTabSheet;
     GameplayButton, AccountButton: TButton;
     DiagnosticTab, AboutTab: TTabSheet;
     ProjectBar: TPanel;
@@ -51,6 +54,8 @@ type
     procedure DetectClick(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
     procedure RefreshClick(Sender: TObject);
+    procedure PageChanged(Sender: TObject);
+    procedure RefreshResourcesClick(Sender: TObject);
     procedure PackChanged(Sender: TObject);
     procedure ConquestClick(Sender:TObject);
     procedure HistoryClick(Sender:TObject);
@@ -59,13 +64,16 @@ type
     procedure PresetChanged(Sender: TObject);
     procedure FilterChanged(Sender: TObject);
   private
-    FRoot, FPackGameDir, FRuntimeLog: string;
+    FRoot, FPackGameDir, FRuntimeLog, FPackSummary: string;
     FNames: TStringList;
     FNamesImported, FLoadingPacks: Boolean;
     FPresets: TPresetList;
     function SelectedPack: string;
     procedure RefreshPacks;
-    procedure RefreshGame;
+    procedure RefreshConquestTarget;
+    procedure UpdatePackStatus(const Actual, Detail, Summary: string; Valid: Boolean);
+    procedure UpdateLaunchAvailability(PackValid: Boolean);
+    procedure RefreshGame(IncludeTarget: Boolean = True);
     procedure LoadCatalogs;
     procedure ShowError(const Msg: string);
   public
@@ -138,7 +146,7 @@ begin
   Status.SimpleText := Msg;
   MessageDlg('BF1BOT 参数控制台',Msg,mtError,[mbOK],0);
 end;
-procedure TLauncherWindow.RefreshGame;
+procedure TLauncherWindow.RefreshGame(IncludeTarget: Boolean);
 const Assets: array[0..6] of string =
   ('bf1.exe','BF1OFFLINE.exe','bf1bot.dll','dinput8.dll','bf1bot_patches.txt','bf1bot_tweaks.ini','bf1bot_spot.ini');
   Roles: array[0..6] of string =
@@ -160,8 +168,17 @@ begin
   finally FilesView.Items.EndUpdate end;
   try DescribePatch(Dir, PatchReport.Lines)
   except on E: Exception do PatchReport.Text := '暂时无法读取补丁日志。' end;
-  if Dir = '' then Status.SimpleText := '请选择战地 1 游戏目录。'
-  else Status.SimpleText := '已刷新当前目录的组件状态。';
+  RefreshPacks;
+  if IncludeTarget then RefreshConquestTarget;
+end;
+
+procedure TLauncherWindow.PageChanged(Sender: TObject);
+begin
+  if FPackSummary<>'' then Status.SimpleText:=FPackSummary;
+end;
+
+procedure TLauncherWindow.RefreshResourcesClick(Sender: TObject);
+begin
   RefreshPacks;
 end;
 function TLauncherWindow.SelectedPack: string;
@@ -193,21 +210,66 @@ begin
   PackChanged(nil);
 end;
 
+procedure TLauncherWindow.UpdateLaunchAvailability(PackValid: Boolean);
+begin
+  StartButton.Enabled:=PackValid and HasGameFile(DirectoryEdit.Text,'BF1OFFLINE.exe');
+end;
+
+procedure TLauncherWindow.UpdatePackStatus(const Actual, Detail, Summary: string; Valid: Boolean);
+begin
+  ResolvedPackText.Caption:=Actual;
+  ResolvedPackText.Hint:=Actual;
+  PackStatusText.Caption:=Detail;
+  PackStatusText.Hint:=Detail;
+  FPackSummary:=Summary;
+  Status.SimpleText:=Summary;
+  UpdateLaunchAvailability(Valid);
+end;
+
 procedure TLauncherWindow.PackChanged(Sender: TObject);
-var Resolved:string;
+var Choice,Resolved,Actual,Detail,Summary:string;
 begin
   if FLoadingPacks then Exit;
-  StartButton.Enabled := HasGameFile(DirectoryEdit.Text, 'BF1OFFLINE.exe');
+  PackList.Hint:=PackList.Text;
+  if DirectoryEdit.Text='' then begin
+    UpdatePackStatus('未检测','请先选择游戏目录。','请选择战地 1 游戏目录。',False);
+    Exit;
+  end;
+  Choice:=SelectedPack;
   try
-    Resolved:=FrostyDataPath(DirectoryEdit.Text, SelectedPack);
-    if Sender<>nil then RememberPack(FRoot,DirectoryEdit.Text,SelectedPack);
-    if DirectoryEdit.Text='' then Exit;
-    if Resolved='' then Status.SimpleText:='使用原版资源。'
-    else Status.SimpleText:=Format('Frosty 方案：%s',[ExtractFileName(Resolved)]);
-  except on E: Exception do begin
-    StartButton.Enabled := False;
-    Status.SimpleText := E.Message;
-  end end;
+    Resolved:=FrostyDataPath(DirectoryEdit.Text,Choice);
+    if Sender<>nil then RememberPack(FRoot,DirectoryEdit.Text,Choice);
+  except
+    on E:Exception do begin
+      UpdatePackStatus('暂不可用',E.Message,E.Message,False);
+      Exit;
+    end;
+  end;
+  if Resolved='' then begin
+    Actual:='原版资源';
+    Summary:='使用原版资源。';
+    if Choice=AutoPack then Detail:='当前配置无需精英兵模组。'
+    else Detail:='无需加载 Frosty 模组。';
+  end else begin
+    Actual:=ExtractFileName(Resolved);
+    Summary:='Frosty 方案：'+Actual;
+    if Choice=AutoPack then Detail:='已匹配当前精英兵配置。'
+    else Detail:='资源方案校验通过。';
+  end;
+  UpdatePackStatus(Actual,Detail,Summary,True);
+end;
+
+procedure TLauncherWindow.RefreshConquestTarget;
+var IsDefault:Boolean; Target:Integer;
+begin
+  try
+    Target:=ReadConquestTarget(IsDefault);
+    if IsDefault then TargetText.Caption:=IntToStr(Target)+'（默认）'
+    else TargetText.Caption:=IntToStr(Target);
+  except
+    on E:EConvertError do TargetText.Caption:='配置无效，请重新设置。';
+    on E:Exception do TargetText.Caption:='无法读取目标分。';
+  end;
 end;
 
 procedure TLauncherWindow.ConquestClick(Sender:TObject);
@@ -221,6 +283,7 @@ begin
       raise Exception.Create('请输入 1 至 100000 之间的整数。');
     if not TryStrToInt(S,Target) then raise Exception.Create('请输入有效目标分。');
     SaveConquestTarget(Target);
+    RefreshConquestTarget;
     Status.SimpleText:='目标分已保存。请在 Frosty Editor 导出征服胜分模组，再用 Mod Manager 应用。';
   except on E:Exception do ShowError(E.Message) end;
 end;
@@ -279,7 +342,6 @@ begin
     DirectoryEdit.Text := Dir;
     RefreshGame;
     LoadCatalogs;
-    Status.SimpleText := '已找到原版游戏目录。';
   except on E: Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.BrowseClick(Sender: TObject);
@@ -339,7 +401,7 @@ begin
 end;
 procedure TLauncherWindow.GameplayClick(Sender: TObject);
 begin
-  try EditGameplay(FRoot,DirectoryEdit.Text,Self); RefreshGame; LoadCatalogs
+  try EditGameplay(FRoot,DirectoryEdit.Text,Self); RefreshGame(False); LoadCatalogs
   except on E: Exception do ShowError(E.Message) end;
 end;
 procedure TLauncherWindow.HistoryClick(Sender:TObject);
@@ -406,7 +468,7 @@ begin
     end else begin
       if (I<0) or (I>=Length(FPresets)) then Exit;
       if Sender=LoadPresetButton then begin
-        EditGameplay(FRoot,DirectoryEdit.Text,Self,@FPresets[I]); RefreshGame; LoadCatalogs; Exit;
+        EditGameplay(FRoot,DirectoryEdit.Text,Self,@FPresets[I]); RefreshGame(False); LoadCatalogs; Exit;
       end;
       if MessageDlg('删除个人预设',FPresets[I].Title,mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
       DeletePersonal(FRoot,FPresets[I]);

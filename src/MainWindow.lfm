@@ -18,36 +18,10 @@ object LauncherWindow: TLauncherWindow
     Left = 16
     Top = 12
     Width = 688
-    Height = 106
+    Height = 68
     Anchors = [akTop, akLeft, akRight]
     Caption = '游戏目录'
     TabOrder = 0
-    object PackLabel: TLabel
-      Left = 12
-      Top = 52
-      Caption = '资源方案'
-      FocusControl = PackList
-    end
-    object PackList: TComboBox
-      Left = 94
-      Top = 46
-      Width = 358
-      Height = 28
-      Anchors = [akTop, akLeft, akRight]
-      Style = csDropDownList
-      OnChange = PackChanged
-      TabOrder = 3
-    end
-    object ConquestButton: TButton
-      Left = 462
-      Top = 46
-      Width = 100
-      Height = 28
-      Anchors = [akTop, akRight]
-      Caption = '征服目标分…'
-      OnClick = ConquestClick
-      TabOrder = 4
-    end
     object DirectoryEdit: TEdit
       Left = 12
       Top = 8
@@ -80,11 +54,12 @@ object LauncherWindow: TLauncherWindow
   end
   object Pages: TPageControl
     Left = 16
-    Top = 132
+    Top = 94
     Width = 688
-    Height = 284
+    Height = 322
     Anchors = [akTop, akLeft, akRight, akBottom]
     ActivePage = OverviewTab
+    OnChange = PageChanged
     TabOrder = 1
     object OverviewTab: TTabSheet
       Caption = '概览'
@@ -174,6 +149,121 @@ object LauncherWindow: TLauncherWindow
         ReadOnly = True
         WordWrap = True
         TabOrder = 1
+      end
+    end
+    object ResourcesTab: TTabSheet
+      Caption = '资源方案'
+      object FrostyGroup: TGroupBox
+        Align = alClient
+        BorderSpacing.Left = 10
+        BorderSpacing.Right = 10
+        BorderSpacing.Top = 8
+        BorderSpacing.Bottom = 8
+        Width = 660
+        Height = 165
+        Caption = 'Frosty 资源方案'
+        TabOrder = 0
+        object PackLabel: TLabel
+          Left = 14
+          Top = 12
+          Caption = '选择方案'
+          FocusControl = PackList
+        end
+        object PackList: TComboBox
+          Left = 110
+          Top = 7
+          Width = 418
+          Height = 28
+          Anchors = [akTop, akLeft, akRight]
+          Style = csDropDownList
+          OnChange = PackChanged
+          ShowHint = True
+          TabOrder = 0
+        end
+        object RefreshResourcesButton: TButton
+          Left = 540
+          Top = 6
+          Width = 102
+          Height = 28
+          Anchors = [akTop, akRight]
+          Caption = '刷新方案'
+          OnClick = RefreshResourcesClick
+          TabOrder = 1
+        end
+        object ResolvedPackLabel: TLabel
+          Left = 14
+          Top = 40
+          Caption = '实际方案'
+        end
+        object ResolvedPackText: TLabel
+          Left = 110
+          Top = 40
+          Width = 532
+          Height = 22
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          EllipsisPosition = epEndEllipsis
+          ShowAccelChar = False
+          ShowHint = True
+        end
+        object PackStatusLabel: TLabel
+          Left = 14
+          Top = 65
+          Caption = '校验状态'
+        end
+        object PackStatusText: TLabel
+          Left = 110
+          Top = 65
+          Width = 532
+          Height = 20
+          Anchors = [akTop, akLeft, akRight]
+          AutoSize = False
+          EllipsisPosition = epEndEllipsis
+          ShowAccelChar = False
+          ShowHint = True
+        end
+        object PackHelp: TLabel
+          Align = alBottom
+          BorderSpacing.Left = 14
+          BorderSpacing.Right = 14
+          BorderSpacing.Bottom = 4
+          Caption = '在 Frosty Mod Manager 中生成方案后，点击「刷新方案」即可选择。'
+        end
+      end
+      object ConquestGroup: TGroupBox
+        Align = alBottom
+        BorderSpacing.Left = 10
+        BorderSpacing.Right = 10
+        BorderSpacing.Bottom = 8
+        Width = 660
+        Height = 92
+        Caption = '征服目标分'
+        TabOrder = 1
+        object TargetLabel: TLabel
+          Left = 14
+          Top = 12
+          Caption = '已保存目标分'
+        end
+        object TargetText: TLabel
+          Left = 110
+          Top = 12
+          Caption = '未读取'
+        end
+        object ConquestButton: TButton
+          Left = 540
+          Top = 6
+          Width = 102
+          Height = 28
+          Anchors = [akTop, akRight]
+          Caption = '设置目标分…'
+          OnClick = ConquestClick
+          TabOrder = 0
+        end
+        object ConquestHelp: TLabel
+          Left = 14
+          Top = 41
+          Caption = '保存后，请在 Frosty Editor 中导出胜分模组，再用 Mod Manager 应用。'
+        end
       end
     end
     object NamesTab: TTabSheet

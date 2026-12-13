@@ -32,6 +32,7 @@ const
   Legacy='ED4123B7558D142145DBCC270542092101DE53EDE180B97A1043061709B53210';
   Release1='2AB0733C1CD80DF925E4E9094B2D5A80A375CF91099C0BD0C1DC442C24902BF5';
   Reissue1='BF8169A5F1089CAF86D4621BF98AB69CE00C6A0990D37E848933E2810CC41D6A';
+  Release43c9853='89526A1325A358E581E2DCAFE476E14245EDC52D8B64B3C8AEEE28827300C40C';
 
 function CryptAcquireContextW(out C:PtrUInt; Container,Provider:PWideChar; Typ,Flags:DWORD):BOOL; stdcall; external 'advapi32.dll';
 function CryptCreateHash(C:PtrUInt; Alg:DWORD; Key:PtrUInt; Flags:DWORD; out H:PtrUInt):BOOL; stdcall; external 'advapi32.dll';
@@ -171,7 +172,7 @@ begin
     Result.InternalName:=ExportIdentity(Data);
   except on E:EInvalidImage do begin Result.Description:=E.Message; Exit end end;
   if (Result.Hash=Legacy) or (Result.Hash=Release1) or (Result.Hash=Reissue1) or
-     (Result.Hash=BundledDigest) then begin
+     (Result.Hash=Release43c9853) or (Result.Hash=BundledDigest) then begin
     Result.Kind:=dkProxy;
     if Result.Hash=Legacy then Result.Description:='项目代理 v0.5.21'
     else if Result.Hash=BundledDigest then Result.Description:='本次构建的代理'

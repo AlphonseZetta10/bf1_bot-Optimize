@@ -1,5 +1,6 @@
 # Lazarus / Free Pascal
 /build/
+/proxy/dinput8.dll
 /src/BF1Native.res
 *.lps
 *.ppu

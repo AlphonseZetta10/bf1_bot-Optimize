@@ -65,6 +65,8 @@ GUI 和快捷启动共用原生启动逻辑。游戏进程创建后，启动器�
 
 ## 从源码构建
 
+### 原生启动器
+
 已验证 Lazarus 4.8、FPC 3.2.2、Windows x64。在 IDE 打开 [BF1Native.lpi](src/BF1Native.lpi)，或从仓库根目录执行：
 
 ```powershell
@@ -73,6 +75,25 @@ lazbuild --widgetset=win32 src/BF1Native.lpi
 ```
 
 `win32` 是 Windows 原生控件后端的名称。使用 x86_64 工具链即可生成 64 位 EXE。程序从可执行文件目录或工作目录向上查找 `VERSION` 和 [assets](assets)，也接受 `--root <资料根目录>`。分发时使用 `tools/Build-Release.ps1` 生成的 ZIP，解压后保留 EXE、`VERSION` 和 `assets` 的相对位置。启动器无需 Python 或浏览器运行时。
+
+### 编译代理 DLL（可选）
+
+单独构建启动器无需安装 GCC。若还要编译 `dinput8.dll`，可在 PowerShell 中运行以下命令安装 WinLibs x64（POSIX 线程、UCRT 运行库）。
+
+```powershell
+winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e --architecture x64
+```
+
+安装后重新打开 PowerShell，分别运行 `gcc --version`、`windres --version` 和 `objdump --version`，确认三个工具均可用。
+
+从仓库根目录运行以下命令。构建脚本会检查 DLL 的运行库依赖和 6 个导出函数。
+
+```powershell
+New-Item -ItemType Directory -Path .\build -Force | Out-Null
+.\proxy\build.ps1 -Gcc (Get-Command gcc.exe).Source -Out (Join-Path $PWD 'build\dinput8.dll')
+```
+
+[代理源码](proxy/) 来自上游 [v0.5.21](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/tree/v0.5.21/proxy)。本项目用 PowerShell 读取 [VERSION](VERSION) 和 Git 修订信息，编译 DLL 无需 Python。生成的 `build\dinput8.dll` 不会自动复制到游戏目录，也不包含在启动器 ZIP 中。
 
 ## 诊断
 

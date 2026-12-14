@@ -35,7 +35,7 @@ begin
     Documents.SaveAccount(EmailEdit.Text, PasswordEdit.Text, NameEdit.Text);
     ModalResult := mrOK;
   except
-    on E: Exception do MessageDlg('账号设置', E.Message, mtError, [mbOK], 0);
+    on E: Exception do MessageDlg('无法保存账号设置', E.Message, mtError, [mbOK], 0);
   end;
 end;
 
@@ -51,7 +51,7 @@ begin
     Form.Documents.ReadAccount(Email, PlayerName, HasPassword);
     Form.EmailEdit.Text := Email;
     Form.NameEdit.Text := PlayerName;
-    if HasPassword then Form.PasswordEdit.TextHint := '留空保留原密码';
+    if HasPassword then Form.PasswordEdit.TextHint := '留空则保留原密码';
     Result := Form.ShowModal = mrOK;
   finally
     Form.Documents.Free;

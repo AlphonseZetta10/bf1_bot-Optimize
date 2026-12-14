@@ -2,25 +2,13 @@ unit GameGuard;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Windows,SysUtils;
-const PendingName='.bf1bot_proxy_pending.json';
-function ExistsChecked(const Path:string):Boolean;
 function DirectoryKey(const Dir:string):string;
-function AcquireGameLock(const Dir:string; Recovery:Boolean=False):THandle;
+function AcquireGameLock(const Dir:string):THandle;
 procedure ReleaseGameLock(Guard:THandle);
-function HasPendingChange(const Dir:string):Boolean;
 function GameRunning(const Exe:UnicodeString; Strict:Boolean=False):Boolean;
 procedure CheckGameStopped(const Dir:string);
 implementation
 uses JwaTlHelp32;
-
-function ExistsChecked(const Path:string):Boolean;
-var E:DWORD;
-begin
-  Result:=GetFileAttributesW(PWideChar(UTF8Decode(Path)))<>INVALID_FILE_ATTRIBUTES;
-  if Result then Exit;
-  E:=GetLastError;
-  if (E<>ERROR_FILE_NOT_FOUND) and (E<>ERROR_PATH_NOT_FOUND) then RaiseLastOSError(E);
-end;
 
 function DirectoryKey(const Dir:string):string;
 var H:THandle; Info:BY_HANDLE_FILE_INFORMATION;
@@ -35,18 +23,13 @@ begin
   finally CloseHandle(H) end;
 end;
 
-function HasPendingChange(const Dir:string):Boolean;
-begin
-  Result:=(Dir<>'') and ExistsChecked(IncludeTrailingPathDelimiter(Dir)+PendingName);
-end;
-
 procedure ReleaseGameLock(Guard:THandle);
 begin
   ReleaseMutex(Guard);
   CloseHandle(Guard);
 end;
 
-function AcquireGameLock(const Dir:string; Recovery:Boolean):THandle;
+function AcquireGameLock(const Dir:string):THandle;
 var Key:UnicodeString;
 begin
   Key:='Global\BF1BotSrvLauncher.Dir.'+UTF8Decode(DirectoryKey(Dir));
@@ -54,12 +37,8 @@ begin
   if Result=0 then RaiseLastOSError;
   if not (WaitForSingleObject(Result,0) in [WAIT_OBJECT_0,WAIT_ABANDONED]) then begin
     CloseHandle(Result);
-    raise Exception.Create('另一窗口正在操作同一游戏目录，请稍后重试。');
+    raise Exception.Create('其他窗口正在使用此游戏目录，请稍后重试。');
   end;
-  try
-    if not Recovery and HasPendingChange(Dir) then
-      raise Exception.Create('代理操作未完成，请在「概览」中恢复后再继续。');
-  except ReleaseGameLock(Result); raise end;
 end;
 
 function QueryFullProcessImageNameW(Proc:THandle; Flags:DWORD; Name:PWideChar;
@@ -102,6 +81,6 @@ var Prefix:UnicodeString;
 begin
   Prefix:=UTF8Decode(IncludeTrailingPathDelimiter(ExpandFileName(Dir)));
   if GameRunning(Prefix+'BF1OFFLINE.exe',True) or GameRunning(Prefix+'bf1.exe',True) then
-    raise Exception.Create('请先退出该目录的游戏，然后刷新。');
+    raise Exception.Create('游戏正在运行，请退出游戏后重试。');
 end;
 end.

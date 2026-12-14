@@ -1,1005 +1,31 @@
 [
   {
-    "id": "map.maps.mode", "file": "map", "section": "maps", "key": "mode",
-    "type": "enum", "default": null, "label": "地图轮换模式",
-    "description": "为已有地图条目设置模式，保留地图名和重复次数。",
-    "choices": ["Conquest0","Breakthrough0","Rush0","Domination0","TeamDeathMatch0","Frontlines0","AirAssault0"]
-  },
-  {
-    "id": "tweaks.rules.upstream_only",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "upstream_only",
-    "type": "bool",
-    "default": false,
-    "description": "只加载原版 BF1BOT，不安装本补丁的钩子或调度设置。"
-  },
-  {
-    "id": "tweaks.rules.faction_weapons",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "faction_weapons",
+    "id": "map.maps.mode",
+    "file": "map",
+    "section": "maps",
+    "key": "mode",
     "type": "enum",
-    "default": "off",
-    "description": "宽松优先本阵营和共用武器，找不到时沿用原池；严格排除敌方和未收录武器。",
+    "default": null,
+    "label": "地图轮换模式",
+    "description": "将 MapList.txt 中所有有效地图改为同一模式，保留地图名称和重复次数。",
     "choices": [
-      "off",
-      "loose",
-      "strict"
-    ]
-  },
-  {
-    "id": "tweaks.rules.team1_faction",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "team1_faction",
-    "type": "enum",
-    "default": "entente",
-    "description": "按地图设置队伍 1，队伍 2 自动使用另一阵营。",
-    "choices": [
-      "entente",
-      "central"
-    ]
-  },
-  {
-    "id": "tweaks.rules.class_weight_assault",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "class_weight_assault",
-    "type": "int",
-    "default": 25,
-    "description": "按相对权重分配可用兵种。0 禁用，旧禁用开关优先。",
-    "min": 0,
-    "max": 100
-  },
-  {
-    "id": "tweaks.rules.class_weight_medic",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "class_weight_medic",
-    "type": "int",
-    "default": 25,
-    "description": "按相对权重分配可用兵种。0 禁用，旧禁用开关优先。",
-    "min": 0,
-    "max": 100
-  },
-  {
-    "id": "tweaks.rules.class_weight_support",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "class_weight_support",
-    "type": "int",
-    "default": 25,
-    "description": "按相对权重分配可用兵种。0 禁用，旧禁用开关优先。",
-    "min": 0,
-    "max": 100
-  },
-  {
-    "id": "tweaks.rules.class_weight_scout",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "class_weight_scout",
-    "type": "int",
-    "default": 25,
-    "description": "按相对权重分配可用兵种。0 禁用，旧禁用开关优先。",
-    "min": 0,
-    "max": 100
-  },
-  {
-    "id": "tweaks.rules.prefer_antitank_gadgets",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "prefer_antitank_gadgets",
-    "type": "bool",
-    "default": false,
-    "description": "突击兵优先选合法的反坦克装备，没有时保留原生选择。"
-  },
-  {
-    "id": "tweaks.rules.prefer_smoke_grenade",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "prefer_smoke_grenade",
-    "type": "int",
-    "default": 0,
-    "description": "每次步兵配装优先选择烟雾手雷的概率（%）。",
-    "min": 0,
-    "max": 100
-  },
-  {
-    "id": "tweaks.rules.player_damage_dealt_percent",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "player_damage_dealt_percent",
-    "type": "int",
-    "default": 100,
-    "description": "本地玩家造成的士兵伤害，相对于全局倍率。",
-    "min": 25,
-    "max": 300
-  },
-  {
-    "id": "tweaks.rules.player_damage_taken_percent",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "player_damage_taken_percent",
-    "type": "int",
-    "default": 100,
-    "description": "本地玩家承受的士兵伤害。50% 可承受约两倍伤害，不改最大生命值。",
-    "min": 25,
-    "max": 300
-  },
-  {
-    "id": "tweaks.rules.ai_damage_percent",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "ai_damage_percent",
-    "type": "int",
-    "default": 100,
-    "description": "人机对人机的伤害，相对于全局倍率。",
-    "min": 25,
-    "max": 300
-  },
-  {
-    "id": "tweaks.rules.shotgun_reaction_ms",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "shotgun_reaction_ms",
-    "type": "int",
-    "default": 0,
-    "description": "8 米内，手持霰弹枪的人机刚发现你时，至少等这段时间才开第一枪。0 恢复原版。",
-    "min": 0,
-    "max": 800
-  },
-  {
-    "id": "tweaks.rules.smoke_sight",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "smoke_sight",
-    "type": "bool",
-    "default": false,
-    "description": "视线穿过手雷烟雾时，人机近处会间歇盲射，超过 6 米会停火。"
-  },
-  {
-    "id": "tweaks.rules.prefer_ammo_crate",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "prefer_ammo_crate",
-    "type": "bool",
-    "default": false,
-    "description": "支援兵在可用装备中优先选弹药箱，并沿用原生缺弹检测及投放冷却。"
-  },
-  {
-    "id": "tweaks.rules.random_bot_names",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "random_bot_names",
-    "type": "bool",
-    "default": false,
-    "description": "为新建人机分配随机呼号。同一次游戏中，每个名册位置的名字固定。"
-  },
-  {
-    "id": "tweaks.rules.ban_assault",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "ban_assault",
-    "type": "bool",
-    "default": false,
-    "description": "普通 AI 步兵重新部署时禁用突击兵，至少保留一个兵种。"
-  },
-  {
-    "id": "tweaks.rules.ban_medic",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "ban_medic",
-    "type": "bool",
-    "default": false,
-    "description": "普通 AI 步兵重新部署时禁用医疗兵，至少保留一个兵种。"
-  },
-  {
-    "id": "tweaks.rules.ban_support",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "ban_support",
-    "type": "bool",
-    "default": false,
-    "description": "普通 AI 步兵重新部署时禁用支援兵，至少保留一个兵种。"
-  },
-  {
-    "id": "tweaks.rules.ban_scout",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "ban_scout",
-    "type": "bool",
-    "default": false,
-    "description": "普通 AI 步兵重新部署时禁用侦察兵，至少保留一个兵种。"
-  },
-  {
-    "id": "tweaks.rules.banned_weapons",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "banned_weapons",
-    "type": "weapon_ids",
-    "default": "",
-    "description": "输入主、副武器的型号目录名或变体资源名，用英文逗号分隔。例如 RemingtonM10, ColtM1911。最多 256 项。",
-    "catalog": {
-      "U_RemingtonM10_Wep_Slug": "Model 10-A（霰弹块）",
-      "U_RemingtonM10_Wep_Choke": "Model 10-A（猎人）",
-      "U_RemingtonM10": "Model 10-A（原厂）",
-      "U_Winchester1897_Wep_Sweeper": "M97 战壕枪（扫荡）",
-      "U_Winchester1897_Wep_LowRecoil": "M97 战壕枪（Back-Bored）",
-      "U_Winchester1897_Wep_Choke": "M97 战壕枪（猎人）",
-      "U_MP18_Wep_Trench": "MP 18（壕沟战）",
-      "U_MP18_Wep_Burst": "MP 18（实验）",
-      "U_MP18_Wep_Accuracy": "MP 18（瞄准镜）",
-      "U_BerettaM1918_Wep_Trench": "M1918 自动衝锋枪（壕沟战）",
-      "U_BerettaM1918_Wep_Stability": "M1918 自动衝锋枪（衝锋）",
-      "U_BerettaM1918": "M1918 自动衝锋枪（原厂）",
-      "U_BrowningA5_Wep_LowRecoil": "12g 自动霰弹枪（Back-Bored）",
-      "U_BrowningA5_Wep_Choke": "12g 自动霰弹枪（猎人）",
-      "U_BrowningA5_Wep_ExtensionTube": "12g 自动霰弹枪（加长）",
-      "U_Hellriegel1915": "Hellriegel 1915（原厂）",
-      "U_Hellriegel1915_Wep_Accuracy": "Hellriegel 1915（防御）",
-      "U_Winchester1897_Wep_Preorder": "地狱战士战壕霰弹枪",
-      "U_SjogrenShotgun": "Sjögren Inertial（原厂）",
-      "U_SjogrenShotgun_Wep_Slug": "Sjögren Inertial（霰弹块）",
-      "U_Ribeyrolles": "利贝罗勒 1918（原厂）",
-      "U_Ribeyrolles_Wep_Optical": "Ribeyrolles 1918（瞄准镜）",
-      "U_RemingtonModel1900": "Model 1900（原厂）",
-      "U_RemingtonModel1900_Wep_Slug": "Model 1900（霰弹块）",
-      "U_MaximSMG": "SMG 08/18（原厂）",
-      "U_MaximSMG_Wep_Accuracy": "SMG 08/18（瞄准镜）",
-      "U_SteyrM1912_P16": "M1912/P.16（衝锋）",
-      "U_SteyrM1912_P16_Wep_Burst": "Maschinenpistole M1912/P.16（实验）",
-      "U_Mauser1917Trench": "M1917 战壕卡宾枪",
-      "U_Mauser1917Trench_Wep_Scope": "M1917 卡宾枪（巡逻）",
-      "U_ChauchatSMG": "RSC 衝锋枪（原厂）",
-      "U_ChauchatSMG_Wep_Optical": "RSC 衝锋枪（瞄准镜）",
-      "U_M1919Thompson": "M1919 汤姆逊冲锋枪",
-      "U_M1919Thompson_Wep_Trench": "Annihilator（壕沟）",
-      "U_M1919Thompson_Wep_Stability": "Annihilator（衝锋）",
-      "U_GasserM1870": "加塞 M1870",
-      "U_LancasterHowdah": "Howdah 手枪",
-      "U_Hammerless": "1903 Hammerless",
-      "U_CeiRigottiM1895_Wep_Trench": "Cei-Rigotti（壕沟战）",
-      "U_CeiRigottiM1895_Wep_Range": "Cei-Rigotti（瞄准镜）",
-      "U_CeiRigottiM1895": "Cei-Rigotti（原厂）",
-      "U_MauserSL1916_Wep_Scope": "Selbstlader M1916（神射手）",
-      "U_MauserSL1916_Wep_Range": "Selbstlader M1916（瞄准镜）",
-      "U_MauserSL1916": "Selbstlader M1916（原厂）",
-      "U_WinchesterM1907_Wep_Trench": "M1907 半自动步枪（壕沟战）",
-      "U_WinchesterM1907_Wep_Auto": "M1907 半自动步枪（扫荡）",
-      "U_WinchesterM1907": "M1907 半自动步枪（原厂）",
-      "U_Mondragon_Wep_Range": "蒙德拉贡步枪（瞄准镜）",
-      "U_Mondragon_Wep_Stability": "蒙德拉贡步枪（衝锋）",
-      "U_Mondragon_Wep_Bipod": "蒙德拉贡步枪（狙击手）",
-      "U_RemingtonModel8": "自动装填步枪 8.35（原厂）",
-      "U_RemingtonModel8_Wep_Scope": "自动装填步枪 8.35（神射手）",
-      "U_RemingtonModel8_Wep_ExtendedMag": "自动装填步枪 8.25（加长）",
-      "U_Luger1906": "Selbstlader 1906（原厂）",
-      "U_Luger1906_Wep_Scope": "Selbstlader 1906（狙击手）",
-      "U_RSC1917_Wep_Range": "RSC 1917（瞄准镜）",
-      "U_RSC1917": "RSC 1917（原厂）",
-      "U_FedorovAvtomat_Wep_Trench": "费德洛夫自动步枪（壕沟战）",
-      "U_FedorovAvtomat_Wep_Range": "费德洛夫自动步枪（瞄准镜）",
-      "U_GeneralLiuRifle": "刘将军步枪（原厂）",
-      "U_GeneralLiuRifle_Wep_Stability": "刘将军步枪（衝锋）",
-      "U_FarquharHill_Wep_Range": "Farquhar-Hill 步枪（瞄准镜）",
-      "U_FarquharHill_Wep_Stability": "Farquhar-Hill 步枪（衝锋）",
-      "U_BSAHowellM1916": "Howell 自动步枪（原厂）",
-      "U_BSAHowellM1916_Wep_Scope": "Howell 自动步枪（狙击手）",
-      "U_FedorovDegtyarev": "费德洛夫 Degtyarev",
-      "U_WebFosAutoRev_455Webley": "自动左轮手枪",
-      "U_MauserC96": "C96",
-      "U_Mauser1914": "Taschenpistole M1914",
-      "U_LewisMG_Wep_Suppression": "路易士机枪（压制）",
-      "U_LewisMG_Wep_Range": "路易士机枪（瞄准镜）",
-      "U_LewisMG": "路易士机枪（轻量化）",
-      "U_HotchkissM1909_Wep_Stability": "M1909 贝内特·梅西耶机枪（衝锋）",
-      "U_HotchkissM1909_Wep_Range": "M1909 贝内特·梅西耶机枪（瞄准镜）",
-      "U_HotchkissM1909_Wep_Bipod": "M1909 贝内特·梅西耶机枪（望远瞄具）",
-      "U_MadsenMG_Wep_Trench": "麦德森机枪（壕沟战）",
-      "U_MadsenMG_Wep_Stability": "麦德森机枪（衝锋）",
-      "U_MadsenMG": "麦德森机枪（轻量化）",
-      "U_Bergmann1915MG_Wep_Suppression": "MG15 n.A.（压制）",
-      "U_Bergmann1915MG_Wep_Stability": "MG15 n.A.（衝锋）",
-      "U_Bergmann1915MG": "MG15 n.A.（轻量化）",
-      "U_BARM1918_Wep_Trench": "M1918 白朗宁自动步枪（壕沟战）",
-      "U_BARM1918_Wep_Stability": "M1918 白朗宁自动步枪（衝锋）",
-      "U_BARM1918_Wep_Bipod": "M1918 白朗宁自动步枪（望远瞄具）",
-      "U_HuotAutoRifle": "Huot 自动步枪（轻量化）",
-      "U_HuotAutoRifle_Wep_Range": "Huot 自动步枪（瞄准镜）",
-      "U_Chauchat": "绍沙轻机枪（轻量化）",
-      "U_Chauchat_Wep_Bipod": "绍沙轻机枪（望远瞄具）",
-      "U_ParabellumLMG": "Parabellum MG14/17（轻量化）",
-      "U_ParabellumLMG_Wep_Suppression": "Parabellum MG14/17（压制）",
-      "U_PerinoM1908": "Perino Model 1908（轻量化）",
-      "U_PerinoM1908_Wep_Defensive": "Perino Model 1908（防御）",
-      "U_BrowningM1917": "M1917 机枪（轻量化）",
-      "U_BrowningM1917_Wep_Suppression": "M1917 机枪（望远瞄具）",
-      "U_MG0818": "轻机枪 08/18（轻量化）",
-      "U_MG0818_Wep_Defensive": "轻机枪 08/18（压制）",
-      "U_WinchesterBurton_Wep_Trench": "波顿 LMR（战壕）",
-      "U_WinchesterBurton_Wep_Optical": "波顿 LMR（瞄准镜）",
-      "U_SteyrM1912": "Repetierpistole M1912",
-      "U_Bulldog": "斗牛犬左轮手枪",
-      "U_BerettaM1915": "Modello 1915",
-      "U_WinchesterM1895_Wep_Trench": "Russian 1895（壕沟战）",
-      "U_WinchesterM1895_Wep_Long": "Russian 1895（狙击手）",
-      "U_WinchesterM1895": "Russian 1895（步兵）",
-      "U_Gewehr98_Wep_Scope": "Gewehr 98（神射手）",
-      "U_Gewehr98_Wep_LongRange": "Gewehr 98（狙击手）",
-      "U_Gewehr98": "Gewehr 98（步兵）",
-      "U_LeeEnfieldSMLE_Wep_Scope": "SMLE MKIII（神射手）",
-      "U_LeeEnfieldSMLE_Wep_Med": "SMLE MKIII（卡宾枪）",
-      "U_LeeEnfieldSMLE": "SMLE MKIII（步兵）",
-      "U_SteyrManM1895_Wep_Scope": "Gewehr M.95（神射手）",
-      "U_SteyrManM1895_Wep_Med": "Gewehr M.95（卡宾枪）",
-      "U_SteyrManM1895": "Gewehr M.95（步兵）",
-      "U_SpringfieldM1903_Wep_Scope": "M1903（神射手）",
-      "U_SpringfieldM1903_Wep_LongRange": "M1903（狙击手）",
-      "U_SpringfieldM1903_Wep_Pedersen": "M1903（实验）",
-      "U_MartiniHenry": "马提尼·亨利步枪（步兵）",
-      "U_MartiniHenry_Wep_LongRange": "马提尼·亨利步枪（狙击手）",
-      "U_LeeEnfieldSMLE_Wep_Preorder": "阿拉伯的劳伦斯的 SMLE",
-      "U_Lebel1886_Wep_LongRange": "勒贝尔 M1886（狙击手）",
-      "U_Lebel1886": "勒贝尔 M1886（步兵）",
-      "U_MosinNagant1891": "莫辛-纳甘 M91（步兵）",
-      "U_MosinNagant1891_Wep_Scope": "莫辛-纳甘 M91（神射手）",
-      "U_VetterliVitaliM1870": "Vetterli-Vitali M1870/87（步兵）",
-      "U_VetterliVitaliM1870_Wep_Med": "Vetterli-Vitali M1870/87（卡宾枪）",
-      "U_Type38Arisaka": "三八式步枪（步兵）",
-      "U_Type38Arisaka_Wep_Scope": "三八式步枪（巡逻）",
-      "U_CarcanoCarbine": "卡尔卡诺 M91 卡宾枪",
-      "U_CarcanoCarbine_Wep_Scope": "卡尔卡诺 M91 卡宾枪（巡逻）",
-      "U_RossMkIII": "罗斯 MKIII（步兵）",
-      "U_RossMkIII_Wep_Scope": "罗斯 MKIII（神射手）",
-      "U_Enfield1917": "M1917 Enfield（步兵）",
-      "U_Enfield1917_Wep_LongRange": "M1917 Enfield（消音器）",
-      "U_MosinNagantM38": "莫辛-纳甘 M38 卡宾枪",
-      "U_MarsAutoPistol": "Mars 自动手枪",
-      "U_Bodeo1889": "Bodeo 1889",
-      "U_FrommerStop": "费罗梅尔停止手枪",
-      "U_M1911": "M1911",
-      "U_LugerP08": "P08 手枪",
-      "U_FN1903": "Mle 1903",
-      "U_BorchardtC93": "C93",
-      "U_SmithWesson": "3 号左轮手枪",
-      "U_Kolibri": "Kolibri",
-      "U_NagantM1895": "纳甘左轮手枪",
-      "U_Obrez": "Obrez 手枪",
-      "U_Webley_Mk6": "Mk VI 左轮手枪",
-      "U_M1911_Preorder_Hellfighter": "地狱战士 M1911",
-      "U_LugerP08_Wep_Preorder": "红男爵的 P08",
-      "U_M1911_Suppressed": "M1911（消音器）",
-      "U_SingleActionArmy": "维和左轮 Peacekeeper"
+      "Conquest0",
+      "Breakthrough0",
+      "Rush0",
+      "Domination0",
+      "TeamDeathMatch0",
+      "Frontlines0",
+      "AirAssault0"
+    ],
+    "choiceLabels": {
+      "Conquest0": "征服",
+      "Breakthrough0": "突破",
+      "Rush0": "突袭",
+      "Domination0": "据点争夺",
+      "TeamDeathMatch0": "团队死斗",
+      "Frontlines0": "前线",
+      "AirAssault0": "空中突袭"
     }
-  },
-  {
-    "id": "tweaks.rules.banned_gadgets",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "banned_gadgets",
-    "type": "gadget_ids",
-    "default": "",
-    "description": "逐项禁用普通 AI 步兵携带的道具：填型号目录名或变体资源名，用英文逗号分隔。例如 FlareGun, Mortar。最多 64 项。",
-    "catalog": {
-      "U_Dynamite": "炸药",
-      "U_ATGrenade": "反坦克手榴弹",
-      "U_ATMine": "反坦克地雷",
-      "U_BreechGun": "反坦克火箭砲",
-      "U_BreechGun_Flak": "防空火箭砲",
-      "U_Syringe": "医疗用针筒",
-      "U_MedicBag": "医护箱",
-      "U_Bandages": "绷带包",
-      "_RGL_Frag": "步枪手榴弹（破片）",
-      "_RGL_Smoke": "步枪手榴弹（烟雾）",
-      "_RGL_HE": "步枪手榴弹（高爆）",
-      "U_AmmoCrate": "弹药箱",
-      "U_AmmoPouch": "弹药包",
-      "U_Mortar": "迫击砲（空爆）",
-      "U_Mortar_HE": "迫击砲（高爆）",
-      "U_Wrench": "维修工具",
-      "U_LimpetMine": "磁吸地雷",
-      "U_Crossbow": "十字弓发射器（破片）",
-      "U_Crossbow_HE": "十字弓发射器（高爆）",
-      "U_FlareGun": "信号枪（侦察）",
-      "U_FlareGun_Flash": "信号枪（闪光）",
-      "U_TrPeriscope": "战壕潜望镜",
-      "U_Shield": "狙击手护盾",
-      "U_HelmetDecoy": "狙击手诱饵",
-      "U_TripWireBomb": "绊索炸弹（高爆）",
-      "U_TripWireGas": "绊索炸弹（毒气）",
-      "U_TripWireBurn": "绊索炸弹（燃烧）",
-      "_KBullet": "K 弹",
-      "U_FragGrenade": "棒式手榴弹",
-      "U_GermanStick": "破片手榴弹",
-      "U_GasGrenade": "毒气手榴弹",
-      "U_ImpactGrenade": "衝击手榴弹",
-      "U_Incendiary": "燃烧手榴弹",
-      "U_MiniGrenade": "小型手榴弹",
-      "U_SmokeGrenade": "烟雾手榴弹",
-      "U_Grenade_AT": "轻型反坦克手榴弹",
-      "U_ImprovisedGrenade": "土制手榴弹",
-      "U_RussianBox": "俄罗斯标准手榴弹"
-    }
-  },
-  {
-    "id": "tweaks.rules.soldier_damage_percent",
-    "file": "tweaks",
-    "section": "rules",
-    "key": "soldier_damage_percent",
-    "type": "int",
-    "default": 100,
-    "description": "玩家和 AI 士兵受到的正伤害，100% 为原版，200% 为双倍。原生防护和友伤规则继续生效。",
-    "min": 50,
-    "max": 200
-  },
-  {
-    "id": "tweaks.respawn.enabled",
-    "file": "tweaks",
-    "section": "respawn",
-    "key": "enabled",
-    "type": "bool",
-    "default": false,
-    "description": "部署配置后，从配置台或「启动离线游戏.bat」重新启动游戏。",
-    "label": "自定义整局重生时间"
-  },
-  {
-    "id": "tweaks.respawn.seconds",
-    "file": "tweaks",
-    "section": "respawn",
-    "key": "seconds",
-    "type": "float",
-    "default": 15,
-    "description": "按 15 秒基础时间换算，可填小数。模式自身的基础时间会影响实际等待，选点和部署也需要时间。",
-    "min": 0,
-    "max": 86400,
-    "label": "重生等待（秒，按 15 秒基准）"
-  },
-  {
-    "id": "tweaks.respawn.apply_to_bots",
-    "file": "tweaks",
-    "section": "respawn",
-    "key": "apply_to_bots",
-    "type": "bool",
-    "default": true,
-    "description": "关闭后保留填写的秒数，玩家与人机均沿用模式原有的基础等待。人机额外等待可单独设置。",
-    "label": "允许同时修改人机重生时间"
-  },
-  {
-    "id": "tweaks.respawn.bot_extra_seconds",
-    "file": "tweaks",
-    "section": "respawn",
-    "key": "bot_extra_seconds",
-    "type": "int",
-    "default": 0,
-    "description": "已阵亡的人机获准部署后，再等待这些秒数。0 表示立即交还原生部署流程。此项可单独启用。",
-    "min": 0,
-    "max": 86400,
-    "label": "仅人机额外等待（秒）"
-  },
-  {
-    "id": "tweaks.vehicle_claims.heavy_tank",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "heavy_tank",
-    "type": "int",
-    "default": 50,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "重型坦克（A7V）",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.landship",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "landship",
-    "type": "int",
-    "default": 50,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "陆行舰（Mark V）",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.light_tank",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "light_tank",
-    "type": "int",
-    "default": 50,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "轻型坦克（FT-17）",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.assault_tank",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "assault_tank",
-    "type": "int",
-    "default": 50,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "突击坦克（圣沙蒙）",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.artillery_truck",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "artillery_truck",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "火炮卡车",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.assault_truck",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "assault_truck",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "突击卡车",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.armored_car",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "armored_car",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "装甲车",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.motorcycle",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "motorcycle",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "摩托车",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.ground_transport",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "ground_transport",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "其他地面运输载具",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.horse",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "horse",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "战马",
-    "group": "地面载具与战马"
-  },
-  {
-    "id": "tweaks.vehicle_claims.fighter",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "fighter",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "战斗机",
-    "group": "飞机与飞艇"
-  },
-  {
-    "id": "tweaks.vehicle_claims.attack_plane",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "attack_plane",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "攻击机",
-    "group": "飞机与飞艇"
-  },
-  {
-    "id": "tweaks.vehicle_claims.bomber",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "bomber",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "轰炸机",
-    "group": "飞机与飞艇"
-  },
-  {
-    "id": "tweaks.vehicle_claims.heavy_bomber",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "heavy_bomber",
-    "type": "int",
-    "default": 100,
-    "description": "原版人机的常规部署不选择重型轰炸机。此比例只在已有驾驶请求经过本补丁时生效。",
-    "min": 0,
-    "max": 100,
-    "label": "重型轰炸机",
-    "group": "飞机与飞艇"
-  },
-  {
-    "id": "tweaks.vehicle_claims.coastal_airship",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "coastal_airship",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "沿岸飞艇",
-    "group": "飞机与飞艇"
-  },
-  {
-    "id": "tweaks.vehicle_claims.torpedo_boat",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "torpedo_boat",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "鱼雷艇",
-    "group": "舰艇与战争巨兽"
-  },
-  {
-    "id": "tweaks.vehicle_claims.landing_craft",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "landing_craft",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "登陆艇",
-    "group": "舰艇与战争巨兽"
-  },
-  {
-    "id": "tweaks.vehicle_claims.destroyer",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "destroyer",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "驱逐舰",
-    "group": "舰艇与战争巨兽"
-  },
-  {
-    "id": "tweaks.vehicle_claims.behemoth",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "behemoth",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "战争巨兽",
-    "group": "舰艇与战争巨兽"
-  },
-  {
-    "id": "tweaks.vehicle_claims.stationary_mg",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "stationary_mg",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "固定机枪",
-    "group": "固定武器"
-  },
-  {
-    "id": "tweaks.vehicle_claims.stationary_aa",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "stationary_aa",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "固定防空炮",
-    "group": "固定武器"
-  },
-  {
-    "id": "tweaks.vehicle_claims.stationary_gun",
-    "file": "tweaks",
-    "section": "vehicle_claims",
-    "key": "stationary_gun",
-    "type": "int",
-    "default": 100,
-    "description": "",
-    "min": 0,
-    "max": 100,
-    "label": "野战炮与攻城炮",
-    "group": "固定武器"
-  },
-  {
-    "id": "tweaks.aircraft.fixed_aa_pause_ticks",
-    "file": "tweaks",
-    "section": "aircraft",
-    "key": "fixed_aa_pause_ticks",
-    "type": "int",
-    "default": 24,
-    "description": "定点防空炮对空射击时，每 32 个模拟 tick 里停火的 tick 数（各炮位按人机编号错开）。0 为原版节奏，数值越大防空炮越弱；24 相当于削减约 75% 的持续火力。",
-    "min": 0,
-    "max": 31
-  },
-  {
-    "id": "tweaks.performance.prefer_vcache_or_pcores",
-    "file": "tweaks",
-    "section": "performance",
-    "key": "prefer_vcache_or_pcores",
-    "type": "enum",
-    "default": "auto",
-    "description": "自动/软优选：在大小核或非对称三级缓存 CPU 上使用 Windows CPU Sets，保留硬亲和性；同构 CPU 或接口不可用时沿用系统调度。强制会限制可用核心。",
-    "choices": [
-      "auto",
-      "soft",
-      "force",
-      "all",
-      "off"
-    ]
-  },
-  {
-    "id": "tweaks.performance.high_precision_timer",
-    "file": "tweaks",
-    "section": "performance",
-    "key": "high_precision_timer",
-    "type": "bool",
-    "default": true,
-    "description": "请求 1 毫秒计时精度，可能增加耗电；不改变游戏更新频率。"
-  },
-  {
-    "id": "tweaks.performance.spread_infantry_path_work",
-    "file": "tweaks",
-    "section": "performance",
-    "key": "spread_infantry_path_work",
-    "type": "bool",
-    "default": true,
-    "description": "多名步兵同时寻路时，分几次更新完成较长路线。关闭后每次搜索使用原版时间片，CPU 瞬时占用更高。"
-  },
-  {
-    "id": "tweaks.performance.boost_priority",
-    "file": "tweaks",
-    "section": "performance",
-    "key": "boost_priority",
-    "type": "int",
-    "default": 0,
-    "description": "进程优先级：0 不提升（默认），1 高于正常，2 高。CPU 被其他程序抢占时可提升。",
-    "min": 0,
-    "max": 2
-  },
-  {
-    "id": "tweaks.performance.disable_power_throttling",
-    "file": "tweaks",
-    "section": "performance",
-    "key": "disable_power_throttling",
-    "type": "bool",
-    "default": true,
-    "description": "关闭 Windows 的进程节能节流（EcoQoS），避免游戏被系统降频压速。"
-  },
-  {
-    "id": "tweaks.elite_kits.enabled",
-    "file": "tweaks",
-    "section": "elite_kits",
-    "key": "enabled",
-    "type": "bool",
-    "default": false,
-    "description": "启用配套 .fbmod 后，服务器在 AI 出生时发放所选精英兵的装备。"
-  },
-  {
-    "id": "tweaks.elite_kits.player_enabled",
-    "file": "tweaks",
-    "section": "elite_kits",
-    "key": "player_enabled",
-    "type": "bool",
-    "default": false,
-    "description": "在部署地图底部的职业栏选择精英兵，例如「战壕奇兵」，并使用该职业的整套装备。"
-  },
-  {
-    "id": "tweaks.elite_kits.max_per_team",
-    "file": "tweaks",
-    "section": "elite_kits",
-    "key": "max_per_team",
-    "type": "int",
-    "default": 1,
-    "description": "各队独立计数。0 表示不部署。",
-    "min": 0,
-    "max": 256
-  },
-  {
-    "id": "tweaks.elite_kits.respawn_cooldown_s",
-    "file": "tweaks",
-    "section": "elite_kits",
-    "key": "respawn_cooldown_s",
-    "type": "int",
-    "default": 120,
-    "description": "原持有人重新配装或离开名单后，名额冷却的秒数。0 表示不冷却。",
-    "min": 0,
-    "max": 4294967295
-  },
-  {
-    "id": "tweaks.elite_kits.classes",
-    "file": "tweaks",
-    "section": "elite_kits",
-    "key": "classes",
-    "type": "elite_classes",
-    "default": "Sentry,Flamethrower",
-    "description": "仅从勾选的职业中选择。全不选时不部署。",
-    "choices": {
-      "Sentry": "哨兵",
-      "Flamethrower": "喷火兵",
-      "AntiTank": "坦克猎手",
-      "Raider": "战壕奇兵",
-      "Runner": "Runner"
-    }
-  },
-  {
-    "id": "tweaks.operations.defender_reinforcements",
-    "file": "tweaks",
-    "section": "operations",
-    "key": "defender_reinforcements",
-    "type": "bool",
-    "default": true,
-    "description": "行动模式：在保留驻守的前提下，增援受压的友方据点。"
-  },
-  {
-    "id": "spot.bf1bot.enable_auto_spot",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "enable_auto_spot",
-    "type": "bool",
-    "default": true,
-    "description": "启用主动标记。文件缺少此键时代理默认关闭。"
-  },
-  {
-    "id": "spot.bf1bot.spot_infantry_range_m",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_infantry_range_m",
-    "type": "int",
-    "default": 175,
-    "description": "步兵标记距离（米）",
-    "min": 30,
-    "max": 350
-  },
-  {
-    "id": "spot.bf1bot.spot_vehicle_range_m",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_vehicle_range_m",
-    "type": "int",
-    "default": 425,
-    "description": "载具标记距离（米）",
-    "min": 50,
-    "max": 800
-  },
-  {
-    "id": "spot.bf1bot.spot_aa_range_m",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_aa_range_m",
-    "type": "int",
-    "default": 500,
-    "description": "防空炮标记距离（米）",
-    "min": 50,
-    "max": 1000
-  },
-  {
-    "id": "spot.bf1bot.spot_bot_cooldown_ms",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_bot_cooldown_ms",
-    "type": "int",
-    "default": 6000,
-    "description": "同一人机的标记冷却（毫秒）",
-    "min": 1000,
-    "max": 30000
-  },
-  {
-    "id": "spot.bf1bot.spot_target_cooldown_ms",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_target_cooldown_ms",
-    "type": "int",
-    "default": 7500,
-    "description": "同一目标的标记冷却（毫秒）",
-    "min": 1000,
-    "max": 30000
-  },
-  {
-    "id": "spot.bf1bot.spot_max_per_sec",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_max_per_sec",
-    "type": "int",
-    "default": 6,
-    "description": "全局每秒最多调用原生标记的次数（0 = 关闭该限流）",
-    "min": 0,
-    "max": 240
-  },
-  {
-    "id": "spot.bf1bot.spot_min_interval_ms",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_min_interval_ms",
-    "type": "int",
-    "default": 150,
-    "description": "两次原生标记调用之间的最小间隔（毫秒，0 = 关闭）",
-    "min": 0,
-    "max": 5000
-  },
-  {
-    "id": "spot.bf1bot.spot_fail_cooldown_ms",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_fail_cooldown_ms",
-    "type": "int",
-    "default": 2500,
-    "description": "原生标记被引擎拒绝后的冷却（毫秒，0 = 关闭）",
-    "min": 0,
-    "max": 30000
-  },
-  {
-    "id": "spot.bf1bot.spot_mounted_interval_ms",
-    "file": "spot",
-    "section": "bf1bot",
-    "key": "spot_mounted_interval_ms",
-    "type": "int",
-    "default": 250,
-    "description": "乘员射线标记两轮之间的最小间隔（毫秒，0 = 关闭）",
-    "min": 0,
-    "max": 5000
   },
   {
     "id": "game.Operations.InitialTickets",
@@ -1008,10 +34,11 @@
     "key": "InitialTickets",
     "type": "int",
     "default": -1,
-    "description": "行动模式每批次兵力的初始票数（1–65535）。-1 使用原版数值。",
+    "description": "每个营的初始兵力（1–65535）。输入 -1 使用原版数值。",
     "min": 1,
     "max": 65535,
-    "stock": -1
+    "stock": -1,
+    "label": "初始兵力"
   },
   {
     "id": "game.Operations.Battalion2Tickets",
@@ -1020,10 +47,11 @@
     "key": "Battalion2Tickets",
     "type": "int",
     "default": -1,
-    "description": "第二批次兵力的票数（1–65535）。-1 使用原版数值。",
+    "description": "第二营的初始兵力（1–65535）。输入 -1 使用原版数值。",
     "min": 1,
     "max": 65535,
-    "stock": -1
+    "stock": -1,
+    "label": "第二营兵力"
   },
   {
     "id": "game.Operations.Battalion3Tickets",
@@ -1032,10 +60,11 @@
     "key": "Battalion3Tickets",
     "type": "int",
     "default": -1,
-    "description": "第三批次兵力的票数（1–65535）。-1 使用原版数值。",
+    "description": "第三营的初始兵力（1–65535）。输入 -1 使用原版数值。",
     "min": 1,
     "max": 65535,
-    "stock": -1
+    "stock": -1,
+    "label": "第三营兵力"
   },
   {
     "id": "game.Operations.Battalion4Tickets",
@@ -1044,10 +73,11 @@
     "key": "Battalion4Tickets",
     "type": "int",
     "default": -1,
-    "description": "第四批次兵力的票数（1–65535）。-1 使用原版数值。",
+    "description": "第四营的初始兵力（1–65535）。输入 -1 使用原版数值。",
     "min": 1,
     "max": 65535,
-    "stock": -1
+    "stock": -1,
+    "label": "第四营兵力"
   },
   {
     "id": "game.Operations.SectorMinimumTickets",
@@ -1056,10 +86,11 @@
     "key": "SectorMinimumTickets",
     "type": "int",
     "default": -1,
-    "description": "进攻方进入新区域时补足到的最少票数（0–65535）。-1 使用原版数值。",
+    "description": "进攻方进入新区域时，兵力不足则补至该数值（0–65535）。输入 -1 使用原版数值。",
     "min": 0,
     "max": 65535,
-    "stock": -1
+    "stock": -1,
+    "label": "新区域最低兵力"
   },
   {
     "id": "game.Operations.RetreatKillTickets",
@@ -1068,10 +99,11 @@
     "key": "RetreatKillTickets",
     "type": "int",
     "default": -1,
-    "description": "击毙一名尚未撤走的防守方返还的票数（0–65535）。-1 使用原版数值。",
+    "description": "防守方撤退时，每击杀一名尚未撤离的防守方玩家，进攻方恢复的兵力（0–65535）。输入 -1 使用原版数值。",
     "min": 0,
     "max": 65535,
-    "stock": -1
+    "stock": -1,
+    "label": "撤退阶段返还兵力"
   },
   {
     "id": "game.Bots.AimErrorPercent",
@@ -1080,9 +112,10 @@
     "key": "AimErrorPercent",
     "type": "int",
     "default": null,
-    "description": "0 稳准 / 100 原版 / 400 描边",
+    "description": "取值范围为 0–400。100 为原版误差，数值越大，人机瞄准偏差越大。",
     "min": 0,
-    "max": 400
+    "max": 400,
+    "label": "瞄准误差（%）"
   },
   {
     "id": "game.Bots.MaxVehicleCrewPerTeam",
@@ -1091,9 +124,10 @@
     "key": "MaxVehicleCrewPerTeam",
     "type": "int",
     "default": null,
-    "description": "每队载具乘员上限",
+    "description": "每队可乘坐载具的人机数量上限（0–255）。",
     "min": 0,
-    "max": 255
+    "max": 255,
+    "label": "每队载具乘员上限"
   },
   {
     "id": "game.Player.UnlockAll",
@@ -1102,7 +136,8 @@
     "key": "UnlockAll",
     "type": "bool",
     "default": null,
-    "description": "解锁玩家装备"
+    "description": "允许玩家使用全部装备。",
+    "label": "解锁全部装备"
   },
   {
     "id": "game.Bots.Count",
@@ -1111,9 +146,10 @@
     "key": "Count",
     "type": "int",
     "default": null,
-    "description": "写入 [Bots] Count 的初始人机数量。null 保留文件现有值。",
+    "description": "设置对局开始时的人机数量（0–255）。",
     "min": 0,
-    "max": 255
+    "max": 255,
+    "label": "初始人机数量"
   },
   {
     "id": "game.Bots.Combat",
@@ -1122,7 +158,8 @@
     "key": "Combat",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机参与战斗。",
+    "label": "参与战斗"
   },
   {
     "id": "game.Bots.Grenades",
@@ -1131,7 +168,8 @@
     "key": "Grenades",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机使用手榴弹。",
+    "label": "使用手榴弹"
   },
   {
     "id": "game.Bots.Mortars",
@@ -1140,7 +178,8 @@
     "key": "Mortars",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机使用迫击炮。",
+    "label": "使用迫击炮"
   },
   {
     "id": "game.Bots.BayonetCharge",
@@ -1149,7 +188,8 @@
     "key": "BayonetCharge",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机发起刺刀冲锋。",
+    "label": "刺刀冲锋"
   },
   {
     "id": "game.Bots.Support",
@@ -1158,7 +198,8 @@
     "key": "Support",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机为队友提供支援。",
+    "label": "支援队友"
   },
   {
     "id": "game.Bots.ArmorResponse",
@@ -1167,7 +208,8 @@
     "key": "ArmorResponse",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机对敌方装甲载具作出反应。",
+    "label": "应对装甲载具"
   },
   {
     "id": "game.Bots.DefenderCounterattack",
@@ -1176,7 +218,8 @@
     "key": "DefenderCounterattack",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许防守方的人机发起反击。",
+    "label": "防守方反击"
   },
   {
     "id": "game.Bots.Vehicles",
@@ -1185,7 +228,8 @@
     "key": "Vehicles",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机使用载具。",
+    "label": "使用载具"
   },
   {
     "id": "game.Bots.VehicleDeploy",
@@ -1194,7 +238,8 @@
     "key": "VehicleDeploy",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机在部署时选择载具。",
+    "label": "载具部署"
   },
   {
     "id": "game.Bots.VehicleDrive",
@@ -1203,7 +248,8 @@
     "key": "VehicleDrive",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机担任载具驾驶员。",
+    "label": "驾驶载具"
   },
   {
     "id": "game.Bots.Aircraft",
@@ -1212,7 +258,8 @@
     "key": "Aircraft",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机使用飞机。",
+    "label": "使用飞机"
   },
   {
     "id": "game.Bots.AircraftCombat",
@@ -1221,7 +268,8 @@
     "key": "AircraftCombat",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机驾驶飞机参与战斗。",
+    "label": "空中作战"
   },
   {
     "id": "game.Bots.Cavalry",
@@ -1230,7 +278,8 @@
     "key": "Cavalry",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机以骑兵身份参战。",
+    "label": "使用骑兵"
   },
   {
     "id": "game.Bots.Behemoths",
@@ -1239,7 +288,8 @@
     "key": "Behemoths",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机使用巨兽载具。",
+    "label": "使用巨兽"
   },
   {
     "id": "game.Bots.WaterTransport",
@@ -1248,7 +298,8 @@
     "key": "WaterTransport",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机使用水上载具移动。",
+    "label": "水上运输"
   },
   {
     "id": "game.Bots.Squad",
@@ -1257,7 +308,8 @@
     "key": "Squad",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机参与小队协作。",
+    "label": "小队协作"
   },
   {
     "id": "game.Bots.AutoBoard",
@@ -1266,7 +318,8 @@
     "key": "AutoBoard",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机自动登上附近的载具。",
+    "label": "自动登车"
   },
   {
     "id": "game.Bots.Navigate",
@@ -1275,7 +328,8 @@
     "key": "Navigate",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机规划前往目标的路线。",
+    "label": "自动寻路"
   },
   {
     "id": "game.Bots.Traverse",
@@ -1284,7 +338,8 @@
     "key": "Traverse",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机在移动时翻越障碍物。",
+    "label": "跨越障碍"
   },
   {
     "id": "game.Bots.SwimAssault",
@@ -1293,7 +348,8 @@
     "key": "SwimAssault",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
+    "description": "允许人机游泳穿过水域发起进攻。",
+    "label": "游泳进攻"
   },
   {
     "id": "game.Bots.MajorRoutes",
@@ -1302,70 +358,7 @@
     "key": "MajorRoutes",
     "type": "bool",
     "default": null,
-    "description": "null 保留文件现有值。"
-  },
-  {
-    "id": "tweaks.support.radius_m",
-    "file": "tweaks",
-    "section": "support",
-    "key": "radius_m",
-    "type": "float",
-    "default": 15.0,
-    "description": "队友支援搜索半径（米），原版 9 米",
-    "min": 6.0,
-    "max": 30.0
-  },
-  {
-    "id": "tweaks.support.ammo_threshold",
-    "file": "tweaks",
-    "section": "support",
-    "key": "ammo_threshold",
-    "type": "int",
-    "default": 40,
-    "description": "备弹不超过此值时允许补给；原版 15",
-    "min": 5,
-    "max": 100
-  },
-  {
-    "id": "tweaks.mortar.post_shot_ticks",
-    "file": "tweaks",
-    "section": "mortar",
-    "key": "post_shot_ticks",
-    "type": "int",
-    "default": 120,
-    "description": "射击之后的等待（tick）",
-    "min": 60,
-    "max": 127
-  },
-  {
-    "id": "tweaks.mortar.aim_accuracy_pct",
-    "file": "tweaks",
-    "section": "mortar",
-    "key": "aim_accuracy_pct",
-    "type": "int",
-    "default": 65,
-    "description": "100 使用原有瞄准精度。数值越低，每发炮弹的瞄准偏差越大。0 为最大偏差。",
-    "min": 0,
-    "max": 100
-  },
-  {
-    "id": "tweaks.fixed_weapons.use_frequency_pct",
-    "file": "tweaks",
-    "section": "fixed_weapons",
-    "key": "use_frequency_pct",
-    "type": "int",
-    "default": 150,
-    "description": "100 使用原有选择频率。调低可减少人机主动占用，调高会优先考虑附近可用炮位并提高每队操作数量上限。0 禁止新占用。",
-    "min": 0,
-    "max": 200
-  },
-  {
-    "id": "tweaks.mortar.enabled",
-    "file": "tweaks",
-    "section": "mortar",
-    "key": "enabled",
-    "type": "bool",
-    "default": true,
-    "description": "启用人机迫击炮。"
+    "description": "允许人机沿地图中的主要路线移动。",
+    "label": "使用主要路线"
   }
 ]

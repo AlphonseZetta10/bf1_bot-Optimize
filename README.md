@@ -1,161 +1,48 @@
-# BF1BOT 原生启动器
+# BF1BOT Lite · 原版 MSK 启动器
 
-[![Downloads](https://img.shields.io/github/downloads/AlphonseZetta10/bf1_bot-Optimize/total?style=flat-square&color=brightgreen)](https://github.com/AlphonseZetta10/bf1_bot-Optimize/releases)
-[![Release](https://img.shields.io/github/v/release/AlphonseZetta10/bf1_bot-Optimize?style=flat-square&color=blue)](https://github.com/AlphonseZetta10/bf1_bot-Optimize/releases/latest)
-![platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-lightgrey?style=flat-square)
-[![license: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
-![developed with AI assistance](https://img.shields.io/badge/developed%20with-AI%20assistance-purple?style=flat-square)
+适用于 Windows x64 的《战地 1》单机离线人机启动器。Lite 帮你找到游戏目录、检查原版 MSK 组件、管理账号和玩法设置，并直接启动 `BF1OFFLINE.exe`。
 
-[下载 v1.0.0 · Windows x64](https://github.com/AlphonseZetta10/bf1_bot-Optimize/releases/download/v1.0.0/BF1BotSrvLauncher-v1.0.0-win-x64.zip) · [SHA-256 校验文件](https://github.com/AlphonseZetta10/bf1_bot-Optimize/releases/download/v1.0.0/BF1BotSrvLauncher-v1.0.0-win-x64.zip.sha256) · [发行说明](https://github.com/AlphonseZetta10/bf1_bot-Optimize/releases/tag/v1.0.0)
+**请先安装游戏和原版 MSK 离线模组。** 发行包只包含启动器、设置说明和许可证。Lite 不安装、替换或修复任何游戏 DLL。若之前更改过游戏目录的 `dinput8.dll`，请先通过原安装工具恢复原版 MSK，再使用 Lite。
 
-BF1BOT 原生启动器用于《战地 1》MSK 离线人机模式。你可以从六套开局预设中选择场景，调整玩法参数和 AI 呼号，管理 Frosty 资源方案与配置备份，也可以在「概览」安装可选的 AI 行为补丁。**仅供单机离线使用，不适用于官方联机对局。**
+## 第一次使用
 
-离线对局和人机 AI 由 Misaka_Mikoto_01 开发的闭源 MSK 模组提供。仓库与发行包均不含游戏本体、MSK 模组或其他闭源模组文件。本项目源码采用 [MIT 许可证](LICENSE)，该许可证不授予分发游戏或 MSK 模组文件的权利。
+1. 将 Lite ZIP 完整解压到游戏目录以外的独立文件夹。保留 `VERSION`、`assets/settings.json` 和 `LICENSE`。
+2. 运行 `BF1BotSrvLauncher.exe`。可以使用「自动检测」，也可以用「选择目录…」指定游戏文件夹。启动器将选择记录在程序目录的 `.lcl-game-directory` 中。
+3. 在「概览」页确认离线启动程序和 MSK 模组符合要求。右键单击组件可在资源管理器中定位文件。
+4. 按需修改「账号设置」和「玩法设置」。已有可用配置时可以直接点击「启动离线游戏」。
 
-**AI 辅助编写声明**　维护者负责需求规划、架构决策与实机测试。核心代码、逆向分析记录、构建与测试脚本及项目文档均在 AI 辅助下编写与迭代。
+| 游戏目录中的文件 | Lite 如何使用 |
+|---|---|
+| `bf1.exe` | 用于定位和显示游戏本体 |
+| `BF1OFFLINE.exe` | 检查 x64 可执行文件结构，以所在目录为工作目录启动 |
+| `dinput8.dll` | 只读检查 x64 DLL 结构、六个导出接口和 MSK 内部名称 |
+| `config.txt` | 读取和保存原版账号、玩家、人机及行动模式参数 |
+| `MapList.txt` | 编辑已有地图轮换条目的模式 |
 
-## 快速开始
+「符合 MSK 文件特征」代表文件结构符合预期，无法证明文件来源或保证某一版本兼容。当前识别的内部名称格式为 `dinput8_数字_v数字.dll`，例如 `dinput8_3779779_v381.dll`。若启动按钮不可用，请核对所选目录与原版模组文件，再点击「刷新」。
 
-1. 安装《战地 1》和原版 MSK 离线模组（`BF1BOT_3779779 Pre-Alpha v0.3`）。先确认游戏目录中的 `BF1OFFLINE.exe` 能独立启动离线游戏，再退出游戏。
-2. 将下载的 ZIP 完整解压到游戏目录以外的单独文件夹，运行解压目录中的 `BF1BotSrvLauncher.exe`。请保留 `VERSION`、`assets`、`proxy` 和 `manifest.json`，**不要把压缩包中的 DLL 直接覆盖到游戏目录**。
-3. 在「概览」核对游戏目录和离线组件。路径有误时，点击「选择目录…」并选中包含 `bf1.exe` 和 `BF1OFFLINE.exe` 的文件夹。如需启用行为规则，可在此安装 [AI 行为补丁](#可选的-ai-行为补丁)。
-4. 在「开局预设」选择场景，点击「载入并预览…」，确认参数后点击「保存到游戏」。
-5. 在「资源方案」确认实际方案和校验状态，然后点击「启动离线游戏」。只用原版资源时无需安装 Frosty。
+## 修改设置与恢复
 
-## 界面预览
+- **账号设置**会将邮箱、密码和昵称保存到游戏目录的 `config.txt`。密码以明文保存。已有密码时留空会保留原值。账号保存不创建备份，请勿分享配置文件。
+- **玩法设置**支持搜索参数，双击条目修改。点击「保存」后写入配置文件，取消会放弃本次编辑。未设置的项目沿用模组行为。地图模式修改会应用到已有的全部有效轮换条目，保留地图名、重复次数和注释。
+- **配置备份**保存在游戏目录的 `.bf1bot_lite_backups`。玩法变更写入前，启动器会备份涉及的文件，并从配置备份中移除 EA 邮箱、密码及玩家昵称。恢复时只还原对应的玩法字段或地图列表，保留当前账号。Lite 单独管理自己的备份历史。
 
-在「开局预设」中选择「靶场训练」，查看场景说明，再点击「载入并预览…」。
+保存或恢复前请退出游戏。若文件已被其他程序改动，请重新打开设置确认最新内容。
 
-![启动器的开局预设页，左侧列出六套预设，右侧显示靶场训练的说明](assets/screenshots/presets.png)
+## 命令行
 
-预览窗口会列出各项参数的当前值。例如，`player_damage_taken_percent` 为 `25`，表示玩家承受的士兵伤害降至原来的 25%。双击参数即可调整，确认后点击「保存到游戏」。
-
-![靶场训练的预设预览窗口，选中的玩家受伤比例为 25%，下方显示参数说明](assets/screenshots/preset-preview.png)
-
-## 使用
-
-### 可选的 AI 行为补丁
-
-**只使用启动器无需替换 DLL。** 如需启用行为规则，请退出游戏，在「概览」查看「AI 行为补丁」。点击「详情…」可核对游戏目录中的 DLL、随包代理的 SHA-256、备份位置和历史日志。
-
-| 当前情况 | 在「概览」中的操作 |
-| --- | --- |
-| 首次安装 | 点击「安装补丁」，核对文件路径后确认。启动器将 MSK 原件保留为 `bf1bot.dll`，由随包代理接替 `dinput8.dll`。 |
-| 已装旧代理 | 从新解压的目录运行启动器，点击「更新补丁」。即使两份代理都标为 v1.0.0，启动器也会按 SHA-256 区分已知构建。显示「已是当前版本」时无需再装。 |
-| 回到之前的代理 | 打开「代理备份…」，选中标有「可回退」的记录，点击「回到所选代理…」。只有与当前 MSK 原件配对且不同于当前代理的已知版本可供选择。 |
-| 停用补丁 | 点击「恢复原版 MSK」。离线模组、玩法配置和手动放置的 `bf1bot.dll` 会保留。 |
-| 代理缺少 MSK 原件 | 点击「修复原件」，从已核对的备份或原始 MSK ZIP 找回原件。 |
-| 上次操作中断 | 点击「恢复操作」。请保留待恢复记录和备份。 |
-
-安装后保存玩法预设，启动离线游戏，再到「诊断」页核对本次对局的补丁记录。「当前代理已安装」只表示文件已就位。
-
-代理管理仅支持本地 NTFS 目录。启动器核对 `bf1.exe` 和 `BF1OFFLINE.exe` 的 x64 映像格式。MSK 原件的内部名称和接口与已知样本相符、但摘要不同时，需要另行确认来源。新命名版本还需与所选原始 ZIP 根目录的 `dinput8.dll` 逐字节比对。对照一致也不能保证兼容性。遇到第三方 DLL 或文件冲突，请保留现场并核实来源。
-
-每次切换前，启动器将原有 DLL 压缩到游戏目录的 `.bf1bot_proxy_backups/<编号>/backup.zip`，校验压缩包和各个 DLL 的 SHA-256 后再切换。请将 ZIP 和同目录的操作记录一起保留。回退时无需手动解压，启动器也能读取旧版未压缩的备份。要恢复玩法参数，请使用「配置备份…」。
-
-### 启动与设置
-
-启动器优先使用已保存的有效目录，否则读取 EA app、Origin 和 Steam 的安装记录，并在候选目录中检查 `bf1.exe`。Steam 的其他游戏库也会参与检测。可点击「自动检测」重新查找，或用「选择目录…」指定其他安装。两种按钮选定的路径都会保存到程序资料根目录的 `.lcl-game-directory`。目录检测只识别本机安装文件，账号授权由游戏平台处理。
-
-点击「启动离线游戏」左侧的「账号设置」，可编辑 EA 邮箱、密码和玩家昵称。已保存的密码不会回显，留空即可保留。**游戏目录的 `config.txt` 以明文保存邮箱和密码，请勿分享该文件。** 保存账号不会创建备份。新建的玩法备份会排除这三项，旧备份可能仍含账号信息。
-
-在发行包解压目录打开 PowerShell，任选一条命令启动游戏。`--play` 使用与界面相同的目录查找顺序，`--game-dir` 可临时指定游戏目录。
+在解压目录内使用 PowerShell。以下命令分别打开指定目录的主窗口、直接启动离线游戏，以及使用上次选择的目录启动。
 
 ```powershell
+.\BF1BotSrvLauncher.exe --game-dir "D:\Games\Battlefield 1"
+.\BF1BotSrvLauncher.exe --play --game-dir "D:\Games\Battlefield 1"
 .\BF1BotSrvLauncher.exe --play
-.\BF1BotSrvLauncher.exe --play --game-dir 'D:\Games\Battlefield 1'
 ```
 
-GUI 和快捷启动共用原生启动逻辑。游戏进程创建后，启动器退出。CLI 退出码 0 表示已提交启动请求，1 表示运行错误（例如目录缺少离线程序或同目录游戏已运行），2 表示参数格式错误。
+`--root` 可指定包含 `VERSION` 和 `assets/settings.json` 的启动器资料目录。`--play` 不向游戏附加参数，退出码 0 表示进程已启动，1 表示启动失败，2 表示命令行参数无效。
 
-「玩法设置…」可修改本机已有模组的装备禁用、AI、对局、载具、地图模式与性能设置。双击字段编辑，点击「保存到游戏」后重启对局。目录中缺少相关模组时，其专用字段不会产生玩法效果。在「名称库」点击「导入名单…」可从文本导入呼号，再点击「写入游戏」保存。
+## 许可与致谢
 
-个人预设可以保存玩法、自定义呼号和行为配置。使用「导入旧版」或「导出旧版」与 v0.5.21 交换 JSON。在玩法编辑器的「行为模块」中可调整 13 个模块及其扩展，预览生成的规则差异后载入草稿。行为规则生效需要兼容的补丁代理。「恢复原版玩法」会恢复上游最早有效备份中的玩法字段。没有上游备份时，使用本启动器首次保存玩法前的设置。
+启动器采用 [MIT 许可证](LICENSE)。感谢 [Misaka_Mikoto_01](https://space.bilibili.com/519603070) 制作原版 MSK 离线模组，感谢 [moom1zzziii-glitch](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize) 的上游项目，以及参与测试的社区成员。
 
-部署改动前，启动器会在游戏目录的 `.bf1bot_gui_backups` 中建立带编号的备份。「配置备份…」可按编号恢复。玩法编辑器可取消同步 `config.txt`；恢复该文件时只合并已知玩法字段，保留现有账号及其他本地配置。
-
-## Frosty Mod Manager 1.0.6.3
-
-打开「开局预设」右侧的「资源方案」页。「选择方案」显示你的选择，「实际方案」显示启动时将加载的资源。下图中，自动匹配确认当前配置无需精英兵模组，因此使用原版资源。只用原版资源时无需安装 Frosty。
-
-![资源方案页，自动匹配精英兵后使用原版资源，征服目标分显示默认值 1000](assets/screenshots/resources.png)
-
-1. 在 [Frosty 1.0.6.3](https://github.com/CadeEvs/FrostyToolsuite/releases/tag/v1.0.6.3) 的 Mod Manager 中选择同一份 `bf1.exe`，导入模组、设置加载顺序，然后使用 Launch 生成方案。若 Frosty 启动了游戏，先退出游戏。
-2. 回到启动器的「资源方案」页，点击「刷新方案」。这只会重新扫描和校验资源方案，保留其他页面的选择。默认的「自动匹配精英兵」读取已部署的 AI 与玩家精英兵开关，核对所需模组和版本。也可手动选择「原版资源」或已生成的方案。启动器会记住当前游戏目录上一次成功选择的方案。
-3. 查看「校验状态」。若校验失败，启动器保留当前选择并暂停启动。根据提示修复后，再点「刷新方案」。如果游戏补丁版本不一致，请用当前安装重新生成方案。PostSpawn 与凡尔登出生点的指定方案还会核对所需模组组合。
-4. 如需修改征服目标分，点击「设置目标分…」，输入 1 至 100000 的整数。默认值为 1000。启动器将数值保存到 `%LOCALAPPDATA%\BF1BotPatch\conquest-target.txt`。「已保存目标分」仅供导出使用，仍需在装有对应插件的 Frosty Editor 中导出胜分模组，再用 Mod Manager 应用。
-5. 命令行启动默认沿用已记忆的选择。`--frosty-pack` 指定方案目录名，`--launch-profile` 接受 `auto`、`none`、`frontline`、`elite` 和 `elite-frontline`，仅对本次启动生效。
-
-```powershell
-.\BF1BotSrvLauncher.exe --play --game-dir 'D:\Games\Battlefield 1' --frosty-pack 'My BF1 Pack'
-```
-
-## 为什么选择 Lazarus
-
-选择 Lazarus LCL 和 Free Pascal 的主要原因是希望启动器能兼容 **Windows 7 x64**。LCL 的 Win32 后端使用系统原生控件，Free Pascal 可直接编译出 64 位原生程序。用户无需额外安装桌面运行时即可打开启动器。当前版本在 Windows 7 上的完整功能仍待实机验证。
-
-我们也考虑过 Rust 和 .NET 10。Rust 为 Windows 7 提供了专用的 Tier 3 编译目标，需要自行构建标准库，增加了构建和维护成本。微软未将 Windows 7 列入 .NET 10 的官方支持范围。[Rust 的 Windows 7 编译目标](https://doc.rust-lang.org/rustc/platform-support/win7-windows-gnu.html) · [.NET 10 支持的操作系统](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)
-
-## 从源码构建
-
-### 原生启动器
-
-已验证 Lazarus 4.8、FPC 3.2.2、Windows x64。在 IDE 打开 [BF1Native.lpi](src/BF1Native.lpi)，或从仓库根目录执行：
-
-```powershell
-lazbuild --widgetset=win32 src/BF1Native.lpi
-.\build\BF1BotSrvLauncher.exe
-```
-
-`win32` 是 Windows 原生控件后端的名称。使用 x86_64 工具链即可生成 64 位 EXE。程序从可执行文件目录或工作目录向上查找 `VERSION` 和 [assets](assets)，也接受 `--root <资料根目录>`。分发时使用 `tools/Build-Release.ps1` 生成的 ZIP，解压后保留 EXE、`VERSION` 和 `assets` 的相对位置。启动器无需 Python 或浏览器运行时。
-
-### 编译代理 DLL（可选）
-
-单独构建启动器无需安装 GCC。若还要编译 `dinput8.dll`，可在 PowerShell 中运行以下命令安装 WinLibs x64（POSIX 线程、UCRT 运行库）。
-
-```powershell
-winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e --architecture x64
-```
-
-安装后重新打开 PowerShell，分别运行 `gcc --version`、`windres --version` 和 `objdump --version`，确认三个工具均可用。
-
-从仓库根目录运行以下命令。构建脚本会检查 DLL 的运行库依赖和 6 个导出函数。
-
-```powershell
-New-Item -ItemType Directory -Path .\build -Force | Out-Null
-.\proxy\build.ps1 -Gcc (Get-Command gcc.exe).Source -Out (Join-Path $PWD 'build\dinput8.dll')
-```
-
-[代理源码](proxy/) 来自上游 [v0.5.21](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/tree/v0.5.21/proxy)。本项目用 PowerShell 读取 [VERSION](VERSION) 和 Git 修订信息，编译 DLL 无需 Python。完整打包脚本会先编译代理，将其 SHA-256 编入启动器，再将同一份 DLL 放入 ZIP 的 `proxy/` 子目录。单独编译的启动器不提供随包代理安装和更新。测试这两个按钮时，请使用完整打包后解压的启动器并保留 `manifest.json`。
-
-### 构建完整发行包
-
-安装上述两套工具链后，从仓库根目录运行以下命令。脚本会在 `build/release/` 生成 ZIP 和对应的 `.sha256` 文件，并由发行测试核对文件清单及各文件的摘要。
-
-```powershell
-$package = .\tools\Build-Release.ps1
-.\tests\Test-Release.ps1 -Package $package
-```
-
-## 诊断
-
-在「诊断」页选择一份 `runtime_<PID>.log`（默认最近一次），可读取整份对局记录，并在日志所在目录或其游戏目录核对同 PID 补丁会话。「导出诊断包…」将本次选择的诊断结果保存为脱敏 ZIP。指标包括停滞时长、翻越响应、战区目标切换、部署距前线、载具补位和人机活动频率。
-
-## 工程入口
-
-- [主窗体](src/MainWindow.pas) 与 [LCL 窗体布局](src/MainWindow.lfm)
-- [游戏启动、目录偏好和资料读取](src/LauncherCore.pas)
-- [代理安装与回退](src/ProxyDeployment.pas)、[DLL 识别](src/ProxyFiles.pas) 与 [代理备份](src/ProxyStorage.pas)
-- [启动器的 Lazarus 迁移方案](docs/Lazarus迁移方案.md)
-- [构建和贡献指南](CONTRIBUTING.md)
-
-## 致谢
-
-- **[Misaka_Mikoto_01](https://space.bilibili.com/519603070)** 开发了原版离线人机模组（`BF1BOT_3779779 Pre-Alpha v0.3`）。启动器所启动的离线对局及其人机 AI 均由该模组提供。
-- 感谢 **moom1zzziii-glitch** 维护上游项目 [BF1BOT AI Patch](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize)。该项目提供了离线人机 AI 行为补丁和中文参数控制台，Lazarus 启动器沿用了其中的预设说明和名称资料。
-- 特别感谢 **[siilm](https://github.com/siilm)**。旧版补丁在设计人机首枪反应延迟、烟雾对人机视线的遮挡和参数控制台交互时，参考了其以 MIT 许可证发布的 [Battlefield-Director v0.1.0](https://github.com/siilm/battlefield-director/releases/tag/v0.1.0)，也参考了其中的装备资料。
-- **[Faolanation](https://github.com/Faolanation)** 为旧版补丁的重生时间机制提供了实机测试和验证数据。
-- **[bili-22/BF1.ServerAdminTools](https://github.com/bili-22/BF1.ServerAdminTools)** 的 `Features/Data/WeaponData.cs` 为原项目整理《战地 1》中文武器与装备目录提供了参考。
-- **[Battlefield 1 Wiki](https://battlefield1-archive.fandom.com/wiki/Weapons)** 的武器资料帮助原项目核对了各兵种及 DLC 的武器条目。
-- **[Frosty Toolsuite](https://github.com/CadeEvs/FrostyToolsuite)**（Frosty Editor 1.0.6.3 和 Frosty Mod Manager）为旧版补丁制作和加载征服胜分、精英兵及地图出生点等可选资源提供了工具。
-- 感谢**社区贡献者与测试玩家**参与逆向分析和代码协作，记录出现问题的地图、整理复现步骤，并回传实机日志。
+源码仓库的 `CONTRIBUTING.md` 说明了编译、测试和打包步骤。

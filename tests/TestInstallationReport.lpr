@@ -1,26 +1,56 @@
 program TestInstallationReport;
 {$mode objfpc}{$H+}{$codepage utf8}
-uses LazUTF8,Classes, SysUtils, LocalFiles, InstallationReport;
-var Dir: string; Id: TGUID; Rows: TStringList;
+uses SysUtils, LocalFiles, InstallationReport;
+
+// Minimal raw PE fixture for parser tests only. No executable code.
+function Fixture(const Name:string):RawByteString;
+const ExportNames:array[0..5] of string=('DirectInput8Create','DllCanUnloadNow','DllGetClassObject',
+    'DllRegisterServer','DllUnregisterServer','GetdfDIJoystick');
+var Data:RawByteString; I,N:Integer;
+  procedure Put(P:Integer; V:LongWord);
+  begin Move(V,Data[P+1],4) end;
+  procedure PutName(P:Integer; const S:string);
+  begin Move(S[1],Data[P+1],Length(S)) end;
 begin
-  CreateGUID(Id); Dir := GetTempDir+GUIDToString(Id); CreateDir(Dir);
-  Rows := TStringList.Create;
+  Data:=StringOfChar(#0,2048);
+  Put(0,$5a4d); Put($3c,64); Put(64,$4550); Put(68,$18664);
+  Put(84,$200200f0); Put(88,$20b); Put(196,16);
+  Put(200,512); Put(204,800); Put(340,512); Put(344,1536); Put(348,512);
+  Put(524,660); Put(532,6); Put(536,6); Put(540,560); Put(544,600); Put(548,640);
+  PutName(660,Name);
+  N:=710;
+  for I:=0 to 5 do begin
+    Put(560+4*I,1450+I); Put(600+4*I,N); Put(640+2*I,I);
+    PutName(N,ExportNames[I]); Inc(N,Length(ExportNames[I])+1);
+  end;
+  Result:=Data;
+end;
+
+
+var Dir,Path:string; Id:TGUID;
+begin
+  if ParamStr(1)='--fixture' then begin
+    WriteBytesAtomic(ExtractFilePath(ParamStr(0))+'sample.bin',Fixture('dinput8_3779779_v381.dll'));
+    Halt(0);
+  end;
+  CreateGUID(Id);
+  Dir:=GetTempDir+GUIDToString(Id);
+  CreateDir(Dir);
+  Path:=Dir+'/dinput8.dll';
   try
-    if ComponentStatus(ExtractFileDir(ParamStr(0)),ExtractFileName(ParamStr(0)))<>'已找到 · x64' then Halt(3);
-    WriteBytesAtomic(Dir+'/dinput8.dll','invalid');
-    if ComponentStatus(Dir,'dinput8.dll')<>'映像不完整' then Halt(4);
-    DeleteFile(Dir+'/dinput8.dll');
-    DescribePatch(Dir,Rows);
-    if Rows.Count<>1 then Halt(1);
-    WriteBytesAtomic(Dir+'/bf1bot_patch.log',
-      '[00:00:00.000 pid=1] === dinput8 proxy attach'+#10+
-      '[00:00:01.000 pid=2] === dinput8 proxy attach'+#10+
-      '[00:00:02.000 pid=1] patch summary: ok=90 fail=0 skipped=0'+#10+
-      '[00:00:03.000 pid=2] patch summary: ok=50 fail=2 skipped=3'+#10+
-      '[00:00:04.000 pid=2] row REVERTED');
-    DescribePatch(Dir,Rows);
-    if (Pos('PID 2',Rows.Text)=0) or (Pos('50',Rows.Text)=0) or (Pos('90',Rows.Text)>0) or
-       (Rows.Count<>3) then Halt(2);
-  finally Rows.Free; DeleteFile(Dir+'/bf1bot_patch.log'); RemoveDir(Dir) end;
-  Writeln('PASS: missing log, PID isolation, failure and reversion');
+    if InspectInstallation(Dir).Issue='' then Halt(1);
+    WriteBytesAtomic(Dir+'/BF1OFFLINE.exe',ReadBytes(ParamStr(0)));
+    if InspectInstallation(Dir).Issue='' then Halt(2);
+    WriteBytesAtomic(Path,'invalid');
+    if InspectInstallation(Dir).Issue='' then Halt(3);
+    WriteBytesAtomic(Path,Fixture('dinput8.dll'));
+    if InspectInstallation(Dir).Issue='' then Halt(4);
+    WriteBytesAtomic(Path,Fixture('dinput8_3779779_v381.dll'));
+    if InspectInstallation(Dir).Issue<>'' then Halt(5);
+  finally
+    DeleteFile(Path);
+    DeleteFile(Dir+'/BF1OFFLINE.exe');
+    RemoveDir(Dir);
+  end;
+  Writeln('PASS: offline executable and stock MSK component checks');
 end.

@@ -5,7 +5,7 @@ object LauncherWindow: TLauncherWindow
   Height = 498
   ClientWidth = 720
   ClientHeight = 498
-  Caption = 'BF1BOT 参数控制台'
+  Caption = 'BF1BOT Lite · 原版 MSK 启动器'
   ActiveControl = Pages
   Font.Name = 'Microsoft YaHei UI'
   Font.Height = -14
@@ -13,7 +13,6 @@ object LauncherWindow: TLauncherWindow
   Constraints.MinHeight = 463
   Position = poScreenCenter
 
-  OnDestroy = FormDestroy
   object DirectoryBox: TGroupBox
     Left = 16
     Top = 12
@@ -59,65 +58,18 @@ object LauncherWindow: TLauncherWindow
     Height = 322
     Anchors = [akTop, akLeft, akRight, akBottom]
     ActivePage = OverviewTab
-    OnChange = PageChanged
     TabOrder = 1
     object OverviewTab: TTabSheet
       Caption = '概览'
-      object ProxyGroup: TGroupBox
+      object HelpLabel: TLabel
         Align = alBottom
-        BorderSpacing.Around = 10
-        Height = 96
-        Caption = 'AI 行为补丁'
-        TabOrder = 1
-        object ProxyStatus: TLabel
-          Left = 12
-          Top = 4
-          Width = 552
-          Height = 22
-          Anchors = [akLeft, akTop, akRight]
-          AutoSize = False
-          ShowHint = True
-          ShowAccelChar = False
-          Caption = '正在检查代理…'
-        end
-        object ProxyButton: TButton
-          Left = 12
-          Top = 32
-          Width = 132
-          Height = 30
-          Caption = '安装补丁'
-          Enabled = False
-          OnClick = ProxyClick
-          TabOrder = 0
-        end
-        object RestoreProxyButton: TButton
-          Left = 154
-          Top = 32
-          Width = 144
-          Height = 30
-          Caption = '恢复原版 MSK'
-          Enabled = False
-          OnClick = ProxyClick
-          TabOrder = 1
-        end
-        object ProxyHistoryButton: TButton
-          Left = 308
-          Top = 32
-          Width = 116
-          Height = 30
-          Caption = '代理备份…'
-          OnClick = ProxyClick
-          TabOrder = 2
-        end
-        object ProxyInfoButton: TButton
-          Left = 434
-          Top = 32
-          Width = 104
-          Height = 30
-          Caption = '详情…'
-          OnClick = ProxyClick
-          TabOrder = 3
-        end
+        BorderSpacing.Left = 12
+        BorderSpacing.Right = 12
+        BorderSpacing.Bottom = 10
+        Height = 44
+        AutoSize = False
+        WordWrap = True
+        Caption = '启动前会检查 BF1OFFLINE.exe 和 dinput8.dll。右键单击文件可打开所在目录。'
       end
       object FilesView: TListView
         Align = alClient
@@ -132,8 +84,8 @@ object LauncherWindow: TLauncherWindow
             Width = 215
           end
           item
-            Caption = '本地状态'
-            Width = 125
+            Caption = '文件状态'
+            Width = 190
           end>
         ReadOnly = True
         PopupMenu = FilesMenu
@@ -141,265 +93,6 @@ object LauncherWindow: TLauncherWindow
         RowSelect = True
         ViewStyle = vsReport
         TabOrder = 0
-      end
-    end
-    object PresetsTab: TTabSheet
-      Caption = '开局预设'
-      object PresetActions: TPanel
-        Align = alBottom
-        Height = 38
-        BevelOuter = bvNone
-        object ImportPresetButton: TButton
-          Left = 422
-          Width = 78
-          Height = 28
-          Caption = '导入旧版…'
-          OnClick = ScenarioClick
-        end
-        object ExportPresetButton: TButton
-          Left = 506
-          Width = 78
-          Height = 28
-          Caption = '导出旧版…'
-          OnClick = ScenarioClick
-        end
-        object LoadPresetButton: TButton
-          Left = 8
-          Width = 110
-          Height = 28
-          Caption = '载入并预览…'
-          OnClick = ScenarioClick
-        end
-        object SavePresetButton: TButton
-          Left = 126
-          Width = 166
-          Height = 28
-          Caption = '游戏配置存为预设…'
-          OnClick = ScenarioClick
-        end
-        object DeletePresetButton: TButton
-          Left = 302
-          Width = 112
-          Height = 28
-          Caption = '删除个人预设'
-          OnClick = ScenarioClick
-        end
-      end
-      object PresetsList: TListBox
-        Align = alLeft
-        Width = 200
-        BorderSpacing.Around = 10
-        OnClick = PresetChanged
-        TabOrder = 0
-      end
-      object PresetInfo: TMemo
-        Align = alClient
-        BorderSpacing.Around = 10
-        ReadOnly = True
-        WordWrap = True
-        TabOrder = 1
-      end
-    end
-    object ResourcesTab: TTabSheet
-      Caption = '资源方案'
-      object FrostyGroup: TGroupBox
-        Align = alClient
-        BorderSpacing.Left = 10
-        BorderSpacing.Right = 10
-        BorderSpacing.Top = 8
-        BorderSpacing.Bottom = 8
-        Width = 660
-        Height = 165
-        Caption = 'Frosty 资源方案'
-        TabOrder = 0
-        object PackLabel: TLabel
-          Left = 14
-          Top = 12
-          Caption = '选择方案'
-          FocusControl = PackList
-        end
-        object PackList: TComboBox
-          Left = 110
-          Top = 7
-          Width = 418
-          Height = 28
-          Anchors = [akTop, akLeft, akRight]
-          Style = csDropDownList
-          OnChange = PackChanged
-          ShowHint = True
-          TabOrder = 0
-        end
-        object RefreshResourcesButton: TButton
-          Left = 540
-          Top = 6
-          Width = 102
-          Height = 28
-          Anchors = [akTop, akRight]
-          Caption = '刷新方案'
-          OnClick = RefreshResourcesClick
-          TabOrder = 1
-        end
-        object ResolvedPackLabel: TLabel
-          Left = 14
-          Top = 40
-          Caption = '实际方案'
-        end
-        object ResolvedPackText: TLabel
-          Left = 110
-          Top = 40
-          Width = 532
-          Height = 22
-          Anchors = [akTop, akLeft, akRight]
-          AutoSize = False
-          EllipsisPosition = epEndEllipsis
-          ShowAccelChar = False
-          ShowHint = True
-        end
-        object PackStatusLabel: TLabel
-          Left = 14
-          Top = 65
-          Caption = '校验状态'
-        end
-        object PackStatusText: TLabel
-          Left = 110
-          Top = 65
-          Width = 532
-          Height = 20
-          Anchors = [akTop, akLeft, akRight]
-          AutoSize = False
-          EllipsisPosition = epEndEllipsis
-          ShowAccelChar = False
-          ShowHint = True
-        end
-        object PackHelp: TLabel
-          Align = alBottom
-          BorderSpacing.Left = 14
-          BorderSpacing.Right = 14
-          BorderSpacing.Bottom = 4
-          Caption = '在 Frosty Mod Manager 中生成方案后，点击「刷新方案」即可选择。'
-        end
-      end
-      object ConquestGroup: TGroupBox
-        Align = alBottom
-        BorderSpacing.Left = 10
-        BorderSpacing.Right = 10
-        BorderSpacing.Bottom = 8
-        Width = 660
-        Height = 92
-        Caption = '征服目标分'
-        TabOrder = 1
-        object TargetLabel: TLabel
-          Left = 14
-          Top = 12
-          Caption = '已保存目标分'
-        end
-        object TargetText: TLabel
-          Left = 110
-          Top = 12
-          Caption = '未读取'
-        end
-        object ConquestButton: TButton
-          Left = 540
-          Top = 6
-          Width = 102
-          Height = 28
-          Anchors = [akTop, akRight]
-          Caption = '设置目标分…'
-          OnClick = ConquestClick
-          TabOrder = 0
-        end
-        object ConquestHelp: TLabel
-          Left = 14
-          Top = 41
-          Caption = '保存后，请在 Frosty Editor 中导出胜分模组，再用 Mod Manager 应用。'
-        end
-      end
-    end
-    object NamesTab: TTabSheet
-      Caption = '名称库'
-      object SearchLabel: TLabel
-        Left = 12
-        Top = 17
-        Caption = '搜索名称'
-        FocusControl = SearchEdit
-      end
-      object SearchEdit: TEdit
-        Left = 90
-        Top = 12
-        Width = 240
-        Height = 26
-        OnChange = FilterChanged
-        TabOrder = 0
-      end
-      object NameTotal: TLabel
-        Left = 350
-        Top = 17
-        Caption = '读取中…'
-      end
-      object NamesActions: TPanel
-        Align = alBottom
-        Height = 36
-        BevelOuter = bvNone
-        object ImportNamesButton: TButton
-          Left = 12
-          Width = 105
-          Height = 28
-          Caption = '导入名单…'
-          OnClick = ImportNamesClick
-        end
-        object SaveNamesButton: TButton
-          Left = 124
-          Width = 105
-          Height = 28
-          Caption = '写入游戏'
-          OnClick = SaveNamesClick
-        end
-      end
-      object NameList: TListBox
-        Align = alClient
-        BorderSpacing.Top = 50
-        BorderSpacing.Left = 12
-        BorderSpacing.Right = 12
-        BorderSpacing.Bottom = 12
-        TabOrder = 1
-      end
-    end
-    object DiagnosticTab: TTabSheet
-      Caption = '诊断'
-      object DiagnosticActions: TPanel
-        Align = alTop
-        Height = 40
-        BevelOuter = bvNone
-        object AnalyzeButton: TButton
-          Left = 8
-          Top = 4
-          Width = 94
-          Height = 30
-          Caption = '分析日志'
-          OnClick = DiagnosticsClick
-        end
-        object ExportButton: TButton
-          Left = 115
-          Top = 4
-          Width = 130
-          Height = 30
-          Caption = '导出诊断包…'
-          OnClick = DiagnosticsClick
-        end
-        object SelectLogButton: TButton
-          Left = 258
-          Top = 4
-          Width = 90
-          Height = 30
-          Caption = '选择日志…'
-          OnClick = DiagnosticsClick
-        end
-      end
-      object DiagnosticText: TMemo
-        Align = alClient
-        BorderSpacing.Around = 8
-        ScrollBars = ssAutoVertical
-        ReadOnly = True
       end
     end
     object AboutTab: TTabSheet
@@ -419,7 +112,7 @@ object LauncherWindow: TLauncherWindow
           Cursor = crHandPoint
           Font.Color = clHotLight
           Font.Style = [fsUnderline]
-          Hint = '单击打开 GitHub，右键复制链接'
+          Hint = '单击打开项目主页，右键查看复制选项'
           ShowHint = True
           PopupMenu = ProjectMenu
           OnClick = OpenProjectClick
@@ -428,7 +121,7 @@ object LauncherWindow: TLauncherWindow
           Align = alRight
           BorderSpacing.Left = 10
           Width = 122
-          Caption = '打开 GitHub'
+          Caption = '打开项目主页'
           PopupMenu = ProjectMenu
           OnClick = OpenProjectClick
           TabOrder = 0
@@ -457,11 +150,6 @@ object LauncherWindow: TLauncherWindow
           Lines.Strings = (
             'Misaka_Mikoto_01'
             'moom1zzziii-glitch'
-            'siilm'
-            'Faolanation'
-            'bili-22/BF1.ServerAdminTools'
-            'Battlefield 1 Wiki'
-            'Frosty Toolsuite'
             '社区贡献者与测试玩家'
           )
           TabOrder = 0
@@ -528,7 +216,7 @@ object LauncherWindow: TLauncherWindow
     Width = 100
     Height = 32
     Anchors = [akRight, akBottom]
-    Caption = '账号设置'
+    Caption = '账号设置…'
     OnClick = AccountClick
     TabOrder = 5
   end
@@ -539,6 +227,8 @@ object LauncherWindow: TLauncherWindow
     Height = 32
     Anchors = [akRight, akBottom]
     Caption = '启动离线游戏'
+    Default = True
+    Enabled = False
     OnClick = StartClick
     TabOrder = 6
   end
@@ -562,7 +252,7 @@ object LauncherWindow: TLauncherWindow
     end
   end
   object FolderDialog: TSelectDirectoryDialog
-    Title = '选择战地 1 游戏目录'
+    Title = '选择《战地 1》游戏目录'
     Left = 196
     Top = 390
   end

@@ -8,9 +8,8 @@ function ReadSetting(Docs: TSettingsFiles; Spec: TJSONObject; out Value: string)
 function DefaultValue(Spec: TJSONObject): string;
 function NormalizeValue(Spec: TJSONObject; const Value: string): string;
 procedure ApplySetting(Docs: TSettingsFiles; Spec: TJSONObject; const Value: string);
-procedure ValidateClasses(Docs: TSettingsFiles);
 implementation
-uses LocalFiles, jsonparser, Math, RegExpr;
+uses LocalFiles, jsonparser, Math;
 function LoadJSON(const Path: string): TJSONData;
 begin Result:=GetJSON(ReadBytes(Path)) end;
 function SettingFile(Spec: TJSONObject): TSettingsFile;
@@ -19,9 +18,7 @@ begin
   Kind:=Spec.Strings['file'];
   if Kind='game' then Exit(sfGame);
   if Kind='map' then Exit(sfMaps);
-  if Kind='spot' then Exit(sfSpot);
-  if Kind='tweaks' then Exit(sfTweaks);
-  raise Exception.Create('未知配置目标。');
+  raise Exception.Create('无法识别此设置项对应的配置文件。');
 end;
 function MapMode(var Text: RawByteString; const NewMode: string; WriteMode: Boolean): string;
 var P, Start, A, B: Integer; Line,T: RawByteString;
@@ -59,10 +56,10 @@ begin
   Result:=D.AsString;
 end;
 function NormalizeValue(Spec: TJSONObject; const Value: string): string;
-var Kind,V,Id: string; N: Int64; F: Double; FS: TFormatSettings;
-  I,Limit: Integer; Parts,Unique: TStringList; Pattern: TRegExpr; Choices: TJSONData;
+var Kind,V: string; N: Int64; F: Double; FS: TFormatSettings;
+  I: Integer; Choices: TJSONData;
   procedure Invalid;
-  begin raise Exception.CreateFmt('%s 的值无效。%s',[Spec.Strings['key'],Spec.Get('description','')]) end;
+  begin raise Exception.CreateFmt('「%s」的值无效。%s',[Spec.Get('label',Spec.Strings['key']),Spec.Get('description','')]) end;
 begin
   V:=Trim(Value); Kind:=Spec.Strings['type']; FS:=DefaultFormatSettings; FS.DecimalSeparator:='.';
   if Kind='bool' then begin
@@ -79,23 +76,6 @@ begin
     Choices:=Spec.Arrays['choices'];
     for I:=0 to Choices.Count-1 do if Choices.Items[I].AsString=V then Exit(V);
     Invalid;
-  end else if (Kind='weapon_ids') or (Kind='gadget_ids') or (Kind='elite_classes') then begin
-    if V='' then Exit('');
-    Limit:=64; if Kind='weapon_ids' then Limit:=256;
-    Parts:=TStringList.Create; Unique:=TStringList.Create; Pattern:=TRegExpr.Create;
-    try
-      Pattern.Expression:='^[A-Za-z0-9_-]{1,63}$';
-      Parts.StrictDelimiter:=True; Parts.Delimiter:=','; Parts.QuoteChar:=#0; Parts.DelimitedText:=V;
-      Unique.StrictDelimiter:=True; Unique.Delimiter:=','; Unique.QuoteChar:=#0;
-      for I:=0 to Parts.Count-1 do begin
-        Id:=Trim(Parts[I]);
-        if not Pattern.Exec(Id) then Invalid;
-        if (Kind='elite_classes') and (Spec.Objects['choices'].Find(Id)=nil) then Invalid;
-        if Unique.IndexOf(Id)<0 then Unique.Add(Id);
-      end;
-      if Unique.Count>Limit then Invalid;
-      V:=Unique.DelimitedText;
-    finally Pattern.Free; Unique.Free; Parts.Free end;
   end else Invalid;
   Result:=V;
 end;
@@ -104,19 +84,8 @@ var K: TSettingsFile; Text: RawByteString;
 begin
   K:=SettingFile(Spec); Text:=Docs.Text(K);
   if K=sfMaps then begin
-    if MapMode(Text,NormalizeValue(Spec,Value),True)='' then raise Exception.Create('地图列表缺少有效条目。');
+    if MapMode(Text,NormalizeValue(Spec,Value),True)='' then raise Exception.Create('未找到可修改的地图。请确认游戏目录中有 MapList.txt，且包含有效的地图条目。');
   end else SetValue(Text,Spec.Strings['section'],Spec.Strings['key'],NormalizeValue(Spec,Value));
   Docs.SetText(K,Text);
-end;
-procedure ValidateClasses(Docs: TSettingsFiles);
-const Classes: array[0..3] of string=('assault','medic','support','scout');
-var C: string; B,W: RawByteString;
-begin
-  for C in Classes do begin
-    if not FindValue(Docs.Text(sfTweaks),'rules','ban_'+C,B) then B:='0';
-    if not FindValue(Docs.Text(sfTweaks),'rules','class_weight_'+C,W) then W:='25';
-    if (B<>'1') and not SameText(B,'true') and (StrToIntDef(W,25)>0) then Exit;
-  end;
-  raise Exception.Create('至少保留一个权重大于零的可用步兵兵种。');
 end;
 end.

@@ -7,15 +7,14 @@ function FindProjectRoot(const ExplicitRoot: string): string;
 function LoadGameDirectory(const Root: string): string;
 procedure RememberGameDirectory(const Root, Dir: string);
 function HasGameFile(const Dir, Name: string): Boolean;
-procedure StartGame(const Dir: string; const FrostyPack: string = '');
-procedure ReadNames(const Root: string; Names: TStrings);
+procedure StartGame(const Dir: string);
 implementation
-uses Windows, GameGuard, LazUTF8, GameInstallation, FrostyPacks, SettingsDocuments, Math;
+uses Windows, GameGuard, LazUTF8, GameInstallation, InstallationReport;
 
 function IsRoot(const Dir: string): Boolean;
 begin
   Result := (Dir <> '') and FileExists(Dir + '/VERSION') and
-    FileExists(Dir + '/assets/names.txt') and FileExists(Dir + '/assets/presets.json');
+    FileExists(Dir + '/assets/settings.json');
 end;
 
 function FindProjectRoot(const ExplicitRoot: string): string;
@@ -23,7 +22,7 @@ var Dir, Parent: string; I: Integer;
 begin
   if ExplicitRoot <> '' then begin
     Result := ExpandFileName(ExplicitRoot);
-    if not IsRoot(Result) then raise Exception.Create('目录中应包含 VERSION 和 assets。');
+    if not IsRoot(Result) then raise Exception.Create('请指定包含 VERSION 和 assets/settings.json 的启动器目录。');
     Exit;
   end;
   for I := 0 to 1 do begin
@@ -38,7 +37,7 @@ begin
       Dir := Parent;
     until Dir = '';
   end;
-  raise Exception.Create('找不到补丁目录。请用 --root 指定含 VERSION 和 assets 的程序目录。');
+  raise Exception.Create('找不到启动器文件。请完整解压发行包，或用 --root 指定启动器目录。');
 end;
 
 function NativePreference(const Root: string): string;
@@ -90,54 +89,24 @@ begin
   finally Lines.Free; SysUtils.DeleteFile(Temp) end;
 end;
 
-procedure AddRespawnArguments(const Dir: string; Args: TStrings);
-var Text,V: RawByteString; Seconds: Double; FS: TFormatSettings;
-  function Enabled(const Key: string; Fallback: Boolean): Boolean;
-  var Token: RawByteString;
-  begin
-    if not FindValue(Text,'respawn',Key,Token) then Exit(Fallback);
-    Result := (Token='1') or SameText(Token,'true');
-  end;
-begin
-  if not HasGameFile(Dir,'bf1bot_tweaks.ini') then Exit;
-  Text := ReadSettingsText(IncludeTrailingPathDelimiter(Dir)+'bf1bot_tweaks.ini');
-  if not Enabled('enabled',False) or not Enabled('apply_to_bots',True) then Exit;
-  FS := DefaultFormatSettings; FS.DecimalSeparator := '.';
-  if not FindValue(Text,'respawn','seconds',V) or not TryStrToFloat(V,Seconds,FS)
-    or IsNan(Seconds) or (Seconds<0) or (Seconds>86400) then Seconds := 15;
-  Args.Add('-Server.SoldierRespawnTimeScale');
-  Args.Add(FloatToStrF(Seconds/15,ffGeneral,12,0,FS));
-  Args.Add('-SyncedGame.ManDownTimeModifier');
-  Args.Add(FloatToStrF(Min(1.0,Seconds/29),ffGeneral,12,0,FS));
-end;
-
-procedure StartGame(const Dir: string; const FrostyPack: string);
-var Game: TProcess; Exe, DataPath: string; Guard: THandle;
+procedure StartGame(const Dir: string);
+var Game: TProcess; Exe, Issue: string; Guard: THandle;
 begin
   if not HasGameFile(Dir,'BF1OFFLINE.exe') then raise Exception.Create('游戏目录缺少 BF1OFFLINE.exe。');
   Exe := ExpandFileName(IncludeTrailingPathDelimiter(Dir) + 'BF1OFFLINE.exe');
   Guard := AcquireGameLock(Dir);
   try
-    if GameRunning(UTF8Decode(Exe)) then raise Exception.Create('该目录的离线游戏已在运行。');
-    DataPath := FrostyDataPath(Dir, FrostyPack);
+    if GameRunning(UTF8Decode(Exe)) then raise Exception.Create('离线游戏已在运行，请勿重复启动。');
+    Issue := InspectInstallation(Dir).Issue;
+    if Issue <> '' then raise Exception.Create(Issue);
     Game := TProcess.Create(nil);
     try
       Game.Executable := Exe;
       Game.CurrentDirectory := ExtractFileDir(Exe);
       Game.InheritHandles := False;
-      if DataPath <> '' then begin
-        Game.Parameters.Add('-dataPath');
-        Game.Parameters.Add(DataPath);
-      end;
-      AddRespawnArguments(Dir,Game.Parameters);
       Game.Execute;
     finally Game.Free end;
   finally ReleaseGameLock(Guard) end;
-end;
-
-procedure ReadNames(const Root: string; Names: TStrings);
-begin
-  Names.LoadFromFile(Root + '/assets/names.txt');
 end;
 
 end.

@@ -62,7 +62,7 @@ object AccountForm: TAccountForm
     Height = 40
     AutoSize = False
     WordWrap = True
-    Caption = '邮箱和密码将以明文保存在游戏目录的 config.txt 中。'
+    Caption = '邮箱和密码会以明文保存在游戏目录的 config.txt 中。请勿分享此文件。'
   end
   object SaveButton: TButton
     Left = 244

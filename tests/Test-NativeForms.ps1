@@ -17,10 +17,10 @@ try {
   [IO.File]::WriteAllText((Join-Path $game 'bf1.exe'),'')
   & $Lazbuild --widgetset=win32 (Join-Path $case 'src/BF1Native.lpi') | Select-Object -Last 8
   if ($LASTEXITCODE) { throw 'GUI test build failed' }
-  $proc=Start-Process -FilePath (Join-Path $case 'build/BF1BotSrvLauncher.exe') -ArgumentList ('"'+$case+'" "'+$game+'"') -WindowStyle Hidden -PassThru
+  $proc=Start-Process -FilePath (Join-Path $case 'build/lite/BF1BotSrvLauncher.exe') -ArgumentList ('"'+$case+'" "'+$game+'"') -WindowStyle Hidden -PassThru
   if (!$proc.WaitForExit(12000)) { $proc.Kill(); $proc.WaitForExit(); throw 'GUI flow timed out' }
   if ($proc.ExitCode) { $message=Get-Content -LiteralPath (Join-Path $case 'gui-error.txt') -ErrorAction SilentlyContinue; throw "GUI flow failed: $($proc.ExitCode) $message" }
-  'PASS: native forms, Frosty refresh, target save/cancel, accounts, presets, diagnostics, about, 96/120/144 PPI layout'
+  'PASS: Lite forms, missing component, accounts, MSK settings, about and DPI layout'
 } finally {
   $actual=(Resolve-Path -LiteralPath $case).Path
   if ([IO.Path]::GetDirectoryName($actual) -eq $parent.TrimEnd('\') -and [IO.Path]::GetFileName($actual) -eq $caseName) {

@@ -16,7 +16,7 @@ begin
   Result := '';
   S := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
   try
-    if S.Size > Limit then raise Exception.Create('文件过大：' + ExtractFileName(Path));
+    if S.Size > Limit then raise Exception.CreateFmt('文件过大（%s）',[ExtractFileName(Path)]);
     SetLength(Result, S.Size);
     if Length(Result)>0 then S.ReadBuffer(Result[1], Length(Result));
   finally S.Free end;

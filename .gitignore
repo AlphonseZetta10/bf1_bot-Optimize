@@ -1,6 +1,5 @@
 # Lazarus / Free Pascal
 /build/
-/proxy/dinput8.dll
 /src/BF1Native.res
 *.lps
 *.ppu
@@ -18,5 +17,5 @@
 /user-presets/
 /.lcl-game-directory
 /.lcl-game-directory*.tmp
-/.lcl-frosty.json
-/.lcl-frosty.json*.tmp
+/.lcl-*.json
+/.lcl-*.json*.tmp

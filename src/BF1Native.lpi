@@ -16,8 +16,8 @@
   </ProjectOptions>
   <CompilerOptions>
     <Version Value="11"/>
-    <Target><Filename Value="../build/BF1BotSrvLauncher"/></Target>
-    <SearchPaths><UnitOutputDirectory Value="../build/units/$(TargetCPU)-$(TargetOS)"/></SearchPaths>
+    <Target><Filename Value="../build/lite/BF1BotSrvLauncher"/></Target>
+    <SearchPaths><UnitOutputDirectory Value="../build/lite/units/$(TargetCPU)-$(TargetOS)"/></SearchPaths>
     <Linking><Debugging><GenerateDebugInfo Value="False"/></Debugging><Options><Win32><GraphicApplication Value="True"/></Win32></Options></Linking>
   </CompilerOptions>
 </CONFIG>

@@ -1,6 +1,6 @@
 # Distribution contract shared by the packager and the release tests.
 function Get-LauncherFiles {
-    'BF1BotSrvLauncher.exe', 'VERSION', 'LICENSE', 'README.md', 'assets/settings.json'
+    'BF1BotSrvLauncher.exe', 'VERSION', 'LICENSE', 'README.md'
 }
 function Read-LauncherVersion([string]$Value) {
     $value = $Value.Trim()

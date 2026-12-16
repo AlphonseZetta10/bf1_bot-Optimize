@@ -10,7 +10,7 @@ $version = Read-LauncherVersion ([IO.File]::ReadAllText((Join-Path $root 'VERSIO
 if ($LASTEXITCODE) { throw 'Launcher build failed' }
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $root 'build/lite/release' }
 $folder = [IO.Directory]::CreateDirectory($OutputDirectory).FullName
-$name = "BF1BotSrvLauncher-Lite-v$version-win-x64.zip"
+$name = "BF1BotSrvLauncher-Lite-MSK0.4-preview-v$version-win-x64.zip"
 $dest = Join-Path $folder $name
 $token = [guid]::NewGuid().ToString('N')
 $temp = Join-Path $folder "$name.$token.tmp"

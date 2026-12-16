@@ -8,7 +8,7 @@ procedure ReleaseGameLock(Guard:THandle);
 function GameRunning(const Exe:UnicodeString; Strict:Boolean=False):Boolean;
 procedure CheckGameStopped(const Dir:string);
 implementation
-uses JwaTlHelp32;
+uses JwaTlHelp32, LocalFiles;
 
 function DirectoryKey(const Dir:string):string;
 var H:THandle; Info:BY_HANDLE_FILE_INFORMATION;
@@ -80,7 +80,7 @@ procedure CheckGameStopped(const Dir:string);
 var Prefix:UnicodeString;
 begin
   Prefix:=UTF8Decode(IncludeTrailingPathDelimiter(ExpandFileName(Dir)));
-  if GameRunning(Prefix+'BF1OFFLINE.exe',True) or GameRunning(Prefix+'bf1.exe',True) then
+  if GameRunning(Prefix+OfflineExe,True) or GameRunning(Prefix+'bf1.exe',True) then
     raise Exception.Create('游戏正在运行，请退出游戏后重试。');
 end;
 end.

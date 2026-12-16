@@ -8,7 +8,7 @@ type
     DirectoryBox: TGroupBox;
     DirectoryEdit: TEdit;
     BrowseButton, DetectButton, StartButton, RefreshButton: TButton;
-    GameplayButton, HistoryButton, AccountButton: TButton;
+    GameplayButton, NicknameButton: TButton;
     Pages: TPageControl;
     OverviewTab, AboutTab: TTabSheet;
     FilesView: TListView;
@@ -26,12 +26,11 @@ type
     procedure RevealFileClick(Sender: TObject);
     procedure OpenProjectClick(Sender: TObject);
     procedure CopyProjectClick(Sender: TObject);
-    procedure GameplayClick(Sender: TObject);
     procedure DetectClick(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
     procedure RefreshClick(Sender: TObject);
-    procedure HistoryClick(Sender:TObject);
-    procedure AccountClick(Sender: TObject);
+    procedure GameplayClick(Sender: TObject);
+    procedure NicknameClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
   private
     FRoot: string;
@@ -42,7 +41,7 @@ type
   end;
 var LauncherWindow: TLauncherWindow;
 implementation
-uses LCLIntf, Clipbrd, SettingsDocuments, AccountEditor, GameplayEditor,
+uses LCLIntf, Clipbrd, NicknameEditor, GameplayEditor,
   InstallationReport, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 function LicenseParagraphs(const FileName: string): string;
@@ -89,9 +88,8 @@ procedure TLauncherWindow.RefreshGame;
 var I: Integer; Item: TListItem; Dir: string; State:TInstallation;
 begin
   Dir := DirectoryEdit.Text;
-  AccountButton.Enabled := HasGameFile(Dir,'bf1.exe') or HasGameFile(Dir,'BF1OFFLINE.exe');
-  GameplayButton.Enabled := AccountButton.Enabled;
-  HistoryButton.Enabled := AccountButton.Enabled;
+  NicknameButton.Enabled := HasGameFile(Dir,'bf1.exe') or HasGameFile(Dir,OfflineExe);
+  GameplayButton.Enabled := NicknameButton.Enabled;
   State := InspectInstallation(Dir);
   FilesView.Items.BeginUpdate;
   try
@@ -190,37 +188,22 @@ end;
 
 procedure TLauncherWindow.GameplayClick(Sender: TObject);
 begin
-  try EditGameplay(FRoot,DirectoryEdit.Text,Self); RefreshGame
-  except on E: Exception do ShowError(E.Message) end;
-end;
-procedure TLauncherWindow.HistoryClick(Sender:TObject);
-var D:TForm; L:TListBox; B:TButton; Id:string;
-begin
-  D:=TForm.CreateNew(Self);
   try
-    D.Caption:='配置备份'; D.Position:=poOwnerFormCenter; D.SetBounds(100,100,420,320);
-    B:=TButton.Create(D); B.Parent:=D; B.Align:=alBottom; B.Caption:='恢复所选备份'; B.ModalResult:=mrOK;
-    L:=TListBox.Create(D); L.Parent:=D; L.Align:=alClient;
-    try
-      ListBackups(DirectoryEdit.Text,L.Items);
-      if L.Items.Count=0 then begin Status.SimpleText:='暂无备份。保存玩法或地图更改时会自动备份。'; Exit end;
-      L.ItemIndex:=0;
-      if (D.ShowModal<>mrOK) or (L.ItemIndex<0) then Exit;
-      Id:=L.Items[L.ItemIndex];
-      if MessageDlg('恢复备份',Format('要恢复备份 %s 中的设置吗？当前账号信息将保留。',[Id]),mtConfirmation,[mbYes,mbNo],0)<>mrYes then Exit;
-      RestoreBackup(FRoot,DirectoryEdit.Text,Id);
-      RefreshClick(nil);
-      Status.SimpleText:=Format('已恢复备份 %s。',[Id]);
-    except on E:Exception do ShowError(E.Message) end;
-  finally D.Free end;
+    if EditGameplay(DirectoryEdit.Text, Self) then begin
+      RefreshGame;
+      Status.SimpleText := '玩法设置已保存到 config.txt。';
+    end;
+  except
+    on E: Exception do ShowError(E.Message);
+  end;
 end;
 
-procedure TLauncherWindow.AccountClick(Sender: TObject);
+procedure TLauncherWindow.NicknameClick(Sender: TObject);
 begin
   try
-    if EditAccount(DirectoryEdit.Text, Self) then begin
+    if EditNickname(DirectoryEdit.Text, Self) then begin
       RefreshGame;
-      Status.SimpleText := '账号设置已保存到 config.txt。';
+      Status.SimpleText := '玩家昵称已保存到 config.txt。';
     end;
   except
     on E: Exception do ShowError(E.Message);

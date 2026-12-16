@@ -17,12 +17,10 @@ $files = @(Get-LauncherFiles)
 $zip = [IO.Compression.ZipFile]::OpenRead($package)
 try {
     if ($zip.Entries.Count -ne ($files.Count + 1)) { throw 'Unexpected archive entry count' }
-    $allowed = @('BF1BotSrvLauncher.exe', 'VERSION', 'LICENSE', 'README.md', 'assets/settings.json', 'manifest.json')
+    $allowed = @('BF1BotSrvLauncher.exe', 'VERSION', 'LICENSE', 'README.md', 'manifest.json')
     foreach ($entry in $zip.Entries) {
         if ($entry.FullName -cnotin $allowed) { throw "Unexpected Lite file: $($entry.FullName)" }
     }
-    $schema = Read-EntryText $zip.GetEntry('assets/settings.json') | ConvertFrom-Json
-    if (!$schema -or ($schema | Where-Object { $_.file -notin 'game','map' })) { throw 'Invalid MSK settings' }
     $manifest = Read-EntryText $zip.GetEntry('manifest.json') | ConvertFrom-Json
     if ($manifest.product -cne 'BF1BotSrvLauncher-Lite') { throw 'Unexpected product' }
     $version = Read-LauncherVersion (Read-EntryText $zip.GetEntry('VERSION'))

@@ -1,0 +1,52 @@
+object NicknameForm: TNicknameForm
+  ClientWidth = 460
+  ClientHeight = 148
+  Caption = '修改昵称'
+  Position = poOwnerFormCenter
+  BorderStyle = bsDialog
+  Font.Name = 'Microsoft YaHei UI'
+  Font.Height = -14
+  ActiveControl = NameEdit
+  object NameLabel: TLabel
+    Left = 20
+    Top = 24
+    Caption = '玩家昵称'
+    FocusControl = NameEdit
+  end
+  object NameEdit: TEdit
+    Left = 104
+    Top = 20
+    Width = 336
+    Height = 28
+    TabOrder = 0
+  end
+  object StorageNote: TLabel
+    Left = 20
+    Top = 62
+    Width = 420
+    Height = 28
+    AutoSize = False
+    WordWrap = True
+    Caption = '仅修改游戏目录中 config.txt 的玩家昵称。'
+  end
+  object SaveButton: TButton
+    Left = 244
+    Top = 100
+    Width = 92
+    Height = 32
+    Caption = '保存'
+    Default = True
+    OnClick = SaveClick
+    TabOrder = 1
+  end
+  object CancelButton: TButton
+    Left = 348
+    Top = 100
+    Width = 92
+    Height = 32
+    Caption = '取消'
+    Cancel = True
+    ModalResult = 2
+    TabOrder = 2
+  end
+end

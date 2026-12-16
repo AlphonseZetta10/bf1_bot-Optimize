@@ -34,7 +34,7 @@ begin
   Manifest := SteamRoot + '\steamapps\libraryfolders.vdf';
   Check(FindSteamGame(SteamRoot), '');
   WriteFixture(Manifest, '"libraryfolders" { "1" { "path" "' + Entry + '" } }');
-  WriteFixture(Game + '\BF1OFFLINE.exe', '');
+  WriteFixture(Game + '\bf1_no_drm.exe', '');
   Check(FindSteamGame(SteamRoot), '');
   WriteFixture(Game + '\bf1.exe', '');
   Check(FindSteamGame(SteamRoot), Game);

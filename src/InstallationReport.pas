@@ -1,12 +1,12 @@
 unit InstallationReport;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
-uses Classes, SysUtils;
+uses Classes, SysUtils, LocalFiles;
 const
-  Components: array[0..4] of string =
-    ('bf1.exe','BF1OFFLINE.exe','dinput8.dll','config.txt','MapList.txt');
-  ComponentRoles: array[0..4] of string =
-    ('游戏本体','离线启动程序','MSK 模组','账号与玩法设置','地图列表');
+  Components: array[0..3] of string =
+    ('bf1.exe',OfflineExe,'dinput8.dll','config.txt');
+  ComponentRoles: array[0..3] of string =
+    ('游戏本体','离线启动程序','MSK 模组','玩家配置');
 type
   TInstallation = record
     Status: array[Low(Components)..High(Components)] of string;
@@ -14,7 +14,7 @@ type
   end;
 function InspectInstallation(const Dir:string):TInstallation;
 implementation
-uses RegExpr, LocalFiles;
+uses RegExpr;
 type EInvalidImage=class(Exception);
 // Parse raw PE data without mapping code into the launcher. Offsets here are zero-based.
 function ExportIdentity(const Data:RawByteString):string;
@@ -105,7 +105,6 @@ begin
   if Dir='' then Exit('尚未选择目录');
   Path:=IncludeTrailingPathDelimiter(Dir)+Name;
   if not FileExists(Path) then begin
-    if SameText(Name,'MapList.txt') then Exit('未找到（可选）');
     if SameText(Name,'config.txt') then Exit('尚未创建');
     Exit('未找到');
   end;
@@ -150,8 +149,8 @@ begin
   for I:=Low(Components) to High(Components) do begin
     Result.Status[I]:=ComponentStatus(Dir,Components[I],Valid);
     if Valid or (Result.Issue<>'') then Continue;
-    if Components[I]='BF1OFFLINE.exe' then
-      Result.Issue:='请检查 BF1OFFLINE.exe，确认后点击「刷新」。'
+    if Components[I]=OfflineExe then
+      Result.Issue:='请检查 '+OfflineExe+'，确认后点击「刷新」。'
     else if Components[I]='dinput8.dll' then
       Result.Issue:='请检查原版 MSK 的 dinput8.dll，确认后点击「刷新」。';
   end;

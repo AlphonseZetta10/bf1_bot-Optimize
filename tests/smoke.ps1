@@ -24,9 +24,9 @@ try {
         if ($LASTEXITCODE) { throw 'Steam detection test failed' }
     } finally { Pop-Location }
     'PASS: Steam default and external libraries, original executable and offline-only folders'
-    $fixture = Join-Path $case 'BF1OFFLINE.lpr'
+    $fixture = Join-Path $case 'bf1_no_drm.lpr'
     [IO.File]::WriteAllText($fixture, @'
-program BF1OFFLINE;
+program bf1_no_drm;
 {$mode objfpc}{$apptype gui}
 uses SysUtils, Windows;
 var F: Text; I: Integer;
@@ -44,7 +44,7 @@ end.
 '@)
     & $Compiler "-FE$case" "-FU$case" $fixture | Out-Host
     if ($LASTEXITCODE) { throw 'Could not build test fixture' }
-    Copy-Item -LiteralPath (Join-Path $case 'BF1OFFLINE.exe') -Destination $game
+    Copy-Item -LiteralPath (Join-Path $case 'bf1_no_drm.exe') -Destination $game
     $argsText = '--root "' + $root + '" --play --game-dir "' + $game + '"'
     CheckExit '--unknown' 2
     CheckExit ('--root "' + $root + '" --play --game-dir "' + (Join-Path $case 'missing') + '"') 1
@@ -73,9 +73,9 @@ end.
     'PASS: stock MSK launch, Unicode path, no extra arguments, unchanged DLL, working directory and duplicate process'
 } finally {
     [IO.File]::WriteAllText((Join-Path $game 'finish'), '')
-    $fixtureExe = Join-Path $game 'BF1OFFLINE.exe'
+    $fixtureExe = Join-Path $game 'bf1_no_drm.exe'
     $limit = (Get-Date).AddSeconds(5)
-    while ((Get-Process -Name BF1OFFLINE -ErrorAction SilentlyContinue | Where-Object Path -eq $fixtureExe) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 100 }
+    while ((Get-Process -Name bf1_no_drm -ErrorAction SilentlyContinue | Where-Object Path -eq $fixtureExe) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 100 }
     $actual = (Resolve-Path -LiteralPath $case).Path
     if ([IO.Path]::GetFullPath($actual) -eq [IO.Path]::GetFullPath($case) -and
         [IO.Path]::GetFileName($actual) -match '^bf1-lcl-[0-9a-f]{32}$' -and

@@ -2,6 +2,7 @@ unit LocalFiles;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Classes, SysUtils;
+const OfflineExe = 'bf1_no_drm.exe';
 function SameBytes(const A,B: RawByteString): Boolean;
 function ReadBytes(const Path: string; Limit: Int64 = 8388608): RawByteString;
 procedure WriteBytesAtomic(const Path: string; const Data: RawByteString);
@@ -40,7 +41,7 @@ function GameFile(const Dir, Name: string): string;
 begin
   if (Dir='') or not DirectoryExists(Dir) or
      not (FileExists(IncludeTrailingPathDelimiter(Dir)+'bf1.exe') or
-          FileExists(IncludeTrailingPathDelimiter(Dir)+'BF1OFFLINE.exe')) then
+          FileExists(IncludeTrailingPathDelimiter(Dir)+OfflineExe)) then
     raise Exception.Create('请先选择有效的游戏目录。');
   Result := IncludeTrailingPathDelimiter(Dir) + Name;
 end;

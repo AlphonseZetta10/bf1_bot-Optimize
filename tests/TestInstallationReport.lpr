@@ -40,6 +40,10 @@ begin
   try
     if InspectInstallation(Dir).Issue='' then Halt(1);
     WriteBytesAtomic(Dir+'/BF1OFFLINE.exe',ReadBytes(ParamStr(0)));
+    WriteBytesAtomic(Path,Fixture('dinput8_5161504_v400.dll'));
+    if Pos('bf1_no_drm.exe',InspectInstallation(Dir).Issue)=0 then Halt(6);
+    DeleteFile(Path);
+    WriteBytesAtomic(Dir+'/bf1_no_drm.exe',ReadBytes(ParamStr(0)));
     if InspectInstallation(Dir).Issue='' then Halt(2);
     WriteBytesAtomic(Path,'invalid');
     if InspectInstallation(Dir).Issue='' then Halt(3);
@@ -49,6 +53,7 @@ begin
     if InspectInstallation(Dir).Issue<>'' then Halt(5);
   finally
     DeleteFile(Path);
+    DeleteFile(Dir+'/bf1_no_drm.exe');
     DeleteFile(Dir+'/BF1OFFLINE.exe');
     RemoveDir(Dir);
   end;

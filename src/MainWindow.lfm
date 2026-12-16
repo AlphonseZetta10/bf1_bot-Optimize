@@ -5,7 +5,7 @@ object LauncherWindow: TLauncherWindow
   Height = 498
   ClientWidth = 720
   ClientHeight = 498
-  Caption = 'BF1BOT Lite · 原版 MSK 启动器'
+  Caption = 'BF1BOT Lite · MSK v0.4 临时版'
   ActiveControl = Pages
   Font.Name = 'Microsoft YaHei UI'
   Font.Height = -14
@@ -69,7 +69,7 @@ object LauncherWindow: TLauncherWindow
         Height = 44
         AutoSize = False
         WordWrap = True
-        Caption = '启动前会检查 BF1OFFLINE.exe 和 dinput8.dll。右键单击文件可打开所在目录。'
+        Caption = '启动前会检查 bf1_no_drm.exe 和 dinput8.dll。右键单击文件可打开所在目录。'
       end
       object FilesView: TListView
         Align = alClient
@@ -191,34 +191,24 @@ object LauncherWindow: TLauncherWindow
     TabOrder = 2
   end
   object GameplayButton: TButton
-    Left = 106
+    Left = 322
     Top = 432
     Width = 100
     Height = 32
-    Anchors = [akLeft, akBottom]
+    Anchors = [akRight, akBottom]
     Caption = '玩法设置…'
     OnClick = GameplayClick
     TabOrder = 3
   end
-  object HistoryButton: TButton
-    Left = 216
-    Top = 432
-    Width = 100
-    Height = 32
-    Anchors = [akLeft, akBottom]
-    Caption = '配置备份…'
-    OnClick = HistoryClick
-    TabOrder = 4
-  end
-  object AccountButton: TButton
+  object NicknameButton: TButton
     Left = 432
     Top = 432
     Width = 100
     Height = 32
     Anchors = [akRight, akBottom]
-    Caption = '账号设置…'
-    OnClick = AccountClick
-    TabOrder = 5
+    Caption = '修改昵称…'
+    OnClick = NicknameClick
+    TabOrder = 4
   end
   object StartButton: TButton
     Left = 542
@@ -230,7 +220,7 @@ object LauncherWindow: TLauncherWindow
     Default = True
     Enabled = False
     OnClick = StartClick
-    TabOrder = 6
+    TabOrder = 5
   end
   object Status: TStatusBar
     SimplePanel = True

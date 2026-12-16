@@ -1,63 +1,74 @@
 program TestNativeFlow;
 {$mode objfpc}{$H+}{$codepage utf8}
-uses Interfaces,Windows,Forms,Controls,ExtCtrls,StdCtrls,SysUtils,MainWindow,GameplayEditor,AccountEditor,
+uses Interfaces,Windows,Forms,Controls,ExtCtrls,StdCtrls,SysUtils,MainWindow,NicknameEditor,GameplayEditor,
   LocalFiles,Classes,LazUTF8;
 type TProbe=class
   Clock:TTimer;
-  Seen:Boolean;
-  AccountStep: Integer;
-  procedure InspectAccount(Sender: TObject);
-  procedure Inspect(Sender:TObject);
+  NicknameStep, GameplayStep: Integer;
+  procedure InspectGameplay(Sender: TObject);
+  procedure InspectNickname(Sender: TObject);
 end;
-procedure TProbe.InspectAccount(Sender: TObject);
-var Form: TAccountForm;
+procedure TProbe.InspectNickname(Sender: TObject);
+var Form: TNicknameForm;
 begin
-  if not (Screen.ActiveCustomForm is TAccountForm) then Exit;
+  if not (Screen.ActiveCustomForm is TNicknameForm) then Exit;
   Clock.Enabled := False;
-  Form := TAccountForm(Screen.ActiveCustomForm);
-  if (Form.PasswordEdit.Text <> '') or (Form.PasswordEdit.PasswordChar = #0) then Halt(20);
-  case AccountStep of
+  Form := TNicknameForm(Screen.ActiveCustomForm);
+  if (Form.FindComponent('EmailEdit')<>nil) or (Form.FindComponent('PasswordEdit')<>nil) then Halt(20);
+  case NicknameStep of
     0: begin
-      Form.EmailEdit.Text := 'test+bot@example.invalid';
-      Form.PasswordEdit.Text := 'abc#12;3=4';
-      Form.ShowPassword.Checked := True;
-      if Form.PasswordEdit.PasswordChar <> #0 then Halt(21);
-      Form.ShowPassword.Checked := False;
-      if Form.PasswordEdit.PasswordChar = #0 then Halt(22);
-      Form.NameEdit.Text := '测试昵称';
+      if Form.NameEdit.Text <> 'Original' then Halt(21);
+      Form.NameEdit.Text := ' 测试昵称 ';
       Form.SaveButton.Click;
     end;
     1: begin
-      if (Form.EmailEdit.Text <> 'test+bot@example.invalid') or (UTF8Decode(Form.NameEdit.Text) <> '测试昵称') then Halt(23);
-      Form.PasswordEdit.Text := 'discard';
+      if UTF8Decode(Form.NameEdit.Text) <> '测试昵称' then Halt(22);
+      Form.NameEdit.Text := 'discard';
       Form.CancelButton.Click;
     end;
-    2: begin
-      Form.NameEdit.Text := '改名';
-      Form.SaveButton.Click;
-    end;
   end;
-  Inc(AccountStep);
+  Inc(NicknameStep);
 end;
 
-procedure TProbe.Inspect(Sender:TObject);
-var F:TGameplayForm;
+procedure TProbe.InspectGameplay(Sender: TObject);
+var F: TGameplayForm;
 begin
   if not (Screen.ActiveCustomForm is TGameplayForm) then Exit;
-  Clock.Enabled:=False;
-  F:=TGameplayForm(Screen.ActiveCustomForm);
-  if F.Fields.Items.Count<>32 then Halt(11);
-  F.Filter.Text:='地图轮换';
-  if (F.Fields.Items.Count<>1) or (UTF8Decode(F.Fields.Items[0].Caption)<>'地图轮换') or
-     (UTF8Decode(F.Fields.Items[0].SubItems[1])<>'征服') then Halt(14);
-  F.Filter.Text:='行动模式';
-  if (F.Fields.Items.Count<>6) or (UTF8Decode(F.Fields.Items[0].SubItems[1])<>'原版默认值') then Halt(15);
-  F.Filter.Text:='not-a-matching-key';
-  if (F.Fields.Items.Count<>0) or (Pos('没有匹配',F.Help.Caption)=0) then Halt(16);
-  F.Filter.Text:='game.Bots.Count';
-  if (F.Fields.Items.Count<>1) or (UTF8Decode(F.Fields.Items[0].SubItems[0])<>'初始人机数量') then Halt(12);
-  Seen:=True;
-  F.CancelButton.Click;
+  Clock.Enabled := False;
+  F := TGameplayForm(Screen.ActiveCustomForm);
+  case GameplayStep of
+    0: begin
+      if (F.CountEdit.Text<>'0') or (F.ModeEdit.Text<>'Conquest0') or
+         (F.XPEdit.Text<>'10000') or (F.RankEdit.Text<>'100') or
+         not F.UnlockCheck.Checked or not F.BayonetCheck.Checked or
+         not F.RouteCheck.Checked or F.RateCheck.Checked then Halt(70);
+      F.CountEdit.Text := '35';
+      F.ModeEdit.Text := 'Rush0';
+      F.XPEdit.Text := '2500';
+      F.RankEdit.Text := '125';
+      F.UnlockCheck.Checked := False;
+      F.BayonetCheck.Checked := False;
+      F.RouteCheck.Checked := False;
+      F.RateCheck.Checked := True;
+      F.SaveButton.Click;
+    end;
+    1: begin
+      if (F.CountEdit.Text<>'35') or (F.ModeEdit.Text<>'Rush0') or
+         (F.XPEdit.Text<>'2500') or (F.RankEdit.Text<>'125') or
+         F.UnlockCheck.Checked or F.BayonetCheck.Checked or
+         F.RouteCheck.Checked or not F.RateCheck.Checked then Halt(71);
+      F.CountEdit.Text := '100';
+      F.RateCheck.Checked := False;
+      F.CancelButton.Click;
+    end;
+    2: begin
+      if (F.ModeEdit.Text<>'CustomMode7') or (F.XPEdit.Text<>'') or
+         (F.RouteCheck.State<>cbGrayed) then Halt(72);
+      F.CountEdit.Text := '255';
+      F.SaveButton.Click;
+    end;
+  end;
+  Inc(GameplayStep);
 end;
 
 function FlatText(const S: string): string;
@@ -65,6 +76,18 @@ begin
   Result := StringReplace(Trim(AdjustLineBreaks(S)),LineEnding,' ',[rfReplaceAll]);
 end;
 
+const
+  Sample='[Player]'+#13#10+'UnlockAll=1'+#13#10+'# nickname'+#13#10+'Name=Original'+#13#10+
+         '[Match]'+#13#10+'Mode=Conquest0'+#13#10+'[Bots]'+#13#10+'Count = 0 ; bots'+#13#10+
+         'BayonetCharge=1'+#13#10+'ManualGroundRoute=1'+#13#10+'[Progression]'+#13#10+
+         'XPPerRank=10000'+#13#10+'MaxRank=100'+#13#10+'[Network]'+#13#10+'Enable60Hz=0'+#13#10+
+         'Unknown=preserved';
+  Edited='[Player]'+#13#10+'UnlockAll=0'+#13#10+'# nickname'+#13#10+'Name=测试昵称'+#13#10+
+         '[Match]'+#13#10+'Mode=Rush0'+#13#10+'[Bots]'+#13#10+'Count = 35 ; bots'+#13#10+
+         'BayonetCharge=0'+#13#10+'ManualGroundRoute=0'+#13#10+'[Progression]'+#13#10+
+         'XPPerRank=2500'+#13#10+'MaxRank=125'+#13#10+'[Network]'+#13#10+'Enable60Hz=1'+#13#10+
+         'Unknown=preserved';
+  Partial='[Match]'+#10+'Mode=CustomMode7'+#10+'[Bots]'+#10;
 var W:TLauncherWindow; Runner:TProbe; Root,Game:string; I,PPI:Integer;
 begin
   try
@@ -74,34 +97,39 @@ begin
   W.OpenProject(Root,Game); W.Show; Application.ProcessMessages;
   if (W.Pages.ActivePage<>W.OverviewTab) or (W.Pages.PageCount<>2) or
      (UTF8Decode(W.OverviewTab.Caption)<>'概览') then Halt(34);
-  if W.StartButton.Enabled or not W.AccountButton.Enabled or (W.FilesView.Items.Count<>5) then Halt(35);
-  if UTF8Decode(W.FilesView.Items[4].SubItems[1])<>'未找到（可选）' then Halt(37);
-  WriteBytesAtomic(Game+'/BF1OFFLINE.exe',ReadBytes(ParamStrUTF8(0)));
+  if W.StartButton.Enabled or not W.NicknameButton.Enabled or (W.FilesView.Items.Count<>4) then Halt(35);
+  if (W.FilesView.Items[1].SubItems[0]<>'bf1_no_drm.exe') or
+     not W.GameplayButton.Enabled or (W.FindComponent('HistoryButton')<>nil) then Halt(37);
+  WriteBytesAtomic(Game+'/config.txt',Sample);
+  WriteBytesAtomic(Game+'/bf1_no_drm.exe',ReadBytes(ParamStrUTF8(0)));
   W.RefreshButton.Click;
   if W.StartButton.Enabled or (Pos('dinput8.dll',W.Status.SimpleText)=0) then Halt(36);
   Runner:=TProbe.Create;
   Runner.Clock:=TTimer.Create(W); Runner.Clock.Enabled:=False; Runner.Clock.Interval:=100;
   W.Width := W.Constraints.MinWidth;
   Application.ProcessMessages;
-  if (W.AccountButton.Left < W.HistoryButton.Left + W.HistoryButton.Width) or
-     (W.AccountButton.Left + W.AccountButton.Width > W.StartButton.Left) or
-     (W.AccountButton.Top <> W.StartButton.Top) then Halt(24);
-  Runner.Clock.OnTimer := @Runner.InspectAccount;
-  for I := 1 to 3 do begin
+  if (W.NicknameButton.Left < W.RefreshButton.Left + W.RefreshButton.Width) or
+     (W.NicknameButton.Left + W.NicknameButton.Width > W.StartButton.Left) or
+     (W.NicknameButton.Top <> W.StartButton.Top) then Halt(24);
+  Runner.Clock.OnTimer := @Runner.InspectNickname;
+  for I := 1 to 2 do begin
     Runner.Clock.Enabled := True;
-    W.AccountButton.Click;
-    if Runner.AccountStep <> I then Halt(25);
-    if Pos('EA_password=abc#12;3=4', ReadBytes(Game+'/config.txt'))=0 then Halt(26);
+    W.NicknameButton.Click;
+    if Runner.NicknameStep <> I then Halt(25);
+    if not SameBytes(ReadBytes(Game+'/config.txt'),StringReplace(Sample,'Original','测试昵称',[])) then Halt(26);
   end;
-  if Pos('Name=改名', ReadBytes(Game+'/config.txt'))=0 then Halt(27);
   if DirectoryExists(Game+'/.bf1bot_lite_backups') then Halt(28);
-  WriteBytesAtomic(Game+'/MapList.txt','A;Conquest0;1'+#10);
-  WriteBytesAtomic(Game+'/config.txt',ReadBytes(Game+'/config.txt')+#10+'[Operations]'+#10+'InitialTickets=-1'+#10);
-  Runner.Clock.OnTimer:=@Runner.Inspect;
-  Runner.Clock.Enabled:=True;
-  W.GameplayButton.Click;
-  if not Runner.Seen or DirectoryExists(Game+'/.bf1bot_lite_backups') then Halt(13);
-  if ReadBytes(Game+'/MapList.txt')<>'A;Conquest0;1'+#10 then Halt(17);
+  Runner.Clock.OnTimer := @Runner.InspectGameplay;
+  for I := 1 to 3 do begin
+    if I=3 then WriteBytesAtomic(Game+'/config.txt',Partial);
+    Runner.Clock.Enabled := True;
+    W.GameplayButton.Click;
+    if Runner.GameplayStep<>I then Halt(73);
+    if I<3 then begin
+      if not SameBytes(ReadBytes(Game+'/config.txt'),Edited) then Halt(74);
+    end else if not SameBytes(ReadBytes(Game+'/config.txt'),Partial+'Count=255'+#10) then Halt(75);
+  end;
+  if FileExists(Game+'/MapList.txt') then Halt(29);
   W.Height := W.Constraints.MinHeight;
   W.Pages.ActivePage := W.AboutTab;
   Application.ProcessMessages;
@@ -126,8 +154,9 @@ begin
        (W.DetectButton.BoundsRect.Right>W.BrowseButton.Left) or
        (W.BrowseButton.BoundsRect.Right>W.DirectoryBox.ClientWidth) then Halt(39);
     if (W.FilesView.BoundsRect.Bottom>W.HelpLabel.Top) or
-       (W.HistoryButton.BoundsRect.Right>W.AccountButton.Left) or
-       (W.AccountButton.BoundsRect.Right>W.StartButton.Left) then Halt(62);
+       (W.RefreshButton.BoundsRect.Right>W.GameplayButton.Left) or
+       (W.GameplayButton.BoundsRect.Right>W.NicknameButton.Left) or
+       (W.NicknameButton.BoundsRect.Right>W.StartButton.Left) then Halt(62);
   end;
   Runner.Clock.Free; Runner.Free;
   except on E:Exception do begin WriteBytesAtomic(Root+'/gui-error.txt',E.ClassName+': '+E.Message); Halt(45) end end;

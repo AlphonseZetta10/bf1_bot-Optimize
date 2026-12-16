@@ -14,13 +14,13 @@ type
     FCodec: array[TSettingsFile] of Byte;
     function FilePath(K: TSettingsFile): string;
     procedure Load(K: TSettingsFile);
-    procedure CommitChanges(AccountOnly: Boolean);
+    procedure CommitChanges(NicknameOnly: Boolean);
   public
     constructor Create(const Dir: string);
     function Text(K: TSettingsFile): RawByteString;
     procedure SetText(K: TSettingsFile; const Value: RawByteString);
-    procedure ReadAccount(out Email, PlayerName: string; out HasPassword: Boolean);
-    procedure SaveAccount(const Email, Password, PlayerName: string);
+    function ReadNickname: string;
+    procedure SaveNickname(const PlayerName: string);
     procedure Commit;
   end;
 procedure ListBackups(const Dir:string; List:TStrings);
@@ -198,47 +198,26 @@ begin
   Result := Encode(Result, Codec);
 end;
 
-procedure TSettingsFiles.ReadAccount(out Email, PlayerName: string; out HasPassword: Boolean);
-var Config, Value: RawByteString;
+function TSettingsFiles.ReadNickname: string;
+var Value: RawByteString;
 begin
-  Config := Text(sfGame);
-  Email := '';
-  PlayerName := '';
-  if FindValue(Config, 'EA', 'EA_email', Value) then Email := Value;
-  if FindValue(Config, 'Player', 'Name', Value) then PlayerName := Value;
-  HasPassword := FindValue(Config, 'EA', 'EA_password', Value) and (Value <> '');
+  if FindValue(Text(sfGame), 'Player', 'Name', Value) then Result := Value
+  else Result := '';
 end;
 
-procedure TSettingsFiles.SaveAccount(const Email, Password, PlayerName: string);
+procedure TSettingsFiles.SaveNickname(const PlayerName: string);
 var
   Config, Original: RawByteString;
-  OldEmail, OldName, Address, Nickname: string;
-  HasPassword: Boolean;
-  AtPos: Integer;
-  procedure CheckSingleLine(const Value: string);
-  var C: Char;
-  begin
-    for C in Value do
-      if C < ' ' then raise Exception.Create('账号设置不能包含换行或控制字符。');
-  end;
+  Nickname: string;
+  C: Char;
 begin
-  CheckSingleLine(Email);
-  CheckSingleLine(PlayerName);
-  CheckSingleLine(Password);
-  ReadAccount(OldEmail, OldName, HasPassword);
-  Address := Trim(Email);
+  for C in PlayerName do
+    if C < ' ' then raise Exception.Create('昵称不能包含换行或控制字符。');
   Nickname := Trim(PlayerName);
-  AtPos := Pos('@', Address);
-  if (AtPos <= 1) or (AtPos = Length(Address)) or (Pos('@', Address, AtPos+1) > 0)
-    or (Pos(' ', Address) > 0) then raise Exception.Create('请输入有效的 EA 邮箱。');
-  if (Password = '') and not HasPassword then raise Exception.Create('尚未保存密码，请输入 EA 密码。');
   if Nickname = '' then raise Exception.Create('请输入玩家昵称。');
-
   Original := Text(sfGame);
   Config := Original;
-  if Address <> OldEmail then SetValue(Config, 'EA', 'EA_email', Address);
-  if Password <> '' then SetValue(Config, 'EA', 'EA_password', Password);
-  if Nickname <> OldName then SetValue(Config, 'Player', 'Name', Nickname);
+  if Nickname <> ReadNickname then SetValue(Config, 'Player', 'Name', Nickname);
   SetText(sfGame, Config);
   try
     CommitChanges(True);
@@ -253,7 +232,7 @@ begin
   CommitChanges(False);
 end;
 
-procedure TSettingsFiles.CommitChanges(AccountOnly: Boolean);
+procedure TSettingsFiles.CommitChanges(NicknameOnly: Boolean);
 var K: TSettingsFile; Done: set of TSettingsFile; Path: string; Bytes: RawByteString; Guard: THandle;
   Folder,Id,BackupPath:string; Manifest:TJSONObject; Existing,Absent:TJSONArray;
   Changed:set of TSettingsFile;
@@ -272,9 +251,9 @@ begin
       else if (FRestoreExisting[K] and not FExists[K]) or
         not SameBytes(Encode(FText[K],FCodec[K]),FOriginal[K]) then Include(Changed,K);
     end;
-    if AccountOnly and (Changed - [sfGame] <> []) then
-      raise Exception.Create('账号设置须单独保存。');
-    if not AccountOnly and (Changed<>[]) then begin
+    if NicknameOnly and (Changed - [sfGame] <> []) then
+      raise Exception.Create('昵称须单独保存。');
+    if not NicknameOnly and (Changed<>[]) then begin
       Folder:=NewBackupFolder(FDir,Id); Manifest:=TJSONObject.Create;
       try
         Existing:=TJSONArray.Create; Absent:=TJSONArray.Create;

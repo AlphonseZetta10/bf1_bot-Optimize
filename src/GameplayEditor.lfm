@@ -1,71 +1,161 @@
 object GameplayForm: TGameplayForm
-  Width = 748
-  Height = 520
-  Constraints.MinWidth = 540
-  Constraints.MinHeight = 370
-  Position = poOwnerFormCenter
+  ClientWidth = 572
+  ClientHeight = 430
   Caption = '玩法设置'
-  object Filter: TEdit
-    Align = alTop
-    BorderSpacing.Around = 8
-    TextHint = '搜索分类、设置项或说明'
-    OnChange = FilterChange
-  end
-  object Help: TLabel
-    Align = alBottom
-    Height = 44
-    AutoSize = False
-    BorderSpacing.Around = 8
-    WordWrap = True
-    Caption = '单击设置项查看说明，双击修改。点击「保存」后写入游戏目录。'
-  end
-  object Actions: TPanel
-    Align = alBottom
-    Height = 42
-    BevelOuter = bvNone
-    object EditButton: TButton
-      Left = 8
-      Width = 96
-      Height = 30
-      Caption = '修改…'
-      OnClick = EditClick
+  Position = poOwnerFormCenter
+  BorderStyle = bsDialog
+  Font.Name = 'Microsoft YaHei UI'
+  Font.Height = -14
+  ActiveControl = CountEdit
+  object MatchGroup: TGroupBox
+    Left = 16
+    Top = 12
+    Width = 540
+    Height = 202
+    Caption = '对局与人机'
+    TabOrder = 0
+    object CountLabel: TLabel
+      Left = 16
+      Top = 12
+      Caption = '人机数量（0–255）'
+      FocusControl = CountEdit
     end
-    object SaveButton: TButton
-      Left = 116
-      Width = 116
-      Height = 30
-      Caption = '保存'
-      OnClick = SaveClick
+    object CountEdit: TEdit
+      Left = 16
+      Top = 38
+      Width = 212
+      Height = 28
+      TabOrder = 0
+      TextHint = '未设置'
     end
-    object CancelButton: TButton
-      Left = 244
-      Width = 80
-      Height = 30
-      Caption = '取消'
-      ModalResult = 2
-      Cancel = True
+    object ModeLabel: TLabel
+      Left = 270
+      Top = 12
+      Caption = '默认匹配模式'
+      FocusControl = ModeEdit
+    end
+    object ModeEdit: TComboBox
+      Left = 270
+      Top = 38
+      Width = 248
+      Height = 28
+      TabOrder = 1
+      Style = csDropDown
+      TextHint = '选择或输入模式代码'
+      Items.Strings = (
+        'Conquest0'
+        'Breakthrough0'
+        'Rush0'
+        'Domination0'
+        'TeamDeathMatch0'
+        'Frontlines0'
+        'AirAssault0'
+      )
+    end
+    object CountNote: TLabel
+      Left = 16
+      Top = 78
+      Caption = '若进图后没有自动添加人机，可在游戏聊天栏输入 !setbot 数量。'
+    end
+    object BayonetCheck: TCheckBox
+      Left = 16
+      Top = 111
+      Width = 235
+      Height = 24
+      Caption = '允许人机使用刺刀冲锋'
+      TabOrder = 2
+    end
+    object RateCheck: TCheckBox
+      Left = 270
+      Top = 111
+      Width = 244
+      Height = 24
+      Caption = '启用 60 Hz 服务器刷新率'
+      TabOrder = 3
+    end
+    object UnlockCheck: TCheckBox
+      Left = 16
+      Top = 144
+      Width = 495
+      Height = 24
+      Caption = '解锁全部装备（关闭后使用等级解锁）'
+      TabOrder = 4
     end
   end
-  object Fields: TListView
-    Align = alClient
-    BorderSpacing.Around = 8
-    ReadOnly = True
-    RowSelect = True
-    ViewStyle = vsReport
-    OnSelectItem = FieldSelect
-    OnDblClick = EditClick
-    Columns = <
-      item
-        Caption = '分类'
-        Width = 130
-      end
-      item
-        Caption = '设置项'
-        Width = 245
-      end
-      item
-        Caption = '当前值'
-        Width = 260
-      end>
+  object AdvancedGroup: TGroupBox
+    Left = 16
+    Top = 224
+    Width = 540
+    Height = 142
+    Caption = '高级设置'
+    TabOrder = 1
+    object RouteCheck: TCheckBox
+      Left = 16
+      Top = 8
+      Width = 237
+      Height = 24
+      Caption = '手动地面路线'
+      Hint = 'Bots.ManualGroundRoute'
+      ShowHint = True
+      TabOrder = 0
+    end
+    object RouteNote: TLabel
+      Left = 270
+      Top = 11
+      Caption = '模组作者建议保留此项原值。'
+    end
+    object XPLabel: TLabel
+      Left = 16
+      Top = 52
+      Caption = '每级经验'
+      FocusControl = XPEdit
+    end
+    object XPEdit: TEdit
+      Left = 96
+      Top = 48
+      Width = 132
+      Height = 28
+      TextHint = '未设置'
+      TabOrder = 1
+    end
+    object RankLabel: TLabel
+      Left = 270
+      Top = 52
+      Caption = '等级上限'
+      FocusControl = RankEdit
+    end
+    object RankEdit: TEdit
+      Left = 350
+      Top = 48
+      Width = 168
+      Height = 28
+      TextHint = '未设置'
+      TabOrder = 2
+    end
+    object ProgressNote: TLabel
+      Left = 16
+      Top = 89
+      Caption = '每级经验和等级上限为旧版测试选项，当前模组可能不会使用。'
+    end
+  end
+  object SaveButton: TButton
+    Left = 360
+    Top = 382
+    Width = 92
+    Height = 32
+    Caption = '保存'
+    Default = True
+    OnClick = SaveClick
+    TabOrder = 2
+  end
+  object CancelButton: TButton
+    Left = 464
+    Top = 382
+    Width = 92
+    Height = 32
+    Caption = '取消'
+    Cancel = True
+    ModalResult = 2
+    TabOrder = 3
   end
 end

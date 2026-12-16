@@ -9,12 +9,12 @@ procedure RememberGameDirectory(const Root, Dir: string);
 function HasGameFile(const Dir, Name: string): Boolean;
 procedure StartGame(const Dir: string);
 implementation
-uses Windows, GameGuard, LazUTF8, GameInstallation, InstallationReport;
+uses Windows, GameGuard, LazUTF8, GameInstallation, InstallationReport, LocalFiles;
 
 function IsRoot(const Dir: string): Boolean;
 begin
   Result := (Dir <> '') and FileExists(Dir + '/VERSION') and
-    FileExists(Dir + '/assets/settings.json');
+    FileExists(Dir + '/LICENSE');
 end;
 
 function FindProjectRoot(const ExplicitRoot: string): string;
@@ -22,7 +22,7 @@ var Dir, Parent: string; I: Integer;
 begin
   if ExplicitRoot <> '' then begin
     Result := ExpandFileName(ExplicitRoot);
-    if not IsRoot(Result) then raise Exception.Create('请指定包含 VERSION 和 assets/settings.json 的启动器目录。');
+    if not IsRoot(Result) then raise Exception.Create('请指定包含 VERSION 和 LICENSE 的启动器目录。');
     Exit;
   end;
   for I := 0 to 1 do begin
@@ -64,7 +64,7 @@ function LoadGameDirectory(const Root: string): string;
 begin
   Result := '';
   if FileExists(NativePreference(Root)) then Result := ReadFirstLine(NativePreference(Root));
-  if not (HasGameFile(Result, 'bf1.exe') or HasGameFile(Result, 'BF1OFFLINE.exe')) then
+  if not (HasGameFile(Result, 'bf1.exe') or HasGameFile(Result, OfflineExe)) then
     Result := FindInstalledGame;
 end;
 
@@ -76,8 +76,8 @@ end;
 procedure RememberGameDirectory(const Root, Dir: string);
 var Lines: TStringList; Temp: string; Id: TGUID;
 begin
-  if not (HasGameFile(Dir,'bf1.exe') or HasGameFile(Dir,'BF1OFFLINE.exe')) then
-    raise Exception.Create('请选择包含 bf1.exe 或 BF1OFFLINE.exe 的游戏目录。');
+  if not (HasGameFile(Dir,'bf1.exe') or HasGameFile(Dir,OfflineExe)) then
+    raise Exception.Create('请选择包含 bf1.exe 或 '+OfflineExe+' 的游戏目录。');
   CreateGUID(Id);
   Temp := NativePreference(Root) + GUIDToString(Id) + '.tmp';
   Lines := TStringList.Create;
@@ -92,8 +92,8 @@ end;
 procedure StartGame(const Dir: string);
 var Game: TProcess; Exe, Issue: string; Guard: THandle;
 begin
-  if not HasGameFile(Dir,'BF1OFFLINE.exe') then raise Exception.Create('游戏目录缺少 BF1OFFLINE.exe。');
-  Exe := ExpandFileName(IncludeTrailingPathDelimiter(Dir) + 'BF1OFFLINE.exe');
+  if not HasGameFile(Dir,OfflineExe) then raise Exception.Create('游戏目录缺少 '+OfflineExe+'。');
+  Exe := ExpandFileName(IncludeTrailingPathDelimiter(Dir) + OfflineExe);
   Guard := AcquireGameLock(Dir);
   try
     if GameRunning(UTF8Decode(Exe)) then raise Exception.Create('离线游戏已在运行，请勿重复启动。');

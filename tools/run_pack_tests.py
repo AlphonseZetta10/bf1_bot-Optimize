@@ -1,5 +1,6 @@
 """Exercise the actual release ZIP against isolated fake game directories on Windows."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,8 @@ from zipfile import ZipFile
 from pack_release import (CONQUEST_PLUGIN, ELITE_PLUGIN, ELITE_PREPARE, EQUIPMENT_CATALOG, EXTENSION_FILES,
                           GAME_LAUNCHER, GUI_RUNTIME_VERSION, LOCAL_UPDATE, MAX_PAYLOAD_SIZE, MOD_TITLES, ONLINE_UPDATE, PROXY,
                           VERDUN_MOD, verify_archive, verify_binary_versions, verify_pair, verify_verdun)
+
+from tests.navigation_fixture import navigation_pack
 
 INSTALL = "一键安装.bat"
 UNINSTALL = "一键卸载还原.bat"
@@ -169,7 +172,54 @@ def check_portable_gui(package, manifest, game_dir, extensions, *, test5=False, 
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
 
-def check_alpha(package, manifest, extensions, upstream, previous=None):
+def check_local_update(package, manifest, zip_path, game, *, alpha):
+    """Run the previous client against the unmodified ZIP, including the real installer."""
+    root = package.parent
+    scratch = root / "updater temp"
+    scratch.mkdir()
+    bat(package, ONLINE_UPDATE, 1, "-ForceMirror", "-CheckOnly", "-ForceMirror", "-NoMirror", temp=scratch)
+    local_args = ("-ZipPath", str(zip_path), "-GameDir", str(game))
+    if manifest["development"]:
+        bat(package, LOCAL_UPDATE, 1, "官方发行附件", *local_args, "-DryRun", temp=scratch)
+        return
+    bat(package, LOCAL_UPDATE, 1, "未高于当前版本", *local_args, "-DryRun", temp=scratch)
+    previous = "0.0.0-alpha.1"
+    if manifest["version"].split("+", 1)[0] == previous:
+        return
+    client = root / "previous client"
+    for name in (LOCAL_UPDATE, "scripts/update_local.ps1", "scripts/update_release.py", "scripts/operation_log.ps1",
+                 "gui/release_version.py", "gui/compatibility.py", "gui/upstreams.h"):
+        target = client / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(package / name, target)
+    shutil.copytree(package / "gui/runtime", client / "gui/runtime")
+    (client / "VERSION").write_text(previous + "\n", encoding="ascii")
+    before = (game / "dinput8.dll").read_bytes()
+    marker = game / "bf1bot_patch_version.txt"
+    legacy_marker = b"version=3.6.14\npatches=113\n"
+    marker.write_bytes(legacy_marker)
+    bat(client, LOCAL_UPDATE, 0, manifest["tag"], *local_args, "-DryRun", temp=scratch)
+    assert marker.read_bytes() == legacy_marker and (game / "dinput8.dll").read_bytes() == before
+    assert not (game / "bf1bot.dll").exists() and not (game / "BF1BOT_Alpha_Solo").exists()
+    if alpha:
+        bat(client, LOCAL_UPDATE, 0, "更新成功", *local_args, temp=scratch)
+        solo = game / "BF1BOT_Alpha_Solo"
+        assert (solo / "dinput8.dll").read_bytes() == (package / PROXY).read_bytes()
+        assert (solo / "bf1bot.dll").read_bytes() == before
+        state = Path(os.environ["LOCALAPPDATA"]) / "BF1BOT-AI-Patch/gui/.gui_state.json"
+        saved = json.loads(state.read_text("utf-8-sig"))
+        assert Path(saved["game_dir"]) == game and saved["config_source"] == "game", saved
+    else:
+        bat(client, LOCAL_UPDATE, 1, "dinput8.dll 无法识别", *local_args, temp=scratch)
+        assert marker.read_bytes() == legacy_marker and not (game / "bf1bot.dll").exists()
+    assert (game / "dinput8.dll").read_bytes() == before
+    staged, = [path for path in root.iterdir() if path.is_dir() and path.name.startswith(zip_path.stem + "-")]
+    assert not (staged / "gui/.gui_state.json").exists()
+    assert not any(scratch.rglob("gui/.gui_state.json"))
+    print("PASS 原始 ZIP 本地更新、版本选择与安装校验", "Alpha" if alpha else "未知文件保护")
+
+
+def check_alpha(package, manifest, extensions, upstream, previous, zip_path):
     """Install from an unedited MSK Alpha directory without a game client or Frosty."""
     game = package.parent / "仅 Alpha (原始配置)"
     game.mkdir()
@@ -219,7 +269,11 @@ def check_alpha(package, manifest, extensions, upstream, previous=None):
         os.link(game / name, other / name)
     (other / "config.txt").write_bytes(original)
     os.environ["LOCALAPPDATA"] = str(package.parent / "另一账户" / "AppData/Local")
-    bat(package, INSTALL, 0, "Alpha 单人优化已部署", "-GameDir", str(other))
+    if not manifest["development"] and manifest["version"].split("+", 1)[0] != "0.0.0-alpha.1":
+        check_local_update(package, manifest, zip_path, other, alpha=True)
+    else:
+        bat(package, INSTALL, 0, "Alpha 单人优化已部署", "-GameDir", str(other))
+    assert (other / "config.txt").read_bytes() == original
     check_portable_gui(package, manifest, other, extensions, alpha=True)
     assert json.loads(stale.read_bytes())["launch_profile"] == "custom:foreign-layout"
     assert (solo / "config.txt").read_bytes() == cfg
@@ -367,10 +421,44 @@ def main():
                                for ext in extensions if ext["default"] for p in ext["patches"]]
         assert len(baseline) == manifest["patch_count"] and len(defaults) == manifest["default_patch_count"]
 
+        # Exercise the shipping installer and updater before creating the legacy test fixture.
+        if args.alpha_dir is not None:
+            check_alpha(unpacked, manifest, extensions, args.alpha_dir, args.alpha_dev_proxy, zip_path)
+            return
+        if args.test5_dir is not None:
+            check_test5(unpacked, manifest, extensions, args.test5_dir, args.upstream_dll, args.legacy_proxy)
+            return
+        unknown = root / "本地更新 (未知文件)"
+        unknown.mkdir()
+        (unknown / "BF1OFFLINE.exe").touch()
+        (unknown / "dinput8.dll").write_bytes(ORIGINAL)
+        bat(unpacked, INSTALL, 1, "dinput8.dll 无法识别", "-GameDir", str(unknown))
+        assert (unknown / "dinput8.dll").read_bytes() == ORIGINAL and not (unknown / "bf1bot.dll").exists()
+        check_local_update(unpacked, manifest, zip_path, unknown, alpha=False)
+
+        # The legacy install flow needs known identities. Only this throwaway copy
+        # recognizes a non-executable host and our test DLL. Never modify the ZIP.
+        legacy = args.upstream_dll.read_bytes() if args.upstream_dll else b"v0.3 installation test fixture"
+        unpacked = shutil.copytree(unpacked, root / "legacy fixture" / package)
+        header = unpacked / "gui/upstreams.h"
+        text = header.read_text("ascii")
+        for key, data in (("V03_DLL", legacy), ("V03_EXE", b"")):
+            original = re.search(rf'^#define {key} "([0-9a-f]{{64}})"$', text, re.M)[1]
+            digest = hashlib.sha256(data).hexdigest()
+            if key == "V03_DLL" and args.upstream_dll:
+                assert digest == original, "需要已知的 MSK v0.3 原版 DLL"
+            text = text.replace(original, digest)
+        header.write_text(text, encoding="ascii")
+        fixture = json.loads((unpacked / "manifest.json").read_bytes())
+        fixture["files"]["gui/upstreams.h"] = hashlib.sha256(header.read_bytes()).hexdigest()
+        (unpacked / "manifest.json").write_text(json.dumps(fixture), encoding="utf-8")
+        print("以下为独立 v0.3 模拟安装测试，不使用游戏客户端。")
+
         def game(name):
             path = root / name
             path.mkdir()
             (path / "BF1OFFLINE.exe").touch()
+            (path / "navigation.bf1pack").write_bytes(navigation_pack(3598))
             return path
 
         def install(path, code=0, message="安装成功", *options):
@@ -378,7 +466,7 @@ def main():
                  str(unpacked / "scripts/install.ps1"), "-NonInteractive", "-GameDir", str(path), *options],
                 unpacked, code, message)
 
-        def check_installed(path, overrides=None, *, upstream=ORIGINAL):
+        def check_installed(path, overrides=None, *, upstream=legacy):
             assert (path / "bf1bot.dll").read_bytes() == upstream
             expected = src | (overrides or {})
             actual_patches = (path / "bf1bot_patches.txt").read_bytes()
@@ -392,8 +480,8 @@ def main():
             assert int(marker["patches"]) == len(patch_rows(actual_patches)), marker
 
         def check_upgrade(path):
-            (path / "bf1bot.dll").write_bytes(ORIGINAL)
-            old = {"dinput8.dll": b"previous proxy", "bf1bot_patches.txt": src["bf1bot_patches.txt"] + b"\n# custom selection\n",
+            (path / "bf1bot.dll").write_bytes(legacy)
+            old = {"dinput8.dll": src["dinput8.dll"], "bf1bot_patches.txt": src["bf1bot_patches.txt"] + b"\n# custom selection\n",
                    "bf1bot_spot.ini": b"[bf1bot]\r\nenable_auto_spot=0\r\n",
                    "bf1bot_tweaks.ini": b"[vehicles]\r\nenable_passenger_approach=0\r\n"}
             for name, data in old.items():
@@ -401,26 +489,19 @@ def main():
             install(path)
             check_installed(path, {name: old[name] for name in FILES if name != "dinput8.dll"})
             backup, = path.glob("bf1bot_patch_backup_*")
-            assert {f.name: f.read_bytes() for f in backup.iterdir()} == old
-
-        if args.alpha_dir is not None:
-            check_alpha(unpacked, manifest, extensions, args.alpha_dir, args.alpha_dev_proxy)
-            return
-        if args.test5_dir is not None:
-            check_test5(unpacked, manifest, extensions, args.test5_dir, args.upstream_dll, args.legacy_proxy)
-            return
+            assert {f.name: f.read_bytes() for f in backup.iterdir() if f.name != "manifest.json"} == old
 
         fresh = game("clean")
-        (fresh / "dinput8.dll").write_bytes(ORIGINAL)
+        (fresh / "dinput8.dll").write_bytes(legacy)
         if "Frosty/EliteProfile.zip" in names:
             install(fresh, 1, "缺少一键精英兵方案所需的 Frosty 运行组件", "-Elite")
-            assert {f.name for f in fresh.iterdir()} == {"BF1OFFLINE.exe", "dinput8.dll"}
-            assert (fresh / "dinput8.dll").read_bytes() == ORIGINAL
+            assert {f.name for f in fresh.iterdir()} == {"BF1OFFLINE.exe", "dinput8.dll", "navigation.bf1pack"}
+            assert (fresh / "dinput8.dll").read_bytes() == legacy
             print("PASS 只有 MSK 时，精英安装在修改游戏前停止")
         install(fresh)
         check_installed(fresh)
         first_backup, = fresh.glob("bf1bot_patch_backup_*")
-        assert (first_backup / "dinput8.dll").read_bytes() == ORIGINAL
+        assert (first_backup / "dinput8.dll").read_bytes() == legacy
         assert not (unpacked / "gui/.gui_state.json").exists()
         state = json.loads(local_state.read_text("utf-8-sig"))
         assert Path(state["game_dir"]) == fresh and state["config_source"] == "game"
@@ -446,17 +527,17 @@ def main():
 
         wrong = game("proxy-in-bf1bot")
         (wrong / "bf1bot.dll").write_bytes(src["dinput8.dll"])
-        (wrong / "dinput8.dll").write_bytes(ORIGINAL)
-        install(wrong, message="自修复")
-        check_installed(wrong)
-        backup, = wrong.glob("bf1bot_patch_backup_*")
-        assert (backup / "bf1bot.dll.invalid_replaced").read_bytes() == src["dinput8.dll"]
-        print("PASS 3/8 套娃错放自修复")
+        (wrong / "dinput8.dll").write_bytes(legacy)
+        install(wrong, 1, "禁止混装和覆盖")
+        assert (wrong / "bf1bot.dll").read_bytes() == src["dinput8.dll"]
+        assert (wrong / "dinput8.dll").read_bytes() == legacy
+        assert not list(wrong.glob("bf1bot_patch_backup_*"))
+        print("PASS 3/8 拦截错放的代理并保留原件")
 
         missing = game("missing-original")
         (missing / "dinput8.dll").write_bytes(src["dinput8.dll"])
         install(missing, 1, "未在目录中检测到原版")
-        assert {f.name for f in missing.iterdir()} == {"BF1OFFLINE.exe", "dinput8.dll"}
+        assert {f.name for f in missing.iterdir()} == {"BF1OFFLINE.exe", "dinput8.dll", "navigation.bf1pack"}
         assert (missing / "dinput8.dll").read_bytes() == src["dinput8.dll"]
         print("PASS 4/8 缺少原版安全拦截")
 
@@ -526,13 +607,13 @@ def main():
             backup_snapshot(good, {"dinput8.dll": sample, "manifest.json": incomplete})
             backup_snapshot(retried / gui_backups / "20260102_120000", {"dinput8.dll": ORIGINAL})
             deployed = retried / "dinput8.dll"
-            deployed.write_bytes(b"previous GUI proxy")
+            deployed.write_bytes(src["dinput8.dll"])
             deployed.chmod(stat.S_IREAD)
             try:
                 install(retried, 1, "安装中止")
             finally:
                 deployed.chmod(stat.S_IREAD | stat.S_IWRITE)
-            assert deployed.read_bytes() == b"previous GUI proxy" and not (retried / "bf1bot.dll").exists()
+            assert deployed.read_bytes() == src["dinput8.dll"] and not (retried / "bf1bot.dll").exists()
             assert not any((retried / name).exists() for name in (*FILES[1:], "bf1bot_patch_version.txt"))
             assert (good / "dinput8.dll").read_bytes() == sample
             install(retried, message="从已核验的本地备份恢复")
@@ -540,7 +621,7 @@ def main():
             assert (good / "dinput8.dll").read_bytes() == sample
             print("PASS 原版双文件名恢复、跨快照恢复、配置保留、失败还原与重试、排除损坏和链接备份")
 
-        z.extractall(fresh)
+        shutil.copytree(unpacked, fresh / package)
         (fresh / "bf1bot_patch.log").touch()
         import _winapi
         custom = fresh / "ModData" / "中文自选"
@@ -549,14 +630,14 @@ def main():
         alias = fresh / (".bf1bot-profile-" + "a" * 32)
         _winapi.CreateJunction(str(custom), str(alias))
         bat(fresh / package, UNINSTALL, 0, "还原成功", "-GameDir", "..")
-        assert (fresh / "dinput8.dll").read_bytes() == ORIGINAL
+        assert (fresh / "dinput8.dll").read_bytes() == legacy
         assert not os.path.lexists(alias) and (custom / "keep.txt").read_bytes() == b"keep"
         assert not any((fresh / n).exists() for n in ("bf1bot.dll", *FILES[1:], "bf1bot_patch.log", "bf1bot_patch_version.txt"))
         print("PASS 5/8 一键卸载还原")
 
         special = game("战地 中文 (空格)")
-        (special / "dinput8.dll").write_bytes(ORIGINAL)
-        z.extractall(special)
+        (special / "dinput8.dll").write_bytes(legacy)
+        shutil.copytree(unpacked, special / package)
         bat(special / package, INSTALL, 0, "安装成功", "-GameDir", "..")
         check_installed(special)
         print("PASS 6/8 BAT 路径含中文、空格、括号")
@@ -571,43 +652,6 @@ def main():
         check_upgrade(game("[测试]"))
         print("PASS 8/8 方括号路径备份安装")
 
-        scratch = root / "updater temp"
-        scratch.mkdir()
-        bat(unpacked, ONLINE_UPDATE, 1, "-ForceMirror", "-CheckOnly", "-ForceMirror", "-NoMirror", temp=scratch)
-        local_args = ("-ZipPath", str(zip_path), "-GameDir", str(special))
-        if manifest["development"]:
-            bat(unpacked, LOCAL_UPDATE, 1, "官方发行附件", *local_args, "-DryRun", temp=scratch)
-        else:
-            bat(unpacked, LOCAL_UPDATE, 1, "未高于当前版本", *local_args, "-DryRun", temp=scratch)
-            # Run the real updater as an older client against the unmodified candidate and checksum.
-            previous = "0.0.0-alpha.1"
-            if manifest["version"].split("+", 1)[0] != previous:
-                previous_package = root / "previous client"
-                for name in (LOCAL_UPDATE, "scripts/update_local.ps1", "scripts/update_release.py", "gui/release_version.py"):
-                    target = previous_package / name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(unpacked / name, target)
-                shutil.copytree(unpacked / "gui/runtime", previous_package / "gui/runtime")
-                (previous_package / "VERSION").write_text(previous + "\n", encoding="ascii")
-                updated = game("本地更新 (旧版)")
-                (updated / "dinput8.dll").write_bytes(ORIGINAL)
-                marker = updated / "bf1bot_patch_version.txt"
-                legacy_marker = b"version=3.6.14\npatches=113\n"
-                marker.write_bytes(legacy_marker)
-                local_args = ("-ZipPath", str(zip_path), "-GameDir", str(updated))
-                bat(previous_package, LOCAL_UPDATE, 0, manifest["tag"], *local_args, "-DryRun", temp=scratch)
-                assert marker.read_bytes() == legacy_marker and (updated / "dinput8.dll").read_bytes() == ORIGINAL
-                assert not (updated / "bf1bot.dll").exists()
-                bat(previous_package, LOCAL_UPDATE, 0, "安装成功", *local_args, temp=scratch)
-                check_installed(updated)
-                staged, = [path for path in previous_package.parent.iterdir()
-                           if path.is_dir() and path.name.startswith(package + "-")]
-                assert not (staged / "gui/.gui_state.json").exists()
-                state_file = local_state
-                state = json.loads(state_file.read_bytes().decode("utf-8-sig"))
-                assert Path(state["game_dir"]) == updated and state["config_source"] == "game", state
-                assert not any(scratch.rglob("gui/.gui_state.json")), "新包不应再解压到临时目录"
-        print("PASS 双击更新入口、版本选择与隔离的本地包校验")
         print(f"ZIP 已核对 {len(names)} 个发布文件。")
 
 

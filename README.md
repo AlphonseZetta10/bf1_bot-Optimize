@@ -2,7 +2,9 @@
 
 适用于《战地 1》MSK 离线人机模组的单人优化补丁和中文控制台，支持 Windows x64。
 
-[发行包与校验文件](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/releases) · [新手指南](release/新手请先看.txt) · [控制台设置](docs/GUI使用说明.md) · [版本记录](docs/CHANGELOG.md) · [反馈问题](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/issues/new?template=bug_report.md)
+**[下载 v0.7.9 纯净分享版（Windows x64）](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/releases/download/v0.7.9/BF1BOT-AI-Patch-v0.7.9-win-x64.zip)** · [正式发布页](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/releases/tag/v0.7.9) · [SHA256SUMS.txt](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/releases/download/v0.7.9/SHA256SUMS.txt) · [校验方法](docs/镜像下载与校验.md)
+
+[新手指南](release/新手请先看.txt) · [控制台设置](docs/GUI使用说明.md) · [版本记录](docs/CHANGELOG.md) · [反馈问题](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/issues/new?template=bug_report.md)
 
 ## 快速开始
 

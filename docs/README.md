@@ -1,6 +1,6 @@
 # 文档目录
 
-前往[发行页](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/releases)下载 Windows x64 安装包与同版校验文件。使用 MSK v0.4 Alpha 单人时，精英兵直接采用地图内置职业。
+前往 [v0.7.9 纯净分享版](https://github.com/moom1zzziii-glitch/bf1_bot-Optimize/releases/tag/v0.7.9) 下载 Windows x64 安装包与同版校验文件，按[下载与校验](镜像下载与校验.md)核对。使用 MSK v0.4 Alpha 单人时，精英兵直接采用地图内置职业。
 
 ## 安装与游玩
 

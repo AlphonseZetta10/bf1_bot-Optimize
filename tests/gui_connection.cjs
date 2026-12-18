@@ -2,360 +2,1044 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
+const {execFileSync} = require("node:child_process");
 
 const source = fs.readFileSync("gui/static/app.js", "utf8");
-const writeButtons = ["btnSaveRepo", "btnSaveRepoSecondary", "btnDeployGame", "btnQuickDeploy"];
+const html = fs.readFileSync("gui/static/index.html", "utf8");
+const css = fs.readFileSync("gui/static/styles.css", "utf8");
+const writeButtons = ["btnSaveRepo", "btnDeployGame", "btnDeployLaunch", "savePreset"];
 
-function response(body, status = 200, requestId = "") {
-  return {
-    ok: status >= 200 && status < 300, status,
-    headers: { get: () => requestId },
-    text: async () => JSON.stringify(body),
-  };
+// Read the actual release schema and capability matrix, without scanning a
+// user's installation, loading personal presets, or starting a server.
+const fixture = JSON.parse(execFileSync(process.env.PYTHON || "python", ["-B", "-X", "utf8", "-c", String.raw`
+from gui import engine as e, compatibility as c
+from unittest.mock import patch
+import json
+def pair(upstream, entry, neighbor, mismatch=False, nav_error=None, rev=2):
+    def identity(file, *, host):
+        if file.name == c.LSX_FILE:
+            return dict(filename=file.name, kind="lsx", sha256=None)
+        kind = (upstream if not mismatch and file.name == c.HOSTS[c.host_family(upstream)] else "missing") if host else (
+            entry if file.name == "dinput8.dll" else neighbor)
+        return dict(filename=file.name, kind=kind, sha256=None)
+    with patch.object(c, "_identity", side_effect=identity), patch.object(c, "_test5_proxy", return_value=rev), patch.object(c, "navigation_error", return_value=nav_error):
+        return e.resolve_compatibility("fixture")
+with patch.object(e,"_alpha_source",return_value="fixture"):
+    solo=pair(c.ALPHA,c.ALPHA,"missing")
+print(json.dumps(dict(alphaSolo=solo,schema=e.get_schema(), equipment=e.load_equipment_catalog(),
+    presets=[e._preset(e.PRESETS / (key + ".json"), key, True) for key in e.BUILTINS],
+    external_pack=[e.SIX_CLASS_DEPLOY, "LocalMod1", "LocalMod2", "LocalMod3", "LocalMod4", "LocalMod5"],
+    alpha=pair(c.ALPHA,c.ALPHA,"missing"), legacy=pair(c.V03,"proxy",c.V03), native=pair(c.V04,c.TEST4,"missing"),
+    test5=pair(c.V04,c.TEST5,"missing"), diy=pair(c.V04,"proxy",c.TEST5), loadout=pair(c.V04,"proxy",c.TEST5,rev=3), priority=pair(c.V04,"proxy",c.TEST5,rev=4), rules5=pair(c.V04,"proxy",c.TEST5,rev=5),
+    wrongPack=pair(c.V03,"proxy",c.V03,nav_error="请恢复 navigation.bf1pack（3598 项）"),
+    mixed=pair(c.V04,c.TEST4,c.V03), mismatch=pair(c.V04,c.TEST4,"missing",True),
+    reverse=pair(c.V03,c.V03,c.TEST4), unknown=pair(c.V03,"unknown","missing"))))
+`], {encoding:"utf8"}));
+
+const external = "custom:Example-UI";
+const profile = {
+  key:external, profile:"Example-UI", data_path:"ModData/Example-UI", custom:true, mods_json_present:true,
+  external_six_class:true, ai_elite_ready:true, player_elite_ready:false, ready:true, reason:"",
+  mod_details:fixture.external_pack.map((name, i) => ({name, version:"1." + i})),
+};
+function response(body, status = 200, trace = "") {
+  const raw = JSON.stringify(body);
+  return {ok:status >= 200 && status < 300, status, headers:{get:() => trace}, text:async () => raw};
 }
-
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
+  return {promise, resolve, reject};
 }
 
-// Keep the production startup, subscriptions, preview, and write handlers. Only
-// unrelated rendering and secondary panels are replaced for deterministic I/O.
-function page(serve = () => undefined, protocol = "http:") {
-  const nodes = new Map(), calls = [], messages = [];
-  function element(id) {
-    if (!nodes.has(id)) {
-      const listeners = new Map(), classes = new Set();
-      nodes.set(id, {
-        style: {}, value: "", dataset: {}, listeners,
-        classList: {
-          contains: name => classes.has(name),
-          add: name => classes.add(name),
-          remove: name => classes.delete(name),
-          toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
-        },
-        querySelector: selector => element(id + " " + selector),
-        addEventListener(type, listener) {
-          if (!listeners.has(type)) listeners.set(type, []);
-          listeners.get(type).push(listener);
-        },
-        async dispatch(type) {
-          if (this.disabled) return;
-          for (const listener of listeners.get(type) || []) await listener({target: this});
-        },
-      });
-    }
-    return nodes.get(id);
+// Parse the actual shell, including hidden and disabled state. Run all the real
+// render functions and event handlers, and reject unknown IDs immediately.
+class Element {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.attributes = {};
+    this.dataset = {};
+    this.children = [];
+    this.value = "";
+    this.text = "";
+    this.className = "";
+    this.disabled = this.hidden = this.checked = this.open = false;
+    this.classList = {toggle:(name, on) => {
+      const names = new Set(this.className.split(/\s+/));
+      if (on) names.add(name); else names.delete(name);
+      this.className = [...names].join(" ").trim();
+    }};
   }
-  const document = Object.assign(element("document"), {getElementById: element, querySelectorAll: () => []});
-  async function fetch(url, opts) {
-    const body = opts.body && JSON.parse(opts.body);
-    calls.push({url, body, method: opts.method});
-    const injected = await serve(url, body, opts);
-    if (injected !== undefined) return injected;
-    switch (url) {
-      case "/api/schema": return response({build: {}, baseline_rows: 113, default_patch_count: 116});
-      case "/api/state": return response({config: {value: 0}, config_dir: "patches"});
-      case "/api/presets": return response({presets: []});
-      case "/api/proxy/status": case "/api/equipment": return response({});
-      case "/api/conquest-target": return response({target: 1000});
-      case "/api/preview": return response({
-        valid: true, row_count: body.config.value, files: {"bf1bot_patches.txt": String(body.config.value)},
-      });
+  get childElementCount() { return this.children.length; }
+  get textContent() { return this.text + this.children.map(n => n.textContent).join(""); }
+  set textContent(text) { this.replaceChildren(); this.text = String(text); }
+  get valueAsNumber() { return this.value === "" ? NaN : Number(this.value); }
+  get validity() {
+    return {valid:this.value === "" ? !this.required :
+      this.valueAsNumber >= this.min && this.valueAsNumber <= this.max && (this.step !== "1" || Number.isInteger(this.valueAsNumber))};
+  }
+  getAttribute(key) { return this.attributes[key]; }
+  removeAttribute(key) { delete this.attributes[key]; }
+  setAttribute(key, val) { this.attributes[key] = String(val); }
+  append(...children) {
+    for (const child of children) {
+      if (typeof child === "string") { this.text += child; continue; }
+      child.parentElement = this;
+      this.children.push(child);
+    }
+  }
+  replaceChildren(...children) { this.children = []; this.text = ""; this.append(...children); }
+  insertBefore(child, node) {
+    const i = this.children.indexOf(node);
+    assert.notEqual(i, -1);
+    child.parentElement = this;
+    this.children.splice(i, 0, child);
+  }
+  matches(selector) {
+    if (selector === "[hidden]") return this.hidden;
+    if (selector.startsWith("[data-")) return selector.slice(6, -1) in this.dataset;
+    if (selector.startsWith(".")) return this.className.split(" ").includes(selector.slice(1));
+    return selector.toUpperCase() === this.tagName;
+  }
+  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector); }
+  querySelectorAll(selector) {
+    const rules = selector.split(/,\s*/);
+    const nodes = [];
+    function walk(root) {
+      for (const child of root.children) {
+        if (rules.some(rule => child.matches(rule))) nodes.push(child);
+        walk(child);
+      }
+    }
+    walk(this);
+    return nodes;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0]; }
+  addEventListener(event, fn) {
+    assert.ok(!this["on" + event], "duplicate binding " + event);
+    this["on" + event] = fn;
+  }
+  async dispatch(type, args = {}) {
+    if (!this.disabled) await this["on" + type]({target:this, ...args});
+  }
+  click() { return this.dispatch("click"); }
+  focus() { this.focused = true; }
+  select() { this.selected = true; }
+  scrollIntoView() { this.scrolled = true; }
+}
+function shell() {
+  const document = new Element("document"), ids = new Map();
+  const stack = [document];
+  for (const token of html.match(/<[^>]*>|[^<]+/g)) {
+    if (token.startsWith("<!")) continue;
+    if (!token.startsWith("<")) { stack.at(-1).text += token.trim(); continue; }
+    if (token.startsWith("</")) {
+      const node = stack.pop();
+      assert.equal(node.tagName, token.slice(2, -1).toUpperCase());
+      continue;
+    }
+    const tag = token.match(/^<(\w+)/)[1];
+    const node = new Element(tag);
+    for (const [,key, val] of token.matchAll(/\s+([\w-]+)(?:="([^"]*)")?/g)) {
+      if (key === "id") {
+        assert.ok(!ids.has(val), "duplicate ID " + val);
+        ids.set(val, node);
+      }
+      if (key.startsWith("data-")) node.dataset[key.slice(5)] = val;
+      else node[key === "class" ? "className" : key] = val ?? true;
+    }
+    const parent = stack.at(-1);
+    if (tag === "option" && parent.childElementCount === 0) parent.value = node.value;
+    parent.append(node);
+    if (!token.endsWith("/>") && !["input","meta","link"].includes(tag)) stack.push(node);
+  }
+  assert.equal(stack.length, 1);
+  document.getElementById = id => { assert.ok(ids.has(id), "unknown ID " + id); return ids.get(id); };
+  document.createElement = tag => new Element(tag);
+  return document;
+}
+
+function page(mode = "legacy", serve = () => undefined, protocol = "http:") {
+  const document = shell(), el = document.getElementById;
+  const calls = [], timers = [], clipboard = [], schema = structuredClone(fixture.schema);
+  const config = structuredClone(schema.default_config);
+  config.elite_kits.classes = "Sentry,Flamethrower,AntiTank,Raider,Runner,SentrySMG";
+  config.diagnostics.observe_combat = true;
+  config.mod_config.match_mode = "Conquest0";
+  config.map_list.mode = "Rush0";
+  config.mod_config.bots = 21;
+  config.operations.InitialTickets = 420;
+  const compatibility = mode ? structuredClone(fixture[mode]) : null;
+  const context = {compatibility, capabilities:compatibility?.capabilities || {}};
+  const state = {...context, config, config_dir:"patches", config_source:mode ? "game" : "repo", game_dir:mode ? "fixture" : null};
+  const inspect = {...context, game_dir:state.game_dir, files:{}, upstream:compatibility?.upstream,
+    aa_acquisition_m:800, runtime_logs:[], patch_log:{pid:9,elite_deployment:{companion_missing_mask:32}},
+    backups:[{id:"b03",upstream:"v0.3",files:["config.txt"],absent:[]},
+      {id:"b04",upstream:"v0.4-test4",files:["config.txt"],absent:[]}],
+    native_config:config.mod_config, operations:config.operations, native_switches:config.mod_config.bots_switches};
+  const profiles = {
+    none:{key:"none", ready:true, data_path:"", profile:null, mod_details:[], ai_elite_ready:false, player_elite_ready:false},
+    [external]:structuredClone(profile), auto:{key:"auto",ready:true,profile:null,mod_details:[]},
+    elite:{key:"elite",ready:false,profile:"Missing",reason:"资源缺失",mod_details:[]},
+  };
+  const missing = {ready:false,error:"未安装对应组合"};
+  const opts = {...context, profile_key:external, profiles, custom_profiles:[external],
+    labels:{none:"原游戏资源", [external]:"自选方案",elite:"内置精英"},
+    elite_combinations:{ai:missing, player:missing, both:missing}};
+  const presets = structuredClone(fixture.presets);
+  async function fetch(url, init) {
+    const body = init.body && JSON.parse(init.body);
+    const call = {url, method:init.method, body};
+    calls.push(call);
+    const result = await serve(url, body, init, {schema, state, inspect, opts, calls});
+    if (result !== undefined) return result;
+    switch (url.split("?")[0]) {
+      case "/api/schema": return response(schema);
+      case "/api/state": case "/api/game-dir/load": return response(state);
+      case "/api/presets": return response(body ? {...body, id:"user-test", builtin:false} : {presets});
+      case "/api/presets/user-test": return response({deleted:"user-test"});
+      case "/api/equipment": return response(fixture.equipment);
+      case "/api/names": return response({names:["第一","第二"]});
+      case "/api/proxy/status": return response({needs_recompile:false, gcc_available:true});
+      case "/api/game-dir/inspect": return response(inspect);
+      case "/api/game-dir/vanilla": return response({present:true,identities:[{filename:"dinput8.dll",kind:"v0.4-test4"}]});
+      case "/api/launch-options":
+        if (body) opts.profile_key = body.profile;
+        return response({...opts, profile:profiles[opts.profile_key]});
+      case "/api/preview": return response({valid:true, row_count:compatibility?.mode === "native" ? 0 : 116,
+        files:{"config.txt":"Count=" + body.config.mod_config.bots, "bf1bot_patches.txt":"DO_NOT_RENDER", "all.json":"DO_NOT_RENDER"}});
+      case "/api/save-repo": return response({row_count:116});
+      case "/api/deploy-and-launch": case "/api/game-dir/deploy": {
+        const cfg = body.config;
+        if (compatibility.mode === "native") {
+          Object.assign(state.config.operations, cfg.operations);
+          Object.assign(state.config.map_list, cfg.map_list);
+          const {bots_switches, ...rest} = cfg.mod_config;
+          Object.assign(state.config.mod_config.bots_switches, bots_switches);
+          Object.assign(state.config.mod_config, rest);
+        } else state.config = cfg;
+        return response({...context, game_dir:"fixture", backup_id:"backup", written:["config.txt"],
+          launched:true, host:compatibility.host, arguments:'-dataPath "ModData/Example-UI"'});
+      }
+      case "/api/app-logs": return response({session_id:"current", counts:{total:1,WARNING:0,ERROR:0}, files:[], events:[{level:"INFO",message:"ok"}]});
+      case "/api/app-logs/export": return response({text:"sanitized report",filename:"report.txt"});
+      case "/api/logs/verify": return response({pid:7, report:"PASS", metrics:{active_minutes:2,autoboard_confirmed:0,deployment:{choices:0},movement:{stalls:0}}});
       default: throw new Error("unexpected request " + url);
     }
   }
-  const context = vm.createContext({
-    document, fetch, messages, AbortController, URLSearchParams, clearTimeout, setTimeout,
-    window: {location: {protocol, origin: "http://127.0.0.1:41000"}, addEventListener() {}},
-  });
-  const run = code => vm.runInContext(code, context);
-  run(source);
-  run("const readPanelLogs = refreshAppLogs, readLaunchOptions = refreshLaunchOptions, renderPermissionMatrix = renderWeaponMatrix");
-  run("renderPresets = renderAllControls = renderWeaponMatrix = renderNavBadges = () => {}");
-  run("refreshAppLogs = refreshLaunchOptions = async () => {}; toast = msg => messages.push(msg)");
-  return {
-    run, element, calls, messages,
-    start: () => document.dispatch("DOMContentLoaded"),
-    click: id => element(id).dispatch("click"),
-    count: url => calls.filter(call => call.url === url).length,
-    assertWritesDisabled(value) {
-      for (const id of writeButtons) assert.equal(element(id).disabled, value, id);
+  const runtime = vm.createContext({
+    document, fetch, console, AbortController, URLSearchParams, clearTimeout, TextDecoder, Blob, URL,
+    setTimeout(fn, ms) {
+      if (ms === 350) return setTimeout(fn, 0);
+      const timer = setTimeout(fn, ms);
+      timers.push(timer);
+      timer.unref();
+      return timer;
     },
+    navigator:{clipboard:{writeText:async value => clipboard.push(value)}},
+    window:{location:{protocol}, confirm:() => true, addEventListener() {}},
+  });
+  const run = code => vm.runInContext(code, runtime);
+  run(source);
+  const all = selector => document.querySelectorAll(selector);
+  const field = (path, index = 0) => {
+    const input = all("[data-path]").filter(n => n.dataset.path === path)[index];
+    assert.ok(input, "missing field " + path);
+    return input;
+  };
+  async function input(node, value) {
+    if (node.type === "checkbox") node.checked = value;
+    else node.value = String(value);
+    await node.dispatch(node.onchange ? "change" : "input");
+  }
+  return {el, document, all, field, run, calls, clipboard, input, state, opts, inspect, schema, presets,
+    start:async () => {
+      await document.dispatch("DOMContentLoaded");
+      if (!el("globalBanner").hidden) assert.fail(el("bannerMessages").textContent);
+    },
+    click:id => el(id).click(), preview:() => run("runPreview()"),
+    count:url => calls.filter(c => c.url === url).length,
+    body:url => calls.findLast(c => c.url === url).body,
+    set:(key,value) => input(field(key),value),
+    disabled:value => { for (const id of writeButtons) assert.equal(el(id).disabled, value, id); },
+    close:() => timers.forEach(clearTimeout),
   };
 }
 
-test("quick rules coordinate upstream switches, claims and gadgets without erasing independent bans", () => {
-  const ui=page();
-  ui.run(`const base={rules:{banned_gadgets:"U_Dynamite,U_TripWireGas"},mortar_enabled:true,
-    modules:{mortar_nerf:{enabled:true,team_limit:4}},
-    mod_config:{bots_switches:Object.fromEntries([...vehicleSwitches,"Mortars"].map(k=>[k,null]))},
-    vehicle_claims:Object.fromEntries([...airClaims,"stationary_aa","light_tank"].map(k=>[k,100]))};
-    const cfg=JSON.parse(JSON.stringify(base)), toggle=(id,b)=>setQuickRule(cfg,id,b,base);`);
-  for (const id of ["trip","mortar","aa","air"]) {
-    ui.run('toggle("' + id + '",true)');
-    assert.equal(ui.run('quickActive(cfg,quickRules.'+id+')'),true);
+test("Alpha solo large battle preset keeps higher counts and other profiles", async () => {
+  const ui = page("alphaSolo");
+  ui.state.solo_config = structuredClone(ui.state.config);
+  Object.assign(ui.state.solo_config.mod_config, {bots:63, EngineProcessors:12, PreferFastCores:true});
+  await ui.start();
+  await ui.all("button").find(b => b.textContent === "按当前人数优化").click();
+  assert.equal(ui.run("app.config.mod_config.bots"),63);
+  assert.equal(ui.run("app.config.mod_config.EngineProcessors"),0);
+  assert.equal(ui.run("app.config.mod_config.PreferFastCores"),false);
+  assert.equal(ui.run("app.config.mod_config.SimulationCores"),true);
+  const apply = () => ui.all("button").find(b => b.textContent === "应用 128+ 人机设置").click();
+  await apply();
+  for (const [key,value] of Object.entries({bots:128,EngineProcessors:0,SimulationCores:true,
+    PreferFastCores:false,Enable60Hz:false,VaultFail:24,VaultProbe:12,VaultTiming:true})) {
+    assert.equal(ui.run('settingValue("mod_config.' + key + '")'),value,key);
   }
-  assert.equal(ui.run("cfg.mortar_enabled || cfg.mod_config.bots_switches.Mortars"),false);
-  ui.run('toggle("foot",true);toggle("foot",false)');
-  assert.equal(ui.run("cfg.vehicle_claims.light_tank"),100);
-  assert.equal(ui.run("cfg.vehicle_claims.stationary_aa+cfg.vehicle_claims.fighter"),0);
-  ui.run('toggle("mortar",false);toggle("trip",false);toggle("aa",false);toggle("air",false)');
-  assert.equal(ui.run("cfg.rules.banned_gadgets"),"U_Dynamite,U_TripWireGas");
-  assert.equal(ui.run("cfg.mortar_enabled && cfg.mod_config.bots_switches.Aircraft && cfg.mod_config.bots_switches.Mortars"),true);
+  await ui.set("mod_config.bots",180);
+  await apply();
+  assert.equal(ui.run("app.config.mod_config.bots"),180);
+  await ui.click("playHost");
+  assert.equal(ui.run("app.config.mod_config.bots"),21);
+  assert.equal(ui.run("app.config.mod_config.SimulationCores"),null);
+  ui.close();
 });
 
-test("scanning an incomplete installation clears a lingering proxy overwrite choice", () => {
-  const ui = page();
-  const checkbox = ui.element("chkCopyProxyDll");
-  checkbox.checked = true;
-  checkbox.dataset.userChoice = "1";
-  ui.run('app.proxyStatus = {dll: {exists: true, size: 12345}}');
-  ui.run('app.inspectData = {proxy_install_hint: "请先运行一键安装.bat"}; renderProxyDeployOption()');
-  assert.equal(checkbox.checked, false);
-  assert.equal(checkbox.disabled, true);
-  assert.equal(checkbox.dataset.userChoice, undefined);
-  assert.match(ui.element("proxyDeployWarning").textContent, /一键安装/);
-  ui.run('app.inspectData = {proxy_update_available: true}; renderProxyDeployOption()');
-  assert.equal(checkbox.disabled, false);
-  assert.equal(checkbox.checked, true);
-  assert.equal(ui.element("proxyDeployWarning").classList.contains("hidden"), true);
+test("Alpha solo damage and aim are live only in the solo draft", async () => {
+  const ui = page("alphaSolo");
+  ui.state.solo_config = structuredClone(ui.state.config);
+  await ui.start();
+  await ui.set("mod_config.player_damage_dealt_percent",200);
+  await ui.set("mod_config.AimErrorPercent",180);
+  ui.run('putSetting("mod_config.AimErrorBoost",true); edit()');
+  assert.match(ui.run("applyTime()"),/自动更新/);
+  const cfg = ui.run("deploymentConfig().mod_config");
+  assert.equal(cfg.player_damage_dealt_percent,200);
+  assert.equal(cfg.AimErrorPercent,180);
+  assert.equal(cfg.AimErrorBoost,true);
+  await ui.click("playHost");
+  assert.equal(ui.run("app.config.mod_config.AimErrorBoost"),null);
+  assert.equal(ui.run("app.config.mod_config.player_damage_dealt_percent"),null);
+  ui.close();
 });
 
-test("custom Frosty options display the launch command and keep their selection when toggling elite AI", async () => {
-  const key = "custom:真实 Default", missing = "custom:已移除";
-  const thirdParty = ["Realism", "Sound", "UI", "Extra"];
-  const active = {custom: true, ready: true, elite_ai_ready: true, profile: "真实 Default", mods_json_present: true,
-    mods: [...thirdParty, "BF1 Bot Elite Deployment"], third_party_mods: thirdParty};
-  const absent = {custom: true, ready: false, profile: "已移除", reason: "缺少 ModData/已移除 方案。请在 Frosty 中应用该方案。"};
-  const options = {profile_key: key, profile: active, custom_profiles: [key, missing], profiles: {[key]: active, [missing]: absent},
-    respawn_args: "-Server.SoldierRespawnTimeScale 2 -SyncedGame.ManDownTimeModifier 1",
-    labels: {[key]: "自定义 Frosty 方案：真实 Default"}};
-  const ui = page(url => url === "/api/launch-options" ? response(options) : undefined);
-  const select = ui.element("selLaunchProfile"), hint = ui.element("frontlineHint");
-  select.replaceChildren = function (...children) {
-    this.options = children;
-    this.value = children.find(option => option.selected)?.value || children[0]?.value;
-  };
-  ui.run(`
-    document.createElement = () => ({});
-    app.gameDir = "game";
-    app.inspectData = {};
-    app.config = {elite_kits: {enabled: false}};
-    schedulePreview = () => {};
-  `);
-  await ui.run("readLaunchOptions()");
-  assert.deepEqual(select.options.map(option => option.value), ["auto", "none", "frontline", "elite", "elite-frontline", key, missing]);
-  assert.equal(select.value, key);
-  assert.equal(select.options[5].textContent, options.labels[key]);
-  assert.match(select.options[6].textContent, /已移除（方案缺失）$/);
-  assert.ok(hint.textContent.includes('BF1OFFLINE.exe -dataPath "ModData/真实 Default" ' + options.respawn_args));
-  assert.match(hint.textContent, /检测到 5 个模组，其中第三方 4 个（Realism、Sound、UI等）/);
-
-  ui.run("setEliteEnabled(true)");
-  assert.equal(select.value, key);
-  assert.equal(ui.run("app.config.elite_kits.enabled"), true);
-  ui.run("setEliteEnabled(false)");
-  assert.equal(select.value, key);
-  assert.equal(ui.run("app.config.elite_kits.enabled"), false);
-  assert.equal(ui.count("/api/launch-options"), 1);
-
-  Object.assign(active, {mods_json_present: false, elite_ai_ready: false, mods: [], third_party_mods: []});
-  options.profiles.elite = {ready: true};
-  await ui.run("readLaunchOptions()");
-  assert.match(hint.textContent, /未检测到 Patch\/mods\.json，已按基础目录结构校验/);
-  ui.run("setEliteEnabled(true)");
-  assert.equal(ui.run("app.config.elite_kits.enabled"), false);
-  assert.equal(select.value, key);
-
-  delete options.custom_profiles;
-  Object.assign(options, {profile_key: missing, profile: absent});
-  await ui.run("readLaunchOptions()");
-  assert.equal(select.value, missing);
-  assert.equal(hint.textContent, absent.reason);
-  ui.run("app.inspectData = null; setEliteEnabled(true)");
-  assert.equal(ui.run("app.config.elite_kits.enabled"), false);
-  assert.equal(select.value, missing);
-  active.elite_ai_ready = true;
-  Object.assign(options, {profile_key: key, profile: active});
-  await ui.run("readLaunchOptions()");
-  assert.match(ui.element("eliteAiCardHint").textContent, /所选自定义方案的人机精英兵资源已就绪/);
+test("Alpha with original resources exposes the full solo controls without any Frosty profiles", async () => {
+  const ui = page("alphaSolo");
+  ui.state.solo_config = structuredClone(ui.state.config);
+  Object.assign(ui.state.solo_config.mod_config, {bots:63, EliteBots:true});
+  Object.assign(ui.opts, {profile_key:"none", custom_profiles:[], profiles:{none:ui.opts.profiles.none}, elite_combinations:{}});
+  await ui.start();
+  assert.equal(ui.el("resource").textContent,"原游戏资源");
+  assert.equal(ui.el("patchState").textContent,"离线人机优化");
+  assert.equal(ui.el("tuningShortcut").hidden,false);
+  assert.equal(ui.el("equipment").hidden,false);
+  assert.match(ui.el("eliteBrief").textContent,/每队最多 1 人/);
+  assert.match(ui.el("profileStatus").textContent,/无需 Frosty/);
+  assert.equal(ui.run('settingValue("mod_config.SupportRadius")'),18);
+  assert.equal(ui.el("btnDeployLaunch").disabled,false);
+  assert.doesNotMatch(ui.el("launchCommand").textContent,/ModData|dataPath/);
+  await ui.set("mod_config.bots",0);
+  assert.equal(ui.el("eliteWarning").hidden,false);
+  ui.close();
 });
 
-test("bootstrap recovers on the same page and binds each write button once", async () => {
-  let offline = true;
-  const ui = page(url => {
-    if (url === "/api/state" && offline) throw new TypeError("Failed to fetch");
+test("Alpha refuses an incomplete solo package while keeping native hosting available", async () => {
+  const ui = page("alpha");
+  ui.state.compatibility.solo_problem = "缺少单人组件";
+  await ui.start();
+  assert.equal(ui.el("patchState").textContent,"单人组件检查失败");
+  assert.equal(ui.el("btnDeployLaunch").disabled,true);
+  await ui.click("playHost");
+  await ui.preview();
+  assert.equal(ui.el("btnDeployLaunch").disabled,false);
+  ui.close();
+});
+
+test("Alpha solo keeps a private draft, deployment and launch parameters", async () => {
+  const ui = page("alphaSolo");
+  ui.state.compatibility.game_build = "5142699";
+  ui.state.solo_config = structuredClone(ui.state.config);
+  Object.assign(ui.state.solo_config.mod_config, {bots:63, EliteBots:true, ElitePerTeam:7, TeamPriority:true,
+    SeatPriority:true, banned_weapons:"BrowningM1917", RespawnEnabled:true, RespawnSeconds:5});
+  await ui.start();
+  assert.equal(ui.el("equipment").hidden,false);
+  assert.match(ui.el("platformBuild").textContent,/5142699.*5161504/);
+  assert.match(ui.el("launchCommand").textContent,/BF1BOT_Alpha_Solo.*RespawnTimeScale/);
+  assert.match(ui.el("eliteBrief").textContent,/7 人/);
+  await ui.set("mod_config.bots",55);
+  await ui.click("playHost");
+  await ui.preview();
+  assert.equal(ui.el("equipment").hidden,true);
+  assert.equal(ui.run("app.config.mod_config.bots"),21);
+  assert.doesNotMatch(ui.el("launchCommand").textContent,/RespawnTimeScale|BF1BOT_Alpha_Solo/);
+  await ui.click("btnDeployLaunch");
+  const host=ui.body("/api/deploy-and-launch");
+  assert.ok(!host.alpha_solo && !host.config.mod_config.EliteBots);
+  await ui.click("playJoin");
+  assert.equal(ui.el("btnDeployGame").disabled,true);
+  await ui.click("playSolo");
+  await ui.preview();
+  assert.equal(ui.run("app.config.mod_config.bots"),55);
+  assert.equal(ui.el("equipment").hidden,false);
+  await ui.click("btnDeployLaunch");
+  const solo=ui.body("/api/deploy-and-launch");
+  assert.equal(solo.alpha_solo,true);
+  assert.equal(solo.config.mod_config.bots,55);
+  assert.equal(ui.count("/api/game/join"),0);
+  ui.close();
+});
+
+test("Alpha friends mode keeps join separate from deployment and clears the launch target for solo", async () => {
+  const ui = page("alpha", url => {
+    if (url === "/api/game/local-addresses") return response({addresses:["10.1.2.3:25200"]});
+    if (url === "/api/game/join") return response({launched:true});
   });
   await ui.start();
-  assert.equal(ui.count("/api/state"), 2);
-  ui.assertWritesDisabled(true);
-  assert.match(ui.element("bannerMessages").innerHTML, /参数控制台\.bat/);
-  assert.equal(ui.element("btnRetryConnection").classList.contains("hidden"), false);
-  offline = false;
-  await Promise.all([ui.click("btnRetryConnection"), ui.click("btnRetryConnection")]);
-  assert.equal(ui.count("/api/state"), 3);
-  assert.equal(ui.element("globalBanner").classList.contains("hidden"), true);
-  ui.assertWritesDisabled(false);
-  for (const id of writeButtons) assert.equal(ui.element(id).listeners.get("click").length, 1);
+  assert.equal(ui.el("friendCard").hidden, false);
+  assert.equal(ui.el("joinGuide").hidden, true);
+  assert.equal(ui.count("/api/game/local-addresses"), 0);
+  await ui.click("playHost");
+  await ui.click("listAddresses");
+  await ui.click("copyAddress");
+  assert.equal(ui.clipboard.at(-1),"10.1.2.3:25200");
+  assert.equal(ui.el("launchLabel").textContent, "部署并启动房主端");
+  await ui.click("playJoin");
+  assert.equal(ui.el("btnDeployLaunch").disabled,true);
+  await ui.input(ui.el("friendAddress"), "192.168.1.2:65536");
+  assert.equal(ui.el("btnDeployLaunch").disabled,true);
+  await ui.input(ui.el("friendAddress"), "192.168.1.2");
+  assert.match(ui.el("launchCommand").textContent, /-Client.ServerIp 192.168.1.2:25200/);
+  await ui.click("btnDeployLaunch");
+  assert.equal(ui.count("/api/game/join"),1);
+  assert.deepEqual(ui.body("/api/game/join"), {game_dir:"fixture", profile:external, address:"192.168.1.2:25200"});
+  assert.equal(ui.count("/api/deploy-and-launch") + ui.count("/api/game-dir/deploy"),0);
+  await ui.click("playSolo");
+  assert.doesNotMatch(ui.el("launchCommand").textContent, /ServerIp/);
+  assert.equal(ui.el("launchLabel").textContent, "一键部署并启动");
+  const test5 = page("test5");
+  await test5.start();
+  assert.equal(test5.el("friendCard").hidden,true);
 });
 
-test("the heavy MG shortcut respects the fixed weapon master switch", async () => {
+test("four tabs use the real shell, all ID references resolve and only local assets are used", async () => {
   const ui = page();
   await ui.start();
-  const mg = ui.element("btnToggleHeavyMg"), matrix = ui.element("weaponMatrix");
-  matrix.querySelectorAll = () => [];
-  ui.element("btnToggleBanMortar").setAttribute = () => {};
-  ui.run(`
-    app.config = {
-      modules: {fixed_weapons: {enabled: false, allow_heavy_mg: true, use_frequency_pct: 150},
-                mortar_nerf: {enabled: true, team_limit: 1, aim_accuracy_pct: 42},
-                grenades: {}, support: {}, vehicle_crew: {}, autoboard: {}},
-      spot: {}, mod_config: {bots_switches: {}}
-    };
-    renderAllModuleGrids = renderPermissionMatrix;
-    schedulePreview = () => {};
-    renderPermissionMatrix();
-  `);
-  assert.equal(mg.disabled, true);
-  await ui.click("btnToggleHeavyMg");
-  assert.equal(ui.run("app.config.modules.fixed_weapons.enabled"), false);
-  assert.equal(ui.run("app.config.modules.fixed_weapons.allow_heavy_mg"), true);
-  assert.match(matrix.innerHTML, /固定炮位<\/span>\s*<span class="matrix-state">禁止上座/);
-  ui.run("app.config.modules.fixed_weapons.enabled = true; renderPermissionMatrix()");
-  assert.equal(mg.disabled, false);
-  await ui.click("btnToggleHeavyMg");
-  assert.equal(ui.run("app.config.modules.fixed_weapons.enabled"), true);
-  assert.equal(ui.run("app.config.modules.fixed_weapons.allow_heavy_mg"), false);
-  assert.match(matrix.innerHTML, /定点重机枪 MG<\/span>\s*<span class="matrix-state">禁止上座/);
-  assert.match(matrix.innerHTML, /固定炮位<\/span>\s*<span class="matrix-state">允许上座/);
-  assert.match(matrix.innerHTML, /主动使用频率 150%/);
-  assert.match(matrix.innerHTML, /瞄准精度 42%/);
-  ui.run("app.config.modules.fixed_weapons.use_frequency_pct = 0; renderPermissionMatrix()");
-  assert.equal(mg.disabled, true);
-  assert.match(matrix.innerHTML, /固定炮位<\/span>\s*<span class="matrix-state">禁止上座/);
+  assert.deepEqual(ui.all("[data-tab]").map(n => n.dataset.tab), ["quick","combat","rules","advanced"]);
+  assert.deepEqual(ui.all("section").map(n => n.id), ["tab-quick","tab-combat","tab-rules","tab-advanced"]);
+  for (const [, id] of source.matchAll(/(?:\$|message)\("(\w+)"/g)) ui.el(id);
+  for (const [, id] of html.matchAll(/(?:aria-controls|for)="([^"]+)"/g)) ui.el(id);
+  for (const [, id] of html.matchAll(/id="(\w+)"/g)) assert.ok(source.includes('"' + id + '"') || css.includes("#" + id), id);
+  assert.doesNotMatch(source + css + html, /cave|diffDetail|0x227|sidebarCave|XPPerRank|MaxRank|Progression|BF1OFFLINE\.exe|btnDeployConquest|btnLaunchGame|\/api\/game\/launch|\/api\/conquest-target/i);
+  assert.doesNotMatch(html + css, /(?:src|href)=["']https?:|@import|url\(["']?https?:/i);
+  assert.equal(ui.el("previewFile").children.length, 1);
+  assert.doesNotMatch(ui.el("mainContent").textContent, /DO_NOT_RENDER|预留扩展/);
+  for (const nav of ui.all("[data-tab]")) {
+    await nav.click();
+    assert.equal(ui.all("section").filter(n => !n.hidden)[0].id, "tab-" + nav.dataset.tab);
+  }
+  for (const [q, tab] of [["刺刀冲锋","quick"],["sample_seconds","combat"],["返票","rules"],["性能","advanced"]]) {
+    await ui.input(ui.el("settingsSearch"),q);
+    const hit = ui.el("searchResults").querySelector("button");
+    assert.ok(hit,q);
+    await hit.click();
+    assert.equal(ui.run("app.tab"), tab);
+    if (q === "sample_seconds") assert.equal(ui.field("modules.stuck_recovery.sample_seconds").closest("details").open, true);
+  }
+  await ui.input(ui.el("settingsSearch"),"abc_no_match");
+  assert.match(ui.el("searchResults").textContent,/无匹配/);
+  await ui.el("settingsSearch").dispatch("keydown",{key:"Escape"});
+  assert.equal(ui.el("searchResults").hidden, true);
 });
 
-test("an edit invalidates all write buttons immediately and late previews cannot overwrite it", async () => {
-  for (const lost of [false, true]) {
-    const slow = deferred(), received = deferred();
-    const ui = page((url, body) => {
-      if (url === "/api/preview" && body.config.value === 1) {
-        received.resolve();
-        return slow.promise;
-      }
+test("Stage 2A identity, mixed directions, mismatched hosts and no-install state gate real controls", async () => {
+  for (const mode of ["native","mixed","legacy","mismatch","reverse","unknown",null]) {
+    const ui = page(mode);
+    await ui.start();
+    const native = mode === "native" || mode === "mixed";
+    const paired = native || mode === "legacy";
+    assert.equal(ui.el("btnDeployLaunch").disabled, !paired, String(mode));
+    assert.equal(ui.el("btnDeployGame").disabled, !paired);
+    assert.equal(ui.el("patchLight").dataset.tone, native ? "warn" : paired ? "good" : mode ? "bad" : "off");
+    assert.equal(ui.el("tickets").hidden, !paired);
+    assert.equal(ui.el("scenarios").children.length, paired ? native ? 3 : 4 : 0);
+    assert.equal(ui.el("quickRules").children.length, mode === "legacy" ? 5 : 0);
+    if (native) {
+      assert.match(ui.el("host").textContent,/bf1_no_drm/);
+      assert.match(ui.el("patchState").textContent,/待适配/);
+      assert.match(ui.el("combatReason").textContent,/未验证/);
+      assert.ok(ui.all("[data-path]").every(n => /^(mod_config\.(match_mode|bots|bots_switches\.BayonetCharge)|map_list\.mode|operations\.\w+)$/.test(n.dataset.path)));
+      assert.equal(ui.el("eliteClasses").querySelectorAll("input").length,0);
+      assert.match(ui.el("eliteBrief").textContent,/资源已识别.*未启用/);
+      assert.equal(ui.el("presetSelect").children.length,0);
+    }
+    if (mode === "mixed") assert.match(ui.el("compatMessage").textContent,/以 v0\.4 运行.*两份.*保留/);
+    if (mode === "reverse") assert.doesNotMatch(ui.el("compatMessage").textContent,/以 v0\.4 运行/);
+    if (mode === "legacy") {
+      assert.match(ui.el("host").textContent,/BF1OFFLINE/);
+      assert.equal(ui.el("advancedSettings").querySelectorAll("[data-path]").filter(n => n.dataset.path.includes("bots_switches")).length,19);
+      assert.equal(ui.el("vanillaStatus").textContent.includes("v0.4 测试4"),true);
+      assert.deepEqual(ui.el("backupsList").querySelectorAll("button").map(n => n.disabled),[false,true]);
+    }
+  }
+  const ui = page();
+  for (const key of ["conquest","vehicle_claims","BayonetCharge","deploy_and_launch"]) ui.state.capabilities[key] = {available:false,reason:"测试能力关闭"};
+  await ui.start();
+  assert.ok(!ui.all("[data-path]").some(n => /conquest|vehicle_claims|BayonetCharge/.test(n.dataset.path)));
+  assert.deepEqual(ui.all("[data-rule]").map(n => n.dataset.rule), ["trip","mortar"]);
+  assert.equal(ui.el("btnDeployLaunch").disabled,true);
+  assert.match(ui.el("actionHint").textContent,/测试能力关闭/);
+});
+
+test("wrong menu catalog and stale proxy stop deployment and explain recovery on the home page", async () => {
+  for (const mode of ["wrongPack","legacy"]) {
+    const ui = page(mode);
+    if (mode === "legacy") ui.inspect.proxy_source_error = "请运行 proxy/build.ps1 重新编译";
+    await ui.start();
+    assert.equal(ui.el("patchLight").dataset.tone,"bad");
+    assert.equal(ui.el("btnDeployGame").disabled,true);
+    assert.equal(ui.el("btnDeployLaunch").disabled,true);
+    assert.match(ui.el("compatMessage").textContent,mode === "legacy" ? /build\.ps1/ : /navigation\.bf1pack.*3598/);
+    if (mode === "legacy") {
+      assert.equal(ui.el("btnSaveRepo").disabled,false);
+      ui.inspect.proxy_source_error = null;
+      await ui.run("scan('fixture')");
+      assert.equal(ui.el("btnDeployLaunch").disabled,false);
+    }
+    ui.close();
+  }
+});
+
+test("resource validation, immutable class bits, automatic memory, failed profile and unsupported player menu", async () => {
+  const ui = page();
+  ui.schema.elite_masks = Object.fromEntries(Object.entries(ui.schema.elite_masks).reverse());
+  await ui.start();
+  assert.match(ui.el("resource").textContent,/六职业扩展/);
+  assert.match(ui.el("resourceInfo").textContent,/6 \/ 6/);
+  assert.deepEqual(ui.el("modDetails").children.map(n => n.textContent), profile.mod_details.map(m => m.name + " · " + m.version));
+  assert.equal(ui.el("launchCommand").textContent, 'BF1OFFLINE.exe -dataPath "ModData/Example-UI"');
+  assert.match(ui.el("eliteSides").textContent,/此方案不含玩家精英菜单/);
+  assert.match(ui.el("patchLog").textContent,/缺少精英资源 冲锋枪哨兵/);
+  assert.equal(ui.el("eliteSides").querySelectorAll("input").length, 1);
+  const boxes = ui.el("eliteClasses").querySelectorAll("input");
+  assert.equal(boxes.length,6);
+  assert.ok(boxes.every(n => n.checked));
+  assert.equal(ui.run("eliteMask(app.config.elite_kits.classes)"),0x3f);
+  await ui.input(boxes.find(n => n.value === "SentrySMG"), false);
+  assert.equal(ui.run("eliteMask(app.config.elite_kits.classes)"),0x1f);
+  await ui.input(boxes[1], true);
+  assert.equal(ui.run("eliteMask(app.config.elite_kits.classes)"),0x3f);
+  assert.equal(ui.el("dirtyIndicator").hidden,true);
+  await ui.input(ui.el("eliteSides").querySelector("input"),true);
+  assert.equal(ui.el("selLaunchProfile").value,external);
+  assert.equal(ui.count("/api/launch-options"),1);
+  await ui.preview();
+  await ui.input(ui.el("selLaunchProfile"),"none");
+  assert.deepEqual(ui.body("/api/launch-options"),{profile:"none"});
+  assert.equal(ui.el("btnDeployLaunch").disabled,true);
+  await ui.input(ui.el("eliteSides").querySelector("input"),false);
+  await ui.preview();
+  assert.equal(ui.el("btnDeployLaunch").disabled,false);
+  await ui.input(ui.el("selLaunchProfile"),"elite");
+  assert.match(ui.el("profileWarning").textContent,/资源缺失/);
+  assert.equal(ui.el("btnDeployLaunch").disabled,true);
+  ui.opts.profiles[external].data_path = ".bf1bot-profile-alias";
+  await ui.input(ui.el("selLaunchProfile"),external);
+  assert.deepEqual(ui.body("/api/launch-options"),{profile:external});
+  assert.match(ui.el("launchCommand").textContent,/\.bf1bot-profile-alias/);
+  await ui.set("respawn.enabled",true);
+  await ui.set("respawn.seconds",30);
+  assert.match(ui.el("launchCommand").textContent,/SoldierRespawnTimeScale 2 -SyncedGame.ManDownTimeModifier 1/);
+  await ui.set("respawn.apply_to_bots",false);
+  assert.doesNotMatch(ui.el("launchCommand").textContent,/RespawnTimeScale/);
+  ui.close();
+});
+
+test("test 5 loadout is independent of Frosty and deploys sparse lists", async () => {
+  const ui = page("loadout");
+  await ui.start();
+  assert.equal(ui.el("eliteCard").hidden,false);
+  assert.equal(ui.el("equipment").hidden,false);
+  assert.equal(ui.run("dirty()"),false);
+  const on = ui.all("button").find(b => b.getAttribute("aria-label") === "人机精英兵 · 开启");
+  await on.click();
+  await ui.set("mod_config.ElitePerTeam",2);
+  ui.run('setBans("banned_gadgets",["Mortar"])');
+  ui.run('setBans("banned_weapons",["RemingtonM10"])');
+  const payload = JSON.parse(ui.run("JSON.stringify(deploymentConfig())"));
+  assert.deepEqual(payload.mod_config,{bots_switches:{}, EliteBots:true,ElitePerTeam:2,
+    banned_gadgets:"Mortar", banned_weapons:"RemingtonM10"});
+  assert.equal(ui.run("applyTime()"),"部署后人机下次配装生效");
+  assert.equal(ui.run("requestedElites().ai"),false);
+});
+
+test("test 5 offline rules write changed values only", async () => {
+  const ui=page("rules5");
+  await ui.start();
+  assert.equal(ui.el("quickRules").children.length,5);
+  ui.inspect.loadout_log="最近采样在场 · 队伍 1 有 3 人";
+  ui.inspect.priority_log="已确认换边至队伍 2";
+  await ui.el("loadoutRefresh").click();
+  assert.equal(ui.el("loadoutStatus").textContent,ui.inspect.loadout_log);
+  assert.equal(ui.run("app.priorityResult.textContent"),ui.inspect.priority_log);
+  assert.equal(ui.run("dirty()"),false);
+  await ui.set("mod_config.class_weight_medic","78");
+  await ui.set("mod_config.heavy_tank","32");
+  await ui.set("mod_config.RespawnSeconds","7.5");
+  await ui.el("quickRules").children.find(n=>n.dataset.rule==="aa").click();
+  const payload=JSON.parse(ui.run("JSON.stringify(deploymentConfig())"));
+  assert.deepEqual(payload.mod_config, {bots_switches:{},class_weight_medic:78,heavy_tank:32,RespawnSeconds:7.5,stationary_aa:0});
+  await ui.set("mod_config.soldier_damage_percent", "150");
+  await ui.set("mod_config.player_damage_taken_percent", "50");
+  await ui.set("mod_config.bot_extra_seconds", "10");
+  assert.equal(ui.all("b").some(b => b.textContent==="75%"),true);
+  assert.equal(ui.run("previewCommand({}).includes('RespawnTimeScale')"),false);
+  ui.run("app.config.mod_config.RespawnEnabled=true");
+  assert.match(ui.run("previewCommand({})"), /RespawnTimeScale 0\.5 /);
+  ui.run("app.inspect={legacy_rules:{heavy_tank:60, landship:50, prefer_smoke_grenade:85}};buildControls()");
+  await ui.all("button").find(b => b.textContent==="导入旧版设置（2 项）").click();
+  assert.equal(ui.run("settingValue('mod_config.heavy_tank')"),32);
+  assert.equal(ui.run("settingValue('mod_config.landship')"),50);
+  assert.equal(ui.run("settingValue('mod_config.prefer_smoke_grenade')"),85);
+  ui.run("applyPreset(app.presets.find(p=>p.id==='intense_battlefield'))");
+  assert.equal(ui.run("settingValue('mod_config.smoke_sight')"),true);
+  assert.equal(ui.run("settingValue('mod_config.prefer_smoke_grenade')"),85);
+  assert.equal(ui.run("ruleKeys().filter(k => !app.labels.has('mod_config.'+k)).join(',')"),"");
+});
+
+test("test 5 player priority switches and automatic squads deploy independently", async () => {
+  const ui = page("priority");
+  await ui.start();
+  const btn = label => ui.all("button").find(b => b.getAttribute("aria-label") === label);
+  for (const label of ["满员换边","人机让座与补位","随机人机名"]) {
+    assert.equal(btn(label+" · 开启").getAttribute("aria-pressed"),"true");
+  }
+  assert.equal(ui.el("names").hidden,false);
+  assert.equal(ui.el("presetSelect").children.length,6);
+  assert.equal(ui.el("quickRules").children.length,4);
+  const foot = ui.el("quickRules").children.find(n => n.dataset.rule==="foot");
+  await foot.click();
+  assert.equal(ui.run("app.config.mod_config.bots_switches.VehicleDrive"), false);
+  await foot.click();
+  ui.run("editNames('Echo\\nDelta\\necho')");
+  await ui.set("mod_config.Squad", "1");
+  await btn("人机让座与补位 · 关闭").click();
+  const payload = JSON.parse(ui.run("JSON.stringify(deploymentConfig())"));
+  assert.deepEqual(payload.mod_config, {bots_switches:{}, Squad:1, SeatPriority:false});
+  assert.deepEqual(payload.bot_names, ["Echo","Delta"]);
+  await ui.all("button").find(b => b.textContent==="恢复自动分队").click();
+  assert.equal(ui.run("settingValue('mod_config.Squad')"),0);
+});
+
+test("test 5 DIY exposes defaults without writing them and supports undo, groups and real time", async () => {
+  const ui = page("diy");
+  await ui.start();
+  await ui.click("goTuning");
+  const btn = label => ui.all("button").find(b => b.getAttribute("aria-label") === label);
+  assert.equal(ui.run("app.tab"),"combat");
+  assert.equal(ui.el("eliteCard").hidden,true);
+  assert.equal(ui.all(".tune-number").length,23);
+  assert.equal(ui.field("mod_config.SupportRadius").value,"18");
+  assert.equal(ui.run("dirty()"),false);
+  assert.equal(btn("医疗与补弹 · 使用优化").getAttribute("aria-pressed"),"true");
+  await ui.set("mod_config.SupportRadius",23.5);
+  await btn("医疗与补弹 · MSK 原版").click();
+  assert.equal(ui.field("mod_config.SupportRadius").disabled,true);
+  await btn("医疗与补弹 · 使用优化").click();
+  await btn("撤销寻找队友的半径").click();
+  assert.equal(ui.run("dirty()"),false);
+  await ui.set("mod_config.SupportCooldown",360);
+  await btn("服务器刷新率 · 60 Hz").click();
+  assert.match(ui.el("combatSettings").textContent,/约 6 秒/);
+  await ui.preview();
+  await ui.click("btnDeployGame");
+  const mod = ui.body("/api/game-dir/deploy").config.mod_config;
+  assert.deepEqual(Object.keys(mod).sort(), ["Enable60Hz","SupportCooldown","bots_switches"]);
+  assert.equal(mod.SupportCooldown,360);
+  ui.close();
+});
+
+test("test 5 exposes native AI settings, filters presets and deploys sparse game keys", async () => {
+  const ui = page("test5");
+  await ui.start();
+  assert.equal(ui.el("upstream").textContent, "v0.4 测试5");
+  assert.equal(ui.el("host").textContent, "bf1_no_drm.exe");
+  assert.match(ui.el("patchInfo").textContent, /未启用/);
+  assert.equal(ui.el("patchLog").textContent, "");
+  assert.equal(ui.all("[data-path]").filter(n => n.dataset.path.startsWith("mod_config.bots_switches.")).length,20);
+  assert.equal(ui.field("mod_config.Squad").type, "number");
+  assert.equal(ui.el("presetSelect").children.length,4);
+  assert.equal(ui.el("networkHint").hidden, false);
+  await ui.el("scenarios").children.at(-1).children[2].click();
+  assert.equal(ui.field("mod_config.bots_switches.VehicleDrive").value,"false");
+  assert.equal(ui.field("mod_config.bots_switches.Mortars").value,"false");
+  assert.equal(ui.run("app.config.mod_config.AimErrorPercent"),120);
+  await ui.set("mod_config.MaxVehicleCrewPerTeam", 7);
+  assert.equal(ui.el("scenarios").children.at(-1).children[2].getAttribute("aria-pressed"), "false");
+  await ui.set("mod_config.UnlockAll", "false");
+  await ui.set("mod_config.Enable60Hz", "true");
+  await ui.preview();
+  assert.match(ui.el("changeList").textContent, /60 Hz/);
+  assert.match(ui.el("changeList").textContent, /按等级解锁/);
+  await ui.click("btnDeployGame");
+  const body = ui.body("/api/game-dir/deploy");
+  assert.equal(body.copy_proxy_dll, false);
+  assert.equal(body.write_mod_config,true);
+  assert.equal(body.config.mod_config.UnlockAll,false);
+  assert.equal(body.config.mod_config.Enable60Hz,true);
+  assert.equal(body.config.mod_config.MaxVehicleCrewPerTeam,7);
+  assert.equal(body.config.mod_config.bots_switches.VehicleDrive,false);
+  assert.equal(body.config.mod_config.bots,undefined);
+  assert.deepEqual(body.config.operations,{});
+  assert.equal(body.config.rules,undefined);
+  ui.close();
+});
+
+test("native match, rotation, bayonet, six ticket controls and sparse deploy preserve dormant values", async () => {
+  const ui = page("native");
+  await ui.start();
+  assert.equal(ui.field("map_list.mode").value,"Rush0");
+  await ui.set("mod_config.match_mode","Breakthrough0");
+  assert.equal(ui.field("map_list.mode").value,"Rush0");
+  assert.equal(ui.el("goTickets").hidden,false);
+  await ui.click("goTickets");
+  assert.equal(ui.run("app.tab"),"rules");
+  await ui.set("map_list.mode","Frontlines0");
+  await ui.set("mod_config.bots",0);
+  await ui.set("mod_config.bots_switches.BayonetCharge", "false");
+  const modes = ui.all("[data-ticket]");
+  assert.equal(modes.length,6);
+  for (const mode of modes) {
+    const path = "operations." + mode.dataset.ticket;
+    await ui.input(mode, "custom");
+    assert.equal(ui.field(path).disabled,false);
+    await ui.set(path, 250);
+    await ui.input(mode, "stock");
+    assert.equal(ui.run("get('" + path + "')"),-1);
+    await ui.input(mode,"custom");
+    assert.equal(Number(ui.field(path).value),250);
+  }
+  await ui.set("operations.InitialTickets",0);
+  await ui.preview();
+  ui.disabled(true);
+  await ui.click("resetTickets");
+  assert.ok(modes.every(m => m.value === "stock"));
+  await ui.input(modes[5],"custom");
+  await ui.set("operations.RetreatKillTickets",0);
+  await ui.preview();
+  assert.match(ui.el("changeList").textContent,/第一营初始兵力.*原版值/);
+  await ui.click("btnSaveRepo");
+  assert.equal(ui.count("/api/save-repo"),0);
+  assert.ok(ui.body("/api/presets").config.elite_kits.classes.includes("SentrySMG"));
+  assert.equal(ui.el("dirtyIndicator").hidden,false);
+  await ui.click("btnDeployGame");
+  const body = ui.body("/api/game-dir/deploy");
+  assert.deepEqual(body.config, {mod_config:{match_mode:"Breakthrough0", bots:0, bots_switches:{BayonetCharge:false}},
+    map_list:{mode:"Frontlines0"},operations:{InitialTickets:-1,RetreatKillTickets:0}});
+  assert.equal(body.write_mod_config,true);
+  assert.equal(body.copy_proxy_dll,false);
+  assert.ok(ui.run("app.config.elite_kits.classes.includes('SentrySMG')"));
+  assert.equal(ui.el("dirtyIndicator").hidden,true);
+});
+
+test("one atomic operation, launch failure never retries or starts separately, success names host and arguments", async () => {
+  for (const failed of [true,false]) {
+    const gate = deferred();
+    const ui = page("mixed",url => url === "/api/deploy-and-launch" ? gate.promise : undefined);
+    await ui.start();
+    await ui.set("mod_config.bots",65);
+    await ui.preview();
+    const running = ui.click("btnDeployLaunch");
+    ui.disabled(true);
+    await ui.click("btnDeployGame");
+    await ui.click("btnDeployLaunch");
+    assert.equal(ui.count("/api/deploy-and-launch"),1);
+    const body = ui.body("/api/deploy-and-launch");
+    assert.equal(body.profile,external);
+    assert.equal(body.game_dir,"fixture");
+    assert.equal(body.config.mod_config.bots,65);
+    if (failed) gate.resolve(response({error:"部署失败"},400,"req_failure"));
+    else gate.resolve(response({game_dir:"fixture",backup_id:"b",host:"bf1_no_drm.exe",launched:true,arguments:'-dataPath "ModData/Example-UI"'}));
+    await running;
+    assert.match(ui.el("toast").textContent,failed ? /部署失败.*req_failure/ : /bf1_no_drm\.exe -dataPath "ModData\/Example-UI"/);
+    assert.equal(ui.el("dirtyIndicator").hidden,!failed);
+    assert.equal(ui.count("/api/game/launch") + ui.count("/api/game-dir/deploy"),0);
+  }
+});
+
+test("v0.3 score mirrors, sparse native choices, last infantry class, damage, stock mode and invalid input", async () => {
+  const ui = page();
+  await ui.start();
+  assert.equal(ui.field("conquest.target_score").parentElement.hidden,false);
+  await ui.set("mod_config.match_mode","Rush0");
+  assert.equal(ui.field("conquest.target_score").parentElement.hidden,true);
+  await ui.set("mod_config.match_mode","Conquest0");
+  assert.equal(ui.el("dirtyIndicator").hidden,true);
+  await ui.set("conquest.target_score",1753);
+  assert.equal(Number(ui.field("conquest.target_score",1).value),1753);
+  await ui.set("mod_config.bots",4.5);
+  await ui.preview();
+  ui.disabled(true);
+  await ui.set("mod_config.bots",21);
+  assert.equal(ui.run("writesGameplay()"),false);
+  for (const [key, value] of [["AimErrorPercent",200],["MaxVehicleCrewPerTeam",7],["UnlockAll","false"],["bots_switches.Support","false"]]) {
+    await ui.set("mod_config." + key, value);
+    assert.equal(ui.run("writesGameplay()"),true);
+    await ui.set("mod_config." + key, "");
+    assert.equal(ui.run("writesGameplay()"),false);
+  }
+  for (const key of ["assault","medic","support","scout"]) await ui.set("rules.class_weight_" + key,0);
+  assert.equal(ui.run("classWeight(app.config.rules, 'scout')"),25);
+  assert.equal(ui.run("app.config.rules.ban_assault"),true);
+  await ui.set("rules.class_weight_assault",75);
+  assert.equal(ui.run("app.config.rules.ban_assault"),false);
+  for (const [key,value] of [["soldier_damage",175],["player_damage_dealt",240],["player_damage_taken",25],["ai_damage",120]]) {
+    await ui.set("rules." + key + "_percent",value);
+  }
+  const damage = () => ui.el("ruleSettings").querySelector(".damage").textContent.match(/[\d.]+%/g);
+  assert.deepEqual(damage(),["420%","43.75%","210%"]);
+  await ui.set("rules.upstream_only",true);
+  assert.deepEqual(damage(),["100%","100%","100%"]);
+  assert.equal(ui.el("patchLight").dataset.tone,"off");
+  await ui.click("exitStock");
+  await ui.set("mod_config.bots",42);
+  await ui.preview();
+  await ui.click("btnSaveRepo");
+  assert.equal(ui.el("dirtyIndicator").hidden,false);
+  await ui.click("btnDeployGame");
+  const {config,write_mod_config} = ui.body("/api/game-dir/deploy");
+  assert.equal(config.conquest.target_score,1753);
+  assert.equal(write_mod_config,true);
+  assert.equal(config.diagnostics.observe_combat,true);
+  assert.match(config.elite_kits.classes,/SentrySMG/);
+  assert.equal(ui.count("/api/conquest-target"),0);
+});
+
+test("all 22 claims, 20 old switches, module details and reversible quick rules cooperate with equipment bans", async () => {
+  const ui = page();
+  ui.state.config.rules.banned_gadgets = "U_Dynamite,U_TripWireGas";
+  await ui.start();
+  const groups = ui.all("[data-group]");
+  assert.deepEqual(groups.map(n => n.parentElement.querySelectorAll("input").length),[10,5,4,3]);
+  assert.equal(groups[0].value,"custom");
+  await ui.input(groups[0],"0");
+  assert.equal(ui.run("app.config.vehicle_claims.horse"),0);
+  await ui.input(groups[0],"100");
+  await ui.input(groups[0],"custom");
+  assert.equal(groups[0].parentElement.querySelector("details").open,true);
+  await ui.set("vehicle_claims.horse",56);
+  assert.equal(groups[0].value,"custom");
+  for (const [prefix,count] of [["modules.mortar_nerf.",8],["modules.grenades.",6],["modules.support.",7],["spot.",9]]) {
+    const details = ui.all("[data-path]").filter(n => n.dataset.path.startsWith(prefix) && n.closest("details"));
+    assert.equal(details.length,count,prefix);
+    assert.ok(details.every(n => !n.closest("details").open));
+  }
+  const rule = id => ui.all("[data-rule]").find(n => n.dataset.rule === id);
+  for (const id of ["trip","mortar","aa","air","foot"]) {
+    await rule(id).click();
+    assert.equal(rule(id).getAttribute("aria-pressed"), "true");
+  }
+  assert.equal(ui.run("app.config.mod_config.bots_switches.Mortars"),false);
+  assert.equal(ui.run("app.config.mortar_enabled"),false);
+  assert.equal(rule("air").disabled,true);
+  await rule("foot").click();
+  assert.equal(ui.run("app.config.vehicle_claims.horse"),56);
+  assert.equal(ui.run("app.config.vehicle_claims.fighter + app.config.vehicle_claims.stationary_aa"),0);
+  for (const id of ["trip","mortar","aa","air"]) await rule(id).click();
+  assert.equal(ui.run("app.config.rules.banned_gadgets"),"U_Dynamite,U_TripWireGas");
+  assert.ok(ui.run("app.config.mortar_enabled && app.config.mod_config.bots_switches.Mortars"));
+  await ui.set("modules.fixed_weapons.enabled",false);
+  assert.equal(rule("aa").disabled,true);
+  assert.equal(ui.field("modules.fixed_weapons.allow_heavy_mg").disabled,true);
+  await ui.set("modules.fixed_weapons.enabled",true);
+  assert.equal(ui.field("modules.fixed_weapons.allow_heavy_mg").disabled,false);
+  await ui.set("modules.fixed_weapons.use_frequency_pct",0);
+  assert.equal(rule("aa").disabled,true);
+  await ui.set("modules.mortar_nerf.enabled",false);
+  await ui.set("modules.mortar_nerf.team_limit",0);
+  assert.equal(rule("mortar").getAttribute("aria-pressed"),"false");
+  await ui.set("rules.banned_gadgets","U_Wrench,U_Mortar,U_Mortar_HE");
+  assert.equal(rule("mortar").getAttribute("aria-pressed"),"true");
+  await rule("mortar").click();
+  assert.equal(ui.run("app.config.rules.banned_gadgets"),"U_Wrench");
+  await ui.input(ui.el("equipmentSearch"),"扳手");
+  assert.ok(ui.all("[data-ban]").some(n => n.value === "U_Wrench" && n.checked));
+  await ui.input(ui.el("equipmentSearch"),"MP18");
+  const chosen = ui.all("[data-ban]").find(n => n.value === "MP18");
+  await ui.input(chosen,true);
+  assert.equal(ui.run("app.config.rules.banned_weapons"),"MP18");
+  await ui.input(ui.el("botNames"),"山\nSea\nsea");
+  assert.equal(ui.run("app.config.bot_names.join()"),"山,Sea");
+  await ui.click("useBuiltinNames");
+  assert.equal(ui.run("app.config.bot_names.join()"),"第一,第二");
+  ui.close();
+});
+
+test("presets, diagnostics and names survive scenarios, v0.4 imports native fields only", async () => {
+  const ui = page();
+  ui.state.config.bot_names = ["Existing"];
+  await ui.start();
+  await ui.el("scenarios").children[2].click();
+  assert.ok(ui.run("app.config.elite_kits.classes.includes('SentrySMG') && app.config.diagnostics.observe_combat"));
+  assert.equal(ui.run("app.config.bot_names.join()"),"Existing");
+  await ui.preview();
+  ui.el("presetName").value = "演练";
+  await ui.click("savePreset");
+  assert.equal(ui.el("presetSelect").value,"user-test");
+  await ui.click("deletePreset");
+  assert.equal(ui.count("/api/presets/user-test"),1);
+  await ui.input(ui.el("presetSelect"),"stock_gameplay");
+  await ui.click("loadPreset");
+  assert.equal(ui.run("app.restoreGameplay"),true);
+  assert.equal(ui.el("stockBanner").hidden,false);
+  ui.close();
+  const native = page("native");
+  const config = structuredClone(fixture.schema.default_config);
+  config.mod_config.bots = 123;
+  config.mod_config.AimErrorPercent = 310;
+  config.mod_config.bots_switches.Support = false;
+  config.elite_kits.player_enabled = true;
+  config.vehicle_claims.horse = 0;
+  native.presets.push({id:"user-legacy",name:"旧预设",description:"旧版",builtin:false,config});
+  await native.start();
+  await native.click("loadPreset");
+  assert.ok(native.run("app.config.elite_kits.classes.includes('SentrySMG')"));
+  assert.equal(native.run("app.config.elite_kits.player_enabled"),false);
+  assert.equal(native.run("app.config.mod_config.AimErrorPercent"),null);
+  assert.equal(native.run("app.config.mod_config.bots_switches.Support"),null);
+  assert.equal(native.run("app.config.vehicle_claims.horse"),100);
+  assert.equal(native.run("app.config.mod_config.bots"),123);
+  native.close();
+});
+
+test("automatic matching honors dual-only resources, unknown custom choices fail closed and a missing host cannot launch", async () => {
+  const ui = page();
+  ui.opts.profile_key = "auto";
+  ui.opts.elite_combinations.both = {ready:true,profile:"BF1Bot-Elite-Both-OneClick"};
+  await ui.start();
+  await ui.input(ui.el("eliteSides").querySelectorAll("input")[1], true);
+  await ui.preview();
+  assert.equal(ui.el("btnDeployLaunch").disabled, true);
+  assert.match(ui.el("eliteWarning").textContent,/同时开启/);
+  await ui.input(ui.el("eliteSides").querySelector("input"), true);
+  await ui.preview();
+  assert.equal(ui.el("btnDeployLaunch").disabled, false);
+  assert.match(ui.el("launchCommand").textContent,/ModData\/BF1Bot-Elite-Both-OneClick/);
+  const blocked = page("legacy");
+  blocked.state.capabilities.external_profiles = {available:false,reason:"外部资源暂不可用"};
+  await blocked.start();
+  assert.match(blocked.el("profileWarning").textContent,/外部资源暂不可用/);
+  assert.equal(blocked.el("btnDeployLaunch").disabled,true);
+  const missing = page("native");
+  missing.state.compatibility.host = null;
+  await missing.start();
+  assert.equal(missing.el("btnDeployLaunch").disabled,true);
+});
+
+test("a package source keeps installed gameplay when changing only one field", async () => {
+  const ui = page();
+  ui.state.config_source = "repo";
+  ui.state.config = structuredClone(fixture.schema.default_config);
+  await ui.start();
+  assert.equal(ui.run("app.config.operations.InitialTickets"),420);
+  await ui.set("mod_config.bots",37);
+  await ui.preview();
+  await ui.click("btnDeployGame");
+  const body = ui.body("/api/game-dir/deploy");
+  assert.equal(body.config.operations.InitialTickets,420);
+  assert.equal(body.config.mod_config.match_mode,"Conquest0");
+  assert.equal(body.config.mod_config.bots,37);
+});
+
+test("an edit invalidates writes and stale previews cannot authorize a write or disconnect newer edits", async () => {
+  for (const lost of [true,false]) {
+    const earlier = deferred();
+    const ui = page("native",(url,body) => {
+      if (url === "/api/preview" && body.config.mod_config.bots === 31) return earlier.promise;
     });
     await ui.start();
-    const older = ui.run("app.config.value = 1; runPreview()");
-    await received.promise;
-    ui.run("app.config.value = 2; schedulePreview()");
-    ui.assertWritesDisabled(true);
-    assert.equal(ui.run("app.preview"), null);
-    assert.equal(ui.element("btnCopyPreview").disabled, true);
-    await ui.run("runPreview()");
-    if (lost) slow.reject(new TypeError("Failed to fetch"));
-    else slow.resolve(response({valid: false, errors: ["旧预览"], row_count: 1}));
-    await older;
-    ui.assertWritesDisabled(false);
-    assert.equal(ui.element("codePreview").textContent, "2");
-    assert.equal(ui.element("globalBanner").classList.contains("hidden"), true);
+    await ui.set("mod_config.bots",31);
+    const request = ui.preview();
+    await ui.set("mod_config.bots",32);
+    ui.disabled(true);
+    assert.equal(ui.el("btnCopyPreview").disabled,true);
+    await ui.preview();
+    if (lost) earlier.reject(new TypeError("lost")); else earlier.resolve(response({valid:false,errors:["stale"]}));
+    await request;
+    ui.disabled(false);
+    assert.equal(ui.el("codePreview").textContent,"Count=32");
+    assert.equal(ui.el("globalBanner").hidden,true);
+    await ui.input(ui.el("gameDirInput"),"other");
+    ui.disabled(true);
+    await ui.preview();
+    assert.equal(ui.el("btnDeployLaunch").disabled,true);
   }
 });
 
-test("losing a write acknowledgement preserves edits and reconnect only previews", async () => {
-  const write = deferred(), received = deferred();
-  let drops = 1;
-  const ui = page((url, body) => {
-    if (url === "/api/preview" && body.config.value === 3 && drops-- > 0) throw new TypeError("disconnected");
-    if (url === "/api/save-repo") { received.resolve(); return write.promise; }
+test("startup failure recovers once, a lost write response keeps edits and reconnect only revalidates", async () => {
+  let offline = true;
+  const ui = page("legacy",url => {
+    if (url === "/api/state" && offline) throw new TypeError("disconnected");
+    if (url === "/api/save-repo") return {...response({}),text:async () => { throw new TypeError("lost ack"); }};
   });
-  await ui.start();
-  ui.run("app.config.value = 3; schedulePreview()");
-  await ui.run("runPreview()");
-  assert.equal(ui.count("/api/preview"), 3);
-  ui.element("gameDirInput").value = "尚未扫描的路径";
-  const saving = ui.click("btnSaveRepo");
-  await received.promise;
-  ui.assertWritesDisabled(true);
-  await ui.click("btnSaveRepoSecondary");
-  write.resolve({...response({}), text: async () => { throw new TypeError("response body disconnected"); }});
-  await saving;
-  ui.assertWritesDisabled(true);
-  assert.match(ui.messages.at(-1), /核对结果/);
-  assert.equal(ui.element("dirtyIndicator").classList.contains("hidden"), false);
+  await ui.document.dispatch("DOMContentLoaded");
+  ui.disabled(true);
+  assert.equal(ui.count("/api/state"),2);
+  assert.match(ui.el("bannerMessages").textContent,/参数控制台\.bat/);
+  offline = false;
+  await Promise.all([ui.click("btnRetryConnection"),ui.click("btnRetryConnection")]);
+  assert.equal(ui.count("/api/state"),3);
+  ui.disabled(false);
+  await ui.set("mod_config.bots",111);
+  await ui.preview();
+  await ui.click("btnSaveRepo");
+  ui.disabled(true);
+  assert.match(ui.el("bannerMessages").textContent,/核对结果/);
+  assert.equal(ui.el("dirtyIndicator").hidden,false);
+  await ui.set("mod_config.bots",45);
   const before = ui.calls.length;
   await ui.click("btnRetryConnection");
-  assert.deepEqual(ui.calls.slice(before).map(call => call.url), ["/api/preview"]);
-  assert.equal(ui.count("/api/save-repo"), 1);
-  assert.equal(ui.element("gameDirInput").value, "尚未扫描的路径");
-  assert.equal(ui.run("app.config.value"), 3);
-  assert.equal(ui.element("dirtyIndicator").classList.contains("hidden"), false);
-  ui.assertWritesDisabled(false);
+  assert.deepEqual(ui.calls.slice(before).map(c=>c.url),["/api/preview"]);
+  assert.equal(ui.count("/api/save-repo"),1);
+  assert.equal(ui.run("app.config.mod_config.bots"),45);
+  ui.disabled(false);
 });
 
-test("launch, import, rollback and other state-changing requests are attempted once", async () => {
-  for (const [method, url] of [
-    ["POST", "/api/game/launch"], ["POST", "/api/game-dir/import-mod"], ["POST", "/api/game-dir/rollback"],
-    ["POST", "/api/game-dir/deploy"], ["POST", "/api/game-dir/inspect"], ["POST", "/api/game-dir/load"],
-    ["POST", "/api/presets"], ["DELETE", "/api/presets/demo"], ["POST", "/api/launch-options"],
-    ["POST", "/api/conquest-target"],
-  ]) {
-    const ui = page(() => { throw new TypeError("Failed to fetch"); });
-    ui.run("app.preview = {valid: true}");
-    await assert.rejects(ui.run("api(" + JSON.stringify(method) + ", " + JSON.stringify(url) + ")"), /核对结果/);
-    assert.equal(ui.count(url), 1, url);
+test("non-idempotent operations are never retried, even for failed acknowledgements", async () => {
+  const ui = page(null, () => { throw new TypeError("lost"); });
+  for (const url of ["/api/deploy-and-launch","/api/game-dir/import-mod","/api/game-dir/rollback","/api/game-dir/deploy",
+    "/api/game-dir/inspect","/api/game-dir/load","/api/presets","/api/presets/demo","/api/launch-options"]) {
+    await assert.rejects(ui.run("api('" + (url.endsWith("/demo") ? "DELETE":"POST") + "','" + url + "')"),/核对结果/);
+    assert.equal(ui.count(url),1);
   }
 });
 
-test("late diagnostic responses and unavailable optional equipment do not replace a current preview", async () => {
-  for (const lost of [false, true]) {
-    const old = deferred(), received = deferred();
-    const ui = page(url => {
-      if (url === "/api/equipment") throw new TypeError("equipment unavailable");
-      if (url.includes("/api/app-logs?") && url.includes("q=slow")) { received.resolve(); return old.promise; }
-      if (url.includes("/api/app-logs?")) return response({session_id: "new-session"});
-    });
-    await ui.start();
-    assert.equal(ui.count("/api/equipment"), 2);
-    ui.assertWritesDisabled(false);
-    ui.element("logFilterQuery").value = "slow";
-    const previous = ui.run("readPanelLogs()");
-    await received.promise;
-    ui.element("logFilterQuery").value = "current";
-    await ui.run("readPanelLogs()");
-    await ui.run("runPreview()");
-    if (lost) old.reject(new TypeError("disconnected"));
-    else old.resolve(response({session_id: "old-session"}));
-    await previous;
-    assert.match(ui.element("appLogSessionMeta").textContent, /new-session/);
-    assert.equal(ui.element("globalBanner").classList.contains("hidden"), true);
-    ui.assertWritesDisabled(false);
-  }
-});
-
-test("HTTP errors keep their trace and file mode gives launcher instructions without any request", async () => {
-  const http = page(() => response({error: "指定目录无效", error_category: "validation_error"}, 400, "req_demo"));
-  await assert.rejects(http.run('api("GET", "/api/state")'), /指定目录无效.*req_demo/);
-  assert.equal(http.count("/api/state"), 1);
-  const file = page(undefined, "file:");
-  await file.start();
-  assert.equal(file.calls.length, 0);
-  assert.match(file.element("bannerMessages").innerHTML, /launch_gui\.bat/);
-  assert.equal(file.element("btnRetryConnection").classList.contains("hidden"), true);
-});
-
-test("unresponsive reads and malformed previews cannot authorize a write", {timeout: 3000}, async () => {
-  const hung = page((url, body, opts) => new Promise((resolve, reject) => {
-    opts.signal.addEventListener("abort", () => reject(new Error("aborted")));
-  }));
-  hung.run("const defer = setTimeout; setTimeout = fn => defer(fn, 0)");
-  await assert.rejects(hung.run('api("GET", "/api/schema")'), /超时/);
-  assert.equal(hung.count("/api/schema"), 1);
-  const malformed = page(url => {
-    if (url === "/api/preview") return response({valid: "false"});
+test("late log responses and optional catalog failures leave the draft usable, verification and sanitized copy work", async () => {
+  const slow = deferred();
+  const ui = page("legacy",url => {
+    if (url === "/api/equipment") throw new TypeError("optional");
+    if (url.includes("q=slow")) return slow.promise;
   });
-  await malformed.start();
-  malformed.assertWritesDisabled(true);
-  assert.match(malformed.element("bannerMessages").innerHTML, /无效的预览/);
+  await ui.start();
+  assert.equal(ui.count("/api/equipment"),2);
+  assert.equal(ui.el("catalogError").hidden,false);
+  ui.el("logQuery").value = "slow";
+  const pending = ui.click("refreshLogs");
+  ui.el("logQuery").value = "now";
+  await ui.input(ui.el("logLevel"),"ERROR");
+  slow.resolve(response({session_id:"stale"}));
+  await pending;
+  assert.match(ui.el("logSession").textContent,/current/);
+  assert.ok(ui.calls.some(c => c.url.includes("level=ERROR") && c.url.includes("q=now")));
+  await ui.click("verifyLog");
+  assert.equal(ui.el("verifyReport").textContent,"PASS");
+  await ui.click("copyReport");
+  await ui.click("btnCopyPreview");
+  assert.deepEqual(ui.clipboard, ["sanitized report","Count=21"]);
+  ui.disabled(false);
+});
+
+test("HTTP trace, local file mode, timeout and malformed preview fail closed", async () => {
+  const http = page(null,() => response({error:"指定目录无效"},400,"req_demo"));
+  await assert.rejects(http.run('api("GET","/api/state")'),/指定目录无效.*req_demo/);
+  assert.equal(http.count("/api/state"),1);
+  const file = page(null,undefined,"file:");
+  await file.document.dispatch("DOMContentLoaded");
+  assert.equal(file.calls.length,0);
+  assert.match(file.el("bannerMessages").textContent,/launch_gui\.bat/);
+  const hung = page(null, (url, body, opts) => new Promise((resolve,reject) => opts.signal.addEventListener("abort",()=>reject(new Error("aborted")))));
+  hung.run("const wait = setTimeout; setTimeout = fn => wait(fn,350)");
+  await assert.rejects(hung.run('api("GET","/api/schema")'),/超时/);
+  assert.equal(hung.count("/api/schema"),1);
+  for (const invalid of [{valid:"false"},{valid:true}]) {
+    const ui = page("legacy",url => url === "/api/preview" ? response(invalid) : undefined);
+    await ui.document.dispatch("DOMContentLoaded");
+    ui.disabled(true);
+    assert.match(ui.el("bannerMessages").textContent,/无效的预览/);
+  }
 });

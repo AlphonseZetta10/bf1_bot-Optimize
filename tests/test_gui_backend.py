@@ -17,8 +17,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from gui import engine, logging_sys as diagnostics, server
+from gui import compatibility, engine, logging_sys as diagnostics, server
 from gui.elite_resources import RELEASE_CATEGORY
+from tests.navigation_fixture import navigation_pack
 
 
 def write_text(path, text):
@@ -34,6 +35,18 @@ def upstream_dll_fixture():
     struct.pack_into("<HH", image, 0x96, 0x2000, 0x20B)
     struct.pack_into("<I", image, 0xD0, 0x1000000)
     return bytes(image)
+
+
+def legacy_fixture(test, game, *, active=True):
+    dll, host = upstream_dll_fixture(), b"offline host fixture"
+    for table, data in ((compatibility.DLL_HASH, dll), (compatibility.HOST_HASH, host)):
+        identity = patch.dict(table, {engine.V03: hashlib.sha256(data).hexdigest()})
+        identity.start()
+        test.addCleanup(identity.stop)
+    (game / "BF1OFFLINE.exe").write_bytes(host)
+    (game / engine.NAV_FILE).write_bytes(navigation_pack(3598))
+    if active:
+        (game / engine.PROXY_FILE).write_bytes(dll)
 
 
 def rows_at(rows):
@@ -99,6 +112,35 @@ ms=61000 thread=1 sparta_level_unload_cleanup
 
 
 class CompilerTests(unittest.TestCase):
+    def test_six_elites_preserve_legacy_order_alias_and_bit_positions(self):
+        self.assertEqual(tuple(engine.ELITE_MASKS.values()), (1, 2, 4, 8, 16, 32))
+        self.assertEqual(sum(engine.get_schema()["elite_masks"].values()), 0x3f)
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder)
+            engine.deploy_to_game_dir({}, game)
+            for alias in ("SentrySMG", "VillarPerosa"):
+                classes = f"Sentry,{alias},Flamethrower,AntiTank,Raider,Runner"
+                text = "[elite_kits]\nenabled=1\nclasses=" + classes + " ; original\n"
+                write_text(game / engine.TWEAK_FILE, text)
+                cfg = engine.load_game_config(game)["config"]
+                self.assertEqual(cfg["elite_kits"]["classes"], ",".join(engine.ELITE_CLASSES))
+                self.assertIn("classes=" + classes + " ; original", engine.update_tweaks(text, cfg))
+            self.assertEqual(engine.normalize_config({"elite_kits": {"classes": "VillarPerosa"}})["elite_kits"]["classes"], "SentrySMG")
+
+    def test_mixed_map_delimiters_and_match_mode_are_independent(self):
+        maps = ("; comment\r\n Levels/MP/MP_Amiens/MP_Amiens \t Conquest0  1 // keep\n"
+                "Foo ; Conquest0  ; 7 ; keep\r\nunknown format\n")
+        self.assertEqual(engine.parse_map_list(maps)["mode"], "Conquest0")
+        self.assertEqual(engine.update_map_list(maps, {"mode": "Rush0"}), maps.replace("Conquest0", "Rush0"))
+        self.assertEqual(engine.parse_map_list("unsupported record")["mode"], None)
+        self.assertEqual(engine.update_map_list("unsupported record", {"mode": "Rush0"}), "unsupported record")
+        for mod in ({"bots": True}, {"bots_switches": {"BayonetCharge": 0}}, {"match_mode": "Rush0\n[Player]"}):
+            with self.assertRaises(engine.ConfigError):
+                engine.normalize_config({"mod_config": mod})
+        for key in engine.OPERATIONS_PARAMETERS:
+            with self.assertRaises(engine.ConfigError):
+                engine.normalize_config({"operations": {key: 65536}})
+
     def test_individual_vehicle_claims_deploy_reload_and_reset(self):
         defaults = engine.default_config()["vehicle_claims"]
         self.assertEqual({key for key, value in defaults.items() if value != 100},
@@ -152,11 +194,11 @@ class CompilerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
             exe = game / "BF1OFFLINE.exe"
-            exe.touch()
+            legacy_fixture(self, game)
             frosty_profile(game, "自选 方案")
             state = game / "state.json"
             write_text(state, json.dumps({"game_dir": str(game), "launch_profile": "custom:自选 方案"}))
-            prefix = '-dataPath "ModData/自选 方案"'
+            prefix = '-dataPath "{}"'.format(engine.launch_profile_status(game, "custom:自选 方案")["data_path"])
             self.assertEqual(engine.respawn_launch_args(game), "")
             for seconds, scale, down in ((0, "0", "0"), (7.5, "0.5", "0.258620689655"),
                                           (30, "2", "1"), (86400, "5760", "1")):
@@ -218,7 +260,7 @@ class CompilerTests(unittest.TestCase):
             for bots, player, profile in ((True, False, ai), (False, True, human), (True, True, both), (False, False, None)):
                 cfg = engine.normalize_config({"elite_kits": {"enabled": bots, "player_enabled": player}})
                 write_text(game / engine.TWEAK_FILE, engine.update_tweaks("", cfg))
-                self.assertEqual(engine.elite_launch_args(game), f'-dataPath "{profile}"' if profile else "")
+                self.assertEqual(engine.elite_launch_args(game), f'-dataPath "ModData/{profile.name}"' if profile else "")
 
             for setting in ("max_per_team=0", "max_per_team=257", "classes=", "classes=Sentry Medic"):
                 with self.subTest(setting=setting):
@@ -366,11 +408,15 @@ class CompilerTests(unittest.TestCase):
             profile = frosty_profile(game, name)
             manifest = profile / "Patch/mods.json"
             status = engine.launch_profile_status(game, key)
+            alias = status["data_path"]
+            self.assertTrue(alias.isascii() and not Path(alias).is_absolute())
+            self.assertFalse((game / alias).exists(), "扫描方案不应写入磁盘")
             self.assertTrue(status["ready"] and status["custom"] and status["mods_json_present"])
             self.assertEqual(status["mods"], ["Other mod"])
             self.assertEqual(status["third_party_mods"], ["Other mod"])
             self.assertFalse(status["elite_ai_ready"])
-            self.assertEqual(engine.launch_selection(game, key), (name, f'-dataPath "ModData/{name}"'))
+            self.assertEqual(engine.launch_selection(game, key), (name, f'-dataPath "{alias}"'))
+            self.assertTrue((game / alias).samefile(profile))
 
             mods = engine.read_json(manifest) + [{"name": engine.ELITE_PLAYER_MOD}, {"name": engine.FRONTLINE_MOD}]
             for ai, ready in (({"category": RELEASE_CATEGORY, "version": "0.4.1"}, True),
@@ -389,7 +435,23 @@ class CompilerTests(unittest.TestCase):
             self.assertFalse(status["mods_json_present"])
             self.assertFalse(status["elite_ai_ready"])
             self.assertEqual((status["mods"], status["third_party_mods"]), ([], []))
-            self.assertEqual(engine.launch_selection(game, key), (name, f'-dataPath "ModData/{name}"'))
+            self.assertEqual(engine.launch_selection(game, key), (name, f'-dataPath "{alias}"'))
+
+    def test_launch_path_from_chinese_installation_and_alias_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "战地一 游戏库"
+            profile = frosty_profile(game, "BF1Bot-Elite-Player", engine.ELITE_PLAYER_MOD)
+            write_text(game / engine.TWEAK_FILE, "[elite_kits]\nplayer_enabled=1\n")
+            name, args = engine.launch_selection(game, "auto")
+            self.assertEqual(args, '-dataPath "ModData/BF1Bot-Elite-Player"')
+            self.assertTrue((game / "ModData" / name).samefile(profile))
+            other = frosty_profile(game, "中文自选")
+            status = engine.launch_profile_status(game, "custom:" + other.name)
+            conflict = game / status["data_path"]
+            conflict.mkdir()
+            with self.assertRaisesRegex(engine.ConfigError, "被占用"):
+                engine.launch_selection(game, "custom:" + other.name)
+            self.assertTrue(conflict.is_dir() and not conflict.samefile(other))
 
     def test_custom_profile_requires_current_frosty_layout_and_valid_manifest_if_present(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -437,7 +499,7 @@ class CompilerTests(unittest.TestCase):
             game = root / "离线 游戏"
             game.mkdir()
             exe = game / "BF1OFFLINE.exe"
-            exe.touch()
+            legacy_fixture(self, game)
             state = root / "state.json"
             write_text(state, json.dumps({"game_dir": str(game)}))
             with (patch.object(server, "STATE_PATH", state), patch.object(server.os, "startfile", create=True) as start,
@@ -452,7 +514,9 @@ class CompilerTests(unittest.TestCase):
                 profile = frosty_profile(game, "默认方案", engine.ELITE_PLAYER_MOD)
                 state.unlink()
                 self.assertEqual(server.main(["--launch-game", "--game-dir", str(game)]), 0)
-                start.assert_called_once_with(str(exe), arguments=f'-dataPath "{profile}"', cwd=str(game))
+                actual = start.call_args.kwargs["arguments"].split('"')[1]
+                self.assertTrue(actual.isascii() and (game / actual).samefile(profile))
+                start.assert_called_once_with(str(exe), arguments=f'-dataPath "{actual}"', cwd=str(game))
 
 
     def test_explicit_launch_profiles_select_the_applied_frosty_scheme(self):
@@ -921,11 +985,20 @@ class CompilerTests(unittest.TestCase):
             with self.subTest("round trip"):
                 self.round_trip({"map_list": {"mode": "Breakthrough0"}})
 
+    def test_squad_number_does_not_collapse_to_boolean(self):
+        source = "[Bots]\r\nCount=87\r\nSquad=1\r\nSquad2=7\r\n"
+        for number in (0, 1, 12, 32):
+            changed = engine.update_mod_config(source, {"Squad": number}, upstream=engine.TEST5)
+            self.assertEqual(changed, source.replace("Squad=1", f"Squad={number}"))
+            self.assertEqual(engine.parse_mod_config(changed)["Squad"], number)
+        with self.assertRaises(engine.ConfigError):
+            engine.update_mod_config(source, {"Squad": 33}, upstream=engine.TEST5)
+
     def test_bot_switch_list_matches_the_module_key_table(self):
         # Every name below has a direct code reference in the decrypted AI module.
         expected = ("Combat", "Grenades", "Mortars", "BayonetCharge", "Support", "ArmorResponse",
                     "DefenderCounterattack", "Vehicles", "VehicleDeploy", "VehicleDrive", "Aircraft", "AircraftCombat",
-                    "Cavalry", "Behemoths", "WaterTransport", "Squad", "AutoBoard", "Navigate", "Traverse",
+                    "Cavalry", "Behemoths", "WaterTransport", "AutoBoard", "Navigate", "Traverse",
                     "SwimAssault", "MajorRoutes")
         self.assertEqual(engine.BOT_SWITCHES, expected)
         self.assertEqual(engine.BOT_COUNT_KEY, "Count")
@@ -957,15 +1030,18 @@ class CompilerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             game = Path(temp) / "game"
             game.mkdir()
+            legacy_fixture(self, game, active=False)
             source = Path(temp) / engine.PROXY_FILE
-            old = b"old dinput8 proxy attach"
-            new = b"new dinput8 proxy attach"
+            old = b"MZ old dinput8 proxy attach patch summary:"
+            new = b"MZ new dinput8 proxy attach patch summary:"
             source.write_bytes(new)
             target = game / engine.PROXY_FILE
             target.write_bytes(old)
             config = {"rules": {"random_bot_names": True}}
-            with patch.object(engine, "PROXY_OVERRIDE", source):
-                self.assertFalse(engine._proxy_update_available(game))
+            with (patch.object(engine, "PROXY_OVERRIDE", source),
+                  patch.object(engine, "_proxy_product_version",
+                               side_effect=lambda p: engine.BUILD_INFO["version"] if p == source else None)):
+                self.assertFalse(engine.inspect_game_dir(game)["proxy_update_available"])
                 (game / "bf1bot.dll").write_bytes(upstream_dll_fixture())
                 self.assertTrue(engine.inspect_game_dir(game)["proxy_update_available"])
                 engine.deploy_to_game_dir(config, game, {"copy_proxy_dll": False})
@@ -977,20 +1053,24 @@ class CompilerTests(unittest.TestCase):
                 engine.rollback_backup(game, result["backup_id"])
                 self.assertEqual(target.read_bytes(), old)
                 target.write_bytes(b"original game module")
-                self.assertFalse(engine._proxy_update_available(game))
+                self.assertFalse(engine.inspect_game_dir(game)["proxy_update_available"])
 
     def test_older_console_cannot_deploy_its_proxy_over_a_newer_semver(self):
         with tempfile.TemporaryDirectory() as temp:
             game = Path(temp) / "game"
             game.mkdir()
+            legacy_fixture(self, game, active=False)
             source = Path(temp) / engine.PROXY_FILE
-            source.write_bytes(b"old dinput8 proxy attach")
+            source.write_bytes(b"MZ old dinput8 proxy attach patch summary:")
             target = game / engine.PROXY_FILE
-            newer = b"new dinput8 proxy attach"
+            newer = b"MZ new dinput8 proxy attach patch summary:"
             target.write_bytes(newer)
             (game / "bf1bot.dll").write_bytes(upstream_dll_fixture())
             marker = game / "bf1bot_patch_version.txt"
-            with patch.object(engine, "PROXY_OVERRIDE", source), patch.object(engine, "RELEASE_VERSION", "v0.4.0-beta.1"):
+            with (patch.object(engine, "PROXY_OVERRIDE", source), patch.object(engine, "RELEASE_VERSION", "v0.4.0-beta.1"),
+                  patch.object(engine, "read_version", return_value=("0.4.0-beta.1", None)),
+                  patch.object(engine, "_proxy_product_version",
+                               side_effect=lambda p: "0.4.0-beta.1" if p == source else None)):
                 for value in ("0.4.0-beta.10", "0.4.0", "3.6.14"):
                     with self.subTest(installed=value):
                         write_text(marker, f"version={value}\nversion_scheme=semver\n")
@@ -998,7 +1078,6 @@ class CompilerTests(unittest.TestCase):
                         self.assertEqual(status["installed_version"], value)
                         self.assertTrue(status["proxy_downgrade_blocked"])
                         self.assertFalse(status["proxy_update_available"])
-                        self.assertFalse(engine._proxy_update_available(game))
                         with self.assertRaisesRegex(engine.ConfigError, "新版补丁包"):
                             engine.deploy_to_game_dir({}, game, {"copy_proxy_dll": True})
                         self.assertFalse((game / engine.VANILLA_DIR).exists())
@@ -1009,7 +1088,7 @@ class CompilerTests(unittest.TestCase):
                 for legacy_or_same in ("version=3.6.14\n", "version=0.4.0-beta.1+other\nversion_scheme=semver\n"):
                     write_text(marker, legacy_or_same)
                     self.assertFalse(engine.inspect_game_dir(game)["proxy_downgrade_blocked"])
-                    self.assertTrue(engine._proxy_update_available(game))
+                    self.assertTrue(engine.inspect_game_dir(game)["proxy_update_available"])
 
     def test_mortar_repo_deploy_rollback_preserve_bytes(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(engine, "PATCHES", Path(temp)):
@@ -1130,16 +1209,97 @@ spot_target_cooldown_ms = 999999999999999999
 
 
 class GameDirectoryTests(unittest.TestCase):
+    def test_wrong_or_missing_menu_pack_blocks_before_backup_even_when_copying_proxy(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(server.os, "startfile", create=True) as start:
+            game = Path(tmp)
+            legacy_fixture(self, game, active=False)
+            (game / "bf1bot.dll").write_bytes(upstream_dll_fixture())
+            (game / engine.PROXY_FILE).write_bytes(b"MZ old dinput8 proxy attach patch summary:")
+            nav = game / engine.NAV_FILE
+            for data in (navigation_pack(3853), navigation_pack(3811), navigation_pack(3598)[:-1], b"BF1NAVP2", None):
+                if data is None:
+                    nav.unlink()
+                else:
+                    nav.write_bytes(data)
+                status = engine.inspect_game_dir(game)
+                self.assertEqual(status["compatibility"]["state"], "navigation_mismatch")
+                for key in ("launch", "deploy_and_launch", "copy_proxy_dll", "mod_config"):
+                    self.assertFalse(status["capabilities"][key]["available"])
+                with self.assertRaisesRegex(engine.ConfigError, "navigation.bf1pack.*3598"):
+                    engine.check_launch_proxy_layout(game)
+                for options in (None, {"copy_proxy_dll": True}, {"copy_proxy_dll": False}):
+                    with self.assertRaisesRegex(engine.ConfigError, "navigation.bf1pack.*3598"):
+                        engine.deploy_to_game_dir({}, game, options)
+                with self.assertRaisesRegex(engine.ConfigError, "navigation.bf1pack"):
+                    engine.deploy_and_launch({}, game, profile="none")
+            start.assert_not_called()
+            self.assertFalse((game / engine.VANILLA_DIR).exists())
+            self.assertFalse((game / engine.BACKUP_ROOT).exists())
+            nav.write_bytes(navigation_pack(3598))
+            self.assertEqual(engine.check_launch_proxy_layout(game)["mode"], "legacy_v03")
+
+    def test_stale_source_or_product_version_never_replaces_a_current_proxy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, build = root / "game", root / "proxy"
+            game.mkdir()
+            build.mkdir()
+            legacy_fixture(self, game, active=False)
+            (game / "bf1bot.dll").write_bytes(upstream_dll_fixture())
+            target, source = game / engine.PROXY_FILE, build / engine.PROXY_FILE
+            target.write_bytes(b"MZ installed dinput8 proxy attach patch summary:")
+            source.write_bytes(b"MZ candidate dinput8 proxy attach patch summary:")
+            version = engine.BUILD_INFO["version"]
+            marker = game / "bf1bot_patch_version.txt"
+            write_text(marker, f"version={version}\nversion_scheme=semver\n")
+            before = {f.name: f.read_bytes() for f in game.iterdir()}
+            stamp = source.stat().st_mtime_ns
+
+            def check_blocked(reason):
+                self.assertTrue(engine.proxy_status()["needs_recompile"])
+                status = engine.inspect_game_dir(game)
+                self.assertFalse(status["proxy_update_available"])
+                self.assertIn(reason, status["proxy_source_error"])
+                for options in (None, {"copy_proxy_dll": True}):
+                    with self.assertRaisesRegex(engine.ConfigError, "build.ps1"):
+                        engine.deploy_to_game_dir({}, game, options)
+                self.assertEqual({f.name: f.read_bytes() for f in game.iterdir()}, before)
+
+            with (patch.object(engine, "PROXY", build),
+                  patch.object(engine, "_proxy_product_version", side_effect=lambda p: versions[p])):
+                versions = {target: version, source: "0.0.1-beta.1"}
+                check_blocked("0.0.1-beta.1")
+                versions[source] = None
+                check_blocked("ProductVersion")
+                versions[source] = version
+                for name in ("proxy.c", "elite_kits.inc", "repair.S"):
+                    path = build / name
+                    path.touch()
+                    os.utime(path, ns=(stamp, stamp + 2_000_000_000))
+                    check_blocked(name)
+                    path.unlink()
+                versions[target] = "999.0.0"
+                self.assertTrue(engine.inspect_game_dir(game)["proxy_downgrade_blocked"])
+                with self.assertRaisesRegex(engine.ConfigError, "999.0.0"):
+                    engine.deploy_to_game_dir({}, game, {"copy_proxy_dll": True})
+                versions[target] = "0.0.1-beta.1"
+                status = engine.inspect_game_dir(game)
+                self.assertEqual(status["proxy_version"], versions[target])
+                self.assertTrue(status["proxy_update_available"])
+                self.assertFalse(engine.proxy_status()["needs_recompile"])
+                self.assertIn(engine.PROXY_FILE, engine.deploy_to_game_dir({}, game)["written"])
+                self.assertEqual(target.read_bytes(), source.read_bytes())
+
     def test_first_gui_deploy_cannot_overwrite_only_upstream_dll(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
-            (game / "BF1OFFLINE.exe").touch()
+            legacy_fixture(self, game)
             active = game / engine.PROXY_FILE
             original = upstream_dll_fixture()
             active.write_bytes(original)
             with self.assertRaisesRegex(engine.ConfigError, "一键安装"):
                 engine.deploy_to_game_dir({}, game, {"copy_proxy_dll": True})
-            self.assertEqual(set(p.name for p in game.iterdir()), {"BF1OFFLINE.exe", engine.PROXY_FILE})
+            self.assertEqual(set(p.name for p in game.iterdir()), {"BF1OFFLINE.exe", engine.PROXY_FILE, engine.NAV_FILE})
             engine.check_launch_proxy_layout(game)  # The standalone upstream mod can launch.
             result = engine.deploy_to_game_dir({}, game)
             self.assertTrue(result["proxy_install_hint"])
@@ -1150,8 +1310,9 @@ class GameDirectoryTests(unittest.TestCase):
     def test_launch_layout_distinguishes_missing_and_renamed_modules(self):
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
+            legacy_fixture(self, game, active=False)
             active, upstream = game / engine.PROXY_FILE, game / "bf1bot.dll"
-            active.write_bytes(b"test dinput8 proxy attach")
+            active.write_bytes(b"MZ test dinput8 proxy attach patch summary:")
             for candidate in (None, b"", active.read_bytes(), bytes(engine.OFFLINE_MOD_MIN_BYTES)):
                 with self.subTest(length=None if candidate is None else len(candidate)):
                     if candidate is not None:
@@ -1175,21 +1336,25 @@ class GameDirectoryTests(unittest.TestCase):
             root = Path(temp)
             protected = {name: f"protected {name}".encode() for name in
                          ("BF1OFFLINE.exe", "bf1bot.dll", "2042LSX.dll", "navigation.bf1pack")}
+            legacy_fixture(self, root, active=False)
+            protected["BF1OFFLINE.exe"] = (root / "BF1OFFLINE.exe").read_bytes()
             protected["bf1bot.dll"] = upstream_dll_fixture()
+            protected[engine.NAV_FILE] = navigation_pack(3598)
             prior = {engine.TWEAK_FILE: b"[performance]\r\nboost_priority=1\r\n", engine.PATCH_FILE: b"previous patches\r\n", engine.SPOT_FILE: b"[BF1Bot]\r\n",
                      engine.MOD_FILE: b"\xef\xbb\xbf; original\r\nbots=33\r\nuntouched=\xfe\r\n",
-                     engine.PROXY_FILE: b"previous proxy"}
+                     engine.PROXY_FILE: b"MZ previous dinput8 proxy attach patch summary:"}
             for name, data in (prior | protected).items():
                 (root / name).write_bytes(data)
             proxy = root / "build"
             proxy.mkdir()
-            (proxy / engine.PROXY_FILE).write_bytes(b"new proxy")
+            (proxy / engine.PROXY_FILE).write_bytes(b"MZ new dinput8 proxy attach patch summary:")
             fixture_logs(root)
             config = {"mod_config": {"bots": 99}}
-            with patch.object(engine, "PROXY", proxy):
+            with (patch.object(engine, "PROXY", proxy),
+                  patch.object(engine, "_proxy_product_version", return_value=engine.BUILD_INFO["version"])):
                 result = engine.deploy_to_game_dir(config, root, {"copy_proxy_dll": True, "write_mod_config": True})
             self.assertEqual(set(result["written"]), set(prior))
-            self.assertEqual((root / engine.PROXY_FILE).read_bytes(), b"new proxy")
+            self.assertEqual((root / engine.PROXY_FILE).read_bytes(), b"MZ new dinput8 proxy attach patch summary:")
             updated = (root / engine.MOD_FILE).read_bytes()
             self.assertIn(b"Count=99\r\n", updated)
             self.assertIn(b"untouched=\xfe\r\n", updated)
@@ -1318,6 +1483,91 @@ class GameDirectoryTests(unittest.TestCase):
 
 
 class HTTPTests(unittest.TestCase):
+    def test_alpha_friends_join_is_one_time_and_never_deploys(self):
+        game = self.game_dir
+        files = {"dinput8.dll": b"alpha", "2042LSX.dll": b"lsx", "bf1_no_drm.exe": b"host",
+                 "config.txt": b"[Bots]\r\nCount=63\r\n", "navigation.bf1pack": navigation_pack(3897)}
+        for n, data in files.items():
+            (game / n).write_bytes(data)
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        body = dict(game_dir=str(game), profile="none", address="192.168.8.25")
+        submit = lambda status=200, **fields: self.request("POST", "/api/game/join", body | fields, status=status)
+        with (patch.dict(compatibility.DLL_HASH, {engine.ALPHA: digest(b"alpha"), engine.TEST5: digest(b"old")}),
+              patch.dict(compatibility.HOST_HASH, {engine.ALPHA: digest(b"host"), engine.V04: digest(b"old host")}),
+              patch.object(compatibility, "LSX_HASH", digest(b"lsx")),
+              patch.object(server, "_running_game", return_value=None) as running,
+              patch.object(server.os, "startfile", create=True) as start):
+            self.httpd.remember(str(game), "game", launch_profile="none")
+            submit(409, game_dir=str(game.parent))
+            submit(409, profile="auto")
+            for bad in ["", None, "not-a-server", "10.0.0.1:0", "192.168.1.1:65536", "300.1.2.3",
+                        "0.0.0.0", "127.0.0.1", "10.0.0.1 -dataPath x", "192.168.1.20:22&cmd", "10.0.0.1:80:80"]:
+                submit(400, address=bad)
+            running.return_value = ("bf1_no_drm.exe", 123)
+            submit(409)
+            running.return_value = None
+            start.assert_not_called()
+            with patch.object(server.subprocess, "run", return_value=type("R", (), {"stdout":
+                    b"IPv4 ... : 10.0.1.9\r\nIPv4 ... : 169.254.1.2\r\nIPv4 ... : 10.0.1.9\r\nGateway: 10.0.0.1"})):
+                reply = self.request("POST", "/api/game/local-addresses", {"game_dir": str(game)})
+                self.assertEqual(reply["addresses"], ["10.0.1.9:25200"])
+            self.assertTrue(submit()["launched"])
+            start.assert_called_once_with(str(game/"bf1_no_drm.exe"), arguments="-Client.ServerIp 192.168.8.25:25200", cwd=str(game))
+            frosty_profile(game, "Selected")
+            self.httpd.remember(launch_profile="custom:Selected")
+            submit(profile="custom:Selected", address=" 10.8.1.9：25321 ")
+            self.assertEqual(start.call_args.kwargs["arguments"], '-dataPath "ModData/Selected" -Client.ServerIp 10.8.1.9:25321')
+            self.request("POST", "/api/game/launch", {"game_dir": str(game)})
+            self.assertEqual(start.call_args.kwargs["arguments"], '-dataPath "ModData/Selected"')
+            self.assertNotIn("192.168.8.25", self.state_path.read_text(encoding="utf-8"))
+            self.assertEqual((game / "config.txt").read_bytes(), files["config.txt"])
+            self.assertFalse((game / engine.BACKUP_ROOT).exists())
+            (game / "dinput8.dll").write_bytes(b"old")
+            (game / "bf1_no_drm.exe").write_bytes(b"old host")
+            submit(409, profile="custom:Selected")
+            self.assertEqual(start.call_count, 3)
+
+    def test_deploy_and_launch_rechecks_native_pair_and_never_launches_failed_deploy(self):
+        game = self.game_dir
+        dll, host = b"native", b"test host"
+        exe = game / engine.HOSTS[engine.V04]
+        (game / engine.PROXY_FILE).write_bytes(dll)
+        (game / engine.NAV_FILE).write_bytes(navigation_pack(3853))
+        (game / engine.HOSTS[engine.V03]).write_bytes(b"other")
+        (game / "bf1.exe").write_bytes(host)
+        (game / engine.TWEAK_FILE).write_bytes(b"[respawn]\nenabled=1\nseconds=2\napply_to_bots=1\n")
+        config = game / engine.MOD_FILE
+        config.write_bytes(b"[Bots]\nCount=1\n")
+        body = {"game_dir": str(game), "config": {"mod_config": {"bots": 36}}, "profile": "custom:Selected"}
+        submit = lambda status: self.request("POST", "/api/deploy-and-launch", body, status=status)
+        with (patch.dict(compatibility.DLL_HASH, {engine.TEST4: hashlib.sha256(dll).hexdigest()}),
+              patch.dict(compatibility.HOST_HASH, {engine.V04: hashlib.sha256(host).hexdigest()}),
+              patch.object(server.os, "startfile", create=True) as start):
+            self.assertEqual(engine.identify_host(game / "bf1.exe")["kind"], "unknown")
+            self.assertEqual(engine.resolve_compatibility(game)["state"], "host_mismatch")
+            submit(400)
+            exe.write_bytes(host)
+            submit(400)
+            self.assertFalse((game / engine.BACKUP_ROOT).exists())
+            frosty_profile(game, "Selected")
+            with patch.object(engine, "_create_backup", side_effect=PermissionError("backup denied")):
+                submit(400)
+            with patch.object(engine, "_commit", return_value=[]):
+                submit(400)
+            self.assertEqual(config.read_bytes(), b"[Bots]\nCount=1\n")
+            start.assert_not_called()
+            result = submit(200)
+            self.assertEqual((result["host"], result["profile"], result["row_count"]), (exe.name, "Selected", 0))
+            self.assertTrue(result["launched"])
+            start.assert_called_once_with(str(exe), arguments='-dataPath "ModData/Selected"', cwd=str(game))
+            self.assertEqual(config.read_bytes(), b"[Bots]\nCount=36\n")
+            self.assertFalse((game / engine.PATCH_FILE).exists())
+            self.assertEqual(server._stored_state(self.state_path)["launch_profile"], body["profile"])
+            start.reset_mock()
+            exe.write_bytes(b"tampered")
+            self.request("POST", "/api/game/launch", {}, status=400)
+            start.assert_not_called()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -1368,7 +1618,7 @@ class HTTPTests(unittest.TestCase):
         with patch.object(server.os, "startfile", create=True) as start:
             self.request("POST", route, body, status=404)
             exe = game / "BF1OFFLINE.exe"
-            exe.touch()
+            legacy_fixture(self, game)
             self.request("POST", route, {"game_dir": str(self.game_dir)}, status=409)
             self.request("POST", route, body | {"original_resources": "1"}, status=400)
             ini = game / engine.TWEAK_FILE
@@ -1382,59 +1632,52 @@ class HTTPTests(unittest.TestCase):
             start.reset_mock()
             profile = frosty_profile(game, "BF1Bot-Elite-Player", engine.ELITE_PLAYER_MOD)
             self.assertEqual(self.request("POST", route, body)["profile"], profile.name)
-            start.assert_called_once_with(str(exe), arguments=f'-dataPath "{profile}"', cwd=str(game))
+            start.assert_called_once_with(str(exe), arguments=f'-dataPath "ModData/{profile.name}"', cwd=str(game))
             self.assertEqual(ini.read_bytes(), saved)
             start.reset_mock()
             write_text(ini, "[elite_kits]\nenabled=0\nplayer_enabled=0\n")
             self.assertIsNone(self.request("POST", route, body)["profile"])
             start.assert_called_once_with(str(exe), arguments="", cwd=str(game))
 
-    @unittest.skipUnless(os.name == "nt", "uses live Windows process images")
+    @unittest.skipUnless(os.name == "nt", "uses Windows process entry layout")
     def test_launch_matches_only_the_selected_installation_and_allows_retry_after_exit(self):
+        import ctypes
+        from unittest.mock import Mock
         game = self.game_dir
-        other = game.parent / "其他 游戏目录"
-        other.mkdir()
-        (game / "BF1OFFLINE.exe").touch()
+        legacy_fixture(self, game)
         self.request("POST", "/api/game-dir/inspect", {"game_dir": str(game)})
-        route = "/api/game/launch"
-        cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
-        for directory, name in ((other, "BF1OFFLINE.exe"), (game, "bf1.exe"), (game, "BF1OFFLINE.exe")):
-            with self.subTest(directory=directory, name=name), patch.object(server.os, "startfile") as start:
-                fixture = directory / name
-                shutil.copyfile(cmd, fixture)
-                with subprocess.Popen([str(fixture), "/d", "/q"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW) as proc:
-                    try:
-                        # Keep a file reader open to simulate an installer inspecting the selected EXE.
-                        with (game / "BF1OFFLINE.exe").open("rb"):
-                            if directory == other:
-                                self.assertTrue(self.request("POST", route, {})["launched"])
-                                start.assert_called_once()
-                                with patch.object(server, "_process_image", side_effect=PermissionError("fixture access denied")):
-                                    self.assertTrue(self.request("POST", route, {})["launched"])
-                                warnings = self.request("GET", "/api/app-logs?event=game_launch_check")["events"]
-                                self.assertTrue(any(f"PID {proc.pid}" in row["message"] for row in warnings))
-                            else:
-                                message = self.request("POST", route, {}, status=409)["error"]
-                                self.assertIn(name, message)
-                                self.assertIn(f"PID {proc.pid}", message)
-                                with redirect_stderr(io.StringIO()) as err:
-                                    self.assertEqual(server.main(["--launch-game", "--game-dir", str(game)]), 1)
-                                self.assertIn(f"PID {proc.pid}", err.getvalue())
-                                start.assert_not_called()
-                    finally:
-                        proc.communicate(b"exit\r\n", timeout=10)
-                start.reset_mock()
-                self.assertTrue(self.request("POST", route, {})["launched"])
-                start.assert_called_once()
+        kernel, entry = server._launch_windows_api()
+        fake = Mock(wraps=kernel)
+        fake.CreateToolhelp32Snapshot.return_value = 42
+        close = kernel.CloseHandle
+        fake.CloseHandle.side_effect = lambda h: True if h == 42 else close(h)
+        def end(*args):
+            ctypes.set_last_error(18)
+            return False
+        fake.Process32NextW.side_effect = end
+        for name in ("BF1OFFLINE.exe", "bf1_no_drm.exe", "bf1.exe"):
+            def first(snapshot, p):
+                p._obj.exe, p._obj.pid = name, 2026
+                return True
+            fake.Process32FirstW.side_effect = first
+            with (self.subTest(name=name), patch.object(server.os, "startfile") as start,
+                  patch.object(server, "_launch_windows_api", return_value=(fake, entry)),
+                  patch.object(server, "_process_image", return_value=game / name) as image):
+                self.assertIn(name, self.request("POST", "/api/game/launch", {}, status=409)["error"])
+                start.assert_not_called()
+                image.return_value = game.parent / "other" / name
+                self.assertTrue(self.request("POST", "/api/game/launch", {})["launched"])
+                fake.Process32FirstW.side_effect = end
+                self.assertTrue(self.request("POST", "/api/game/launch", {})["launched"])
+                self.assertEqual(start.call_count, 2)
 
     @unittest.skipUnless(os.name == "nt", "uses a Windows named mutex in two processes")
     def test_pending_gui_launch_blocks_a_separate_cli_and_shell_failure_releases_the_lock(self):
         game = self.game_dir
-        (game / "BF1OFFLINE.exe").touch()
+        legacy_fixture(self, game)
         other = game.parent / "other"
         other.mkdir()
-        (other / "BF1OFFLINE.exe").touch()
+        legacy_fixture(self, other)
         self.request("POST", "/api/game-dir/inspect", {"game_dir": str(game)})
         route = "/api/game/launch"
         starting, finish = threading.Event(), threading.Event()
@@ -1473,7 +1716,7 @@ with patch.object(server.os, 'startfile', side_effect=AssertionError('duplicate 
 
     @unittest.skipUnless(os.name == "nt", "uses the Windows process snapshot")
     def test_unavailable_process_check_warns_and_preserves_both_start_entries(self):
-        (self.game_dir / "BF1OFFLINE.exe").touch()
+        legacy_fixture(self, self.game_dir)
         self.request("POST", "/api/game-dir/inspect", {"game_dir": str(self.game_dir)})
         route = "/api/game/launch"
         with (patch.object(server, "_running_game", side_effect=OSError("fixture check failed")),
@@ -1493,7 +1736,7 @@ with patch.object(server.os, 'startfile', side_effect=AssertionError('duplicate 
 
     def test_persisted_profile_and_one_time_original_match_the_standalone_launcher(self):
         game = self.game_dir
-        (game / "BF1OFFLINE.exe").touch()
+        legacy_fixture(self, game)
         self.request("POST", "/api/game-dir/inspect", {"game_dir": str(game)})
         self.assertEqual(self.request("GET", "/api/launch-options")["profile_key"], "auto")
         frosty_profile(game, engine.FRONTLINE_PROFILE, engine.FRONTLINE_MOD)
@@ -1517,7 +1760,7 @@ with patch.object(server.os, 'startfile', side_effect=AssertionError('duplicate 
     def test_custom_profile_api_persists_and_launches_for_both_entry_points(self):
         game = self.game_dir
         exe = game / "BF1OFFLINE.exe"
-        exe.touch()
+        legacy_fixture(self, game)
         name = "真实 Default"
         key = f"custom:{name}"
         options_route, launch_route = "/api/launch-options", "/api/game/launch"
@@ -1537,6 +1780,9 @@ with patch.object(server.os, 'startfile', side_effect=AssertionError('duplicate 
         self.assertEqual(list(options["labels"]), list(options["profiles"]))
         self.assertIn(name, options["labels"][key])
         self.assertEqual(options["profiles"][key]["third_party_mods"], ["Other mod"])
+        # A selection made before scanning a game must not follow the user into another game directory.
+        self.assertEqual(options["profile_key"], "auto")
+        options = self.request("POST", options_route, {"profile": key})
         self.assertEqual(options["profile"], options["profiles"][key])
         self.assertTrue(options["profile"]["ready"])
         self.assertEqual(self.request("POST", options_route, {"profile": "custom:Default"})["profile_key"], "custom:Default")
@@ -1555,10 +1801,10 @@ with patch.object(server.os, 'startfile', side_effect=AssertionError('duplicate 
             for launch in (lambda: self.request("POST", launch_route, {})["profile"], lambda: server.launch_from_package(None)):
                 start.reset_mock()
                 self.assertEqual(launch(), name)
-                start.assert_called_once_with(str(exe), arguments=f'-dataPath "ModData/{name}"', cwd=str(game))
+                start.assert_called_once_with(str(exe), arguments=f'-dataPath "{engine.launch_profile_status(game, key)["data_path"]}"', cwd=str(game))
             start.reset_mock()
             self.assertEqual(server.main(["--launch-game"]), 0)
-            start.assert_called_once_with(str(exe), arguments=f'-dataPath "ModData/{name}"', cwd=str(game))
+            start.assert_called_once_with(str(exe), arguments=f'-dataPath "{engine.launch_profile_status(game, key)["data_path"]}"', cwd=str(game))
             start.reset_mock()
             self.assertIsNone(self.request("POST", launch_route, {"original_resources": True})["profile"])
             start.assert_called_once_with(str(exe), arguments="", cwd=str(game))
@@ -1584,7 +1830,8 @@ with patch.object(server.os, 'startfile', side_effect=AssertionError('duplicate 
         shutil.copytree(engine.PATCHES, files)
         digest = hashlib.sha256((files / engine.PATCH_FILE).read_bytes()).hexdigest()
         write_text(root / "manifest.json", json.dumps({"files": {"files/" + engine.PATCH_FILE: digest}}))
-        with patch.object(engine, "REPO", root), patch.object(engine, "PATCHES", files), patch.object(engine, "PACKAGED", True):
+        with (patch.object(engine, "REPO", root), patch.object(engine, "PATCHES", files),
+              patch.object(engine, "USER_DATA", self.state_path.parent / "local"), patch.object(engine, "PACKAGED", True)):
             initial = self.request("GET", "/api/state")
             self.assertEqual(initial["config_source"], "package_defaults")
             self.assertEqual(initial["config"]["weapon_extensions"], {"corridor_roof_guard": True})
@@ -1609,6 +1856,31 @@ with patch.object(server.os, 'startfile', side_effect=AssertionError('duplicate 
             self.request("GET", "/api/conquest-target", status=400)
             self.assertEqual(self.request("POST", "/api/conquest-target", {"target": 500}), {"target": 500})
 
+    def test_conquest_score_deploy_and_isolated_install_writer(self):
+        from urllib.parse import urlencode
+        config = engine.default_config()
+        config["conquest"]["target_score"] = 1753
+        preview = self.request("POST", "/api/preview", {"config": config})
+        self.assertIn("[conquest]\ntarget_score=1753", preview["files"][engine.TWEAK_FILE])
+        path = self.game_dir / engine.TWEAK_FILE
+        params = {"game_dir": str(self.game_dir)}
+        self.request("POST", "/api/game-dir/deploy", params | {"config": config})
+        self.assertEqual(self.request("POST", "/api/game-dir/load", params)["config"]["conquest"], {"target_score": 1753})
+        preset = self.request("POST", "/api/presets", {"name": "1753", "config": config}, status=201)
+        self.assertEqual(preset["config"]["conquest"], {"target_score": 1753})
+        # The single-setting installer path must preserve existing profile/config text.
+        original = "; 原设置\r\n[other]\r\nkeep=1\r\n".encode("utf-16")
+        path.write_bytes(original)
+        url = "/api/conquest-target"
+        get_url = url + "?" + urlencode(params)
+        self.assertEqual(self.request("GET", get_url), {"target": 0})
+        for target in (1, 100000, 0):
+            self.assertEqual(self.request("POST", url, params | {"target": target}), {"target": target})
+            self.assertEqual(self.request("GET", get_url), {"target": target})
+            self.assertTrue(path.read_bytes().startswith(original))
+            self.assertEqual(path.read_text(encoding="utf-16").count("[conquest]"), 1)
+        self.request("POST", url, params | {"target": 100001}, status=400)
+
     def test_live_routes_mutations_and_path_traversal(self):
         self.assertEqual(self.httpd.server_address[0], "127.0.0.1")
         self.assertEqual(self.request("GET", "/"), b"Smoke test fixture")
@@ -1618,7 +1890,8 @@ with patch.object(server.os, 'startfile', side_effect=AssertionError('duplicate 
         self.assertEqual(schema["version"], "v3.5")
         self.assertEqual(schema["patch_baseline"], schema["version"])
         self.assertEqual(schema["config_schema"], 1)
-        self.assertEqual(schema["upstream_compatibility"], "BF1BOT_3779779 Pre-Alpha v0.3")
+        self.assertIn("BF1BOT_3779779 Pre-Alpha v0.3", schema["upstream_compatibility"])
+        self.assertIn("BF1BOT_5161504 Pre-Alpha v0.4 test4/test5", schema["upstream_compatibility"])
         self.assertEqual(schema["build"]["version"], (engine.REPO / "VERSION").read_text("ascii").strip())
         self.assertEqual(schema["build"]["tag"], schema["release"])
         self.assertEqual(schema["baseline_rows"], 113)

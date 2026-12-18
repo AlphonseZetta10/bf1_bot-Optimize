@@ -339,17 +339,18 @@ static void new_map(void) {
   setup_companion();
 }
 
-static void test_five_resources(void) {
+static void test_six_resources(void) {
   static const char *const paths[] = {
     "Gameplay/Weapons/FieldKits/ArmoredLMG/U_MaximMG0815",
     "Gameplay/Weapons/FieldKits/FlameThrower/U_FlameThrower",
     "Gameplay/Weapons/FieldKits/TankGewehr/U_TankGewehr",
     "Xpack1/Gameplay/Weapons/Gadgets/Melee/SteelClub/U_RoyalClub",
-    "Xpack3/Gameplay/Weapons/MartiniGrenadeLauncher/U_MartiniGrenadeLauncher"
+    "Xpack3/Gameplay/Weapons/MartiniGrenadeLauncher/U_MartiniGrenadeLauncher",
+    "Gameplay/Weapons/FieldKits/VillarPerosa/U_VillarPerosa"
   };
-  const unsigned ports[] = {0x19a45024,0x9b760fc1,0x9f95e0c1,0x174eed0a,0x1672d733};
+  const unsigned ports[] = {0x19a45024,0x9b760fc1,0x9f95e0c1,0x174eed0a,0x1672d733,0x9317669d};
   char clone_name[64], kit_name[64];
-  for (unsigned k=0; k<5; k++) {
+  for (unsigned k=0; k<ELITE_KIND_COUNT; k++) {
     new_map();
     snprintf(clone_name,sizeof clone_name,"BF1Bot/EliteDeploy/%s",elite_names[k]);
     snprintf(kit_name,sizeof kit_name,"Gameplay/Kits/GER%s",elite_names[k]);
@@ -537,7 +538,7 @@ int main(int argc, char **argv) {
   setup_graph();
   test_elite_config();
   elite_mask=1; elite_limit=1; elite_cooldown=120000;
-  test_five_resources();
+  test_six_resources();
   test_player_menu_candidates();
   test_companion_detection();
 

@@ -24,8 +24,9 @@ from zipfile import BadZipFile, ZipFile
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 if not (PACKAGE_ROOT / "VERSION").exists() and PACKAGE_ROOT.name == "release" and (PACKAGE_ROOT.parent / ".git").exists():
     PACKAGE_ROOT = PACKAGE_ROOT.parent
-sys.path.insert(0, str(PACKAGE_ROOT / "gui"))
-from release_version import manifest_build_info, parse_version, read_version, release_fields
+sys.path.insert(0, str(PACKAGE_ROOT))
+from gui.compatibility import HOSTS, identify_upstream
+from gui.release_version import manifest_build_info, parse_version, read_version, release_fields, user_data_root
 
 REPO = "moom1zzziii-glitch/bf1_bot-Optimize"
 API = "https://api.github.com/repos/" + REPO + "/releases"
@@ -39,7 +40,8 @@ INSTALLER = "scripts/install.ps1"
 CORE_FILES = {"VERSION", "manifest.json", "一键安装.bat", "一键卸载还原.bat", "启动离线游戏.bat", "参数控制台.bat",
               INSTALLER, "scripts/uninstall.ps1", "files/dinput8.dll", "files/bf1bot_patches.txt",
               "files/bf1bot_spot.ini", "files/bf1bot_tweaks.ini", "gui/release_version.py", "gui/runtime/python.exe",
-              "gui/server.py", "gui/engine.py", "gui/launch_gui.ps1", "gui/launch_gui.bat", "gui/static/index.html",
+              "gui/server.py", "gui/engine.py", "gui/compatibility.py", "gui/upstreams.h", "gui/test5_tuning.inc",
+              "gui/launch_gui.ps1", "gui/launch_gui.bat", "gui/static/index.html",
               "Frosty/Plugins/BF1ConquestScore.dll", "Frosty/Plugins/BF1EliteDeploy.dll", "Frosty/Tools/BF1ElitePrepare.exe"}
 UPDATE_FILES = {"一键检查更新.bat", "一键更新-本地包.bat", "scripts/update_release.py", "scripts/check_update.ps1",
                 "scripts/update_local.ps1", "scripts/update_mirrors.txt", "gui/data/class_equipment.json",
@@ -62,7 +64,7 @@ def archive_version(name):
 def installed_version(game):
     """Unmarked legacy numbers belonged to a different numbering scheme."""
     marker = game / "bf1bot_patch_version.txt"
-    if not marker.exists():
+    if not marker.exists() or identify_upstream(game / "dinput8.dll")["kind"] != "proxy":
         return None, False
     config = configparser.ConfigParser(interpolation=None)
     config.read_string("[patch]\n" + marker.read_text(encoding="utf-8-sig"))
@@ -98,16 +100,16 @@ def allowed(version, channel):
 
 
 def saved_game(root):
-    state = root / "gui/.gui_state.json"
+    state = user_data_root(root) / "gui/.gui_state.json"
     if state.is_file():
         try:
             value = json.loads(state.read_text(encoding="utf-8-sig")).get("game_dir")
-            if isinstance(value, str) and Path(value).is_absolute() and (Path(value) / "BF1OFFLINE.exe").is_file():
+            if isinstance(value, str) and Path(value).is_absolute() and any((Path(value) / n).is_file() for n in HOSTS.values()):
                 return Path(value)
         except (OSError, ValueError, AttributeError):
             pass
     for path in (root, root.parent):
-        if (path / "BF1OFFLINE.exe").is_file():
+        if any((path / n).is_file() for n in HOSTS.values()):
             return path
     return None
 
@@ -400,6 +402,9 @@ def download(templates, path, version, digest, expected_size=None):
 
 def migrate_gui_settings(old, new):
     """Carry only user-owned data into the newly verified GUI."""
+    if user_data_root(new) != new:
+        # Packaged releases share this Windows user's local data. Never import loose bundle files.
+        return
     before, after = old / "gui", new / "gui"
     users = before / "presets/user"
     if users.is_dir() and users.resolve().is_relative_to(before.resolve()):

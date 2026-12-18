@@ -1,6 +1,8 @@
 // dinput8.dll proxy loader + byte patcher for BF1BOT mod
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
+#include <bcrypt.h>
+#include "../gui/upstreams.h"
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -34,6 +36,7 @@ typedef int (WINAPI *PFN_MessageBoxW)(HWND, LPCWSTR, LPCWSTR, UINT);
 #define PATCH_STRING_INNER(value) #value
 #define PATCH_STRING(value) PATCH_STRING_INNER(value)
 static HMODULE g_self = NULL;
+static HMODULE g_certified_mod;
 static HMODULE g_real = NULL;
 static INIT_ONCE g_real_once = INIT_ONCE_STATIC_INIT;
 static LONG g_mod_started = 0;
@@ -98,6 +101,22 @@ static bool append_log(const WCHAR *path, const char *buf, DWORD length) {
   return ok;
 }
 
+static void log_write(const char *buf,DWORD length) {
+  AcquireSRWLockExclusive(&g_logcs);
+  DWORD attr = g_logpath[0] ? GetFileAttributesW(g_logpath) : INVALID_FILE_ATTRIBUTES;
+  bool readonly = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_READONLY);
+  if ((!g_logpath[0] || readonly || !append_log(g_logpath, buf, length)) &&
+      (!g_temp_log[0] || !append_log(g_temp_log, buf, length))) {
+    OutputDebugStringA(buf);
+  }
+  ReleaseSRWLockExclusive(&g_logcs);
+}
+
+/* Collect a burst on the calling thread only. Each line keeps its own
+   timestamp. Flush before returning to MSK, outside the roster lock. */
+typedef struct { DWORD used; char text[8192]; } LogBatch;
+static _Thread_local LogBatch *log_batch;
+
 static void plog(const char *fmt, ...) {
   /* The attach line includes the complete SemVer build metadata. */
   char buf[1280 + sizeof(BF1BOT_PRODUCT_VERSION)];
@@ -125,15 +144,16 @@ static void plog(const char *fmt, ...) {
   buf[total++] = '\n';
   buf[total] = '\0';
 
-  AcquireSRWLockExclusive(&g_logcs);
-  DWORD length = (DWORD)total;
-  DWORD attr = g_logpath[0] ? GetFileAttributesW(g_logpath) : INVALID_FILE_ATTRIBUTES;
-  bool readonly = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_READONLY);
-  if ((!g_logpath[0] || readonly || !append_log(g_logpath, buf, length)) &&
-      (!g_temp_log[0] || !append_log(g_temp_log, buf, length))) {
-    OutputDebugStringA(buf);
+  if (!log_batch) {
+    log_write(buf,(DWORD)total);
+    return;
   }
-  ReleaseSRWLockExclusive(&g_logcs);
+  if (log_batch->used+total>=sizeof log_batch->text) {
+    log_write(log_batch->text,log_batch->used);
+    log_batch->used=0;
+  }
+  memcpy(log_batch->text+log_batch->used,buf,total+1);
+  log_batch->used+=(DWORD)total;
 }
 
 static int hexval(int c) {
@@ -342,24 +362,36 @@ static bool patch_commit(HMODULE mod) {
   return patch_commit_rows(mod, g_patches, g_npatch);
 }
 
-/* The native comparison skips only the paired bots_motion/bots_weapon readings
-   and formats. Both modulo operations keep the bot index as the sampling phase. */
-static void configure_motion_log_sampling(HMODULE mod, DWORD image_size) {
-  if (GetPrivateProfileIntW(L"performance", L"sample_bot_motion_logs", 1, g_tweakpath) != 1) return;
-  static const BYTE native_gate[] =
+/* The native multipliers for /30, /60 and /120 coincide. Change only the
+   quotient shifts and remainder factors; retain each bot's sampling phase. */
+static void sample_every_120(HMODULE mod,DWORD image_size,PATCH row,const BYTE *gate,
+                             unsigned shift32,unsigned shift64) {
+  memcpy(row.expect,gate,row.len);
+  memset(row.mask,1,row.len);
+  row.repl[shift32]=row.repl[shift64]=6;
+  row.repl[shift32+3]=row.repl[shift64+4]=120;
+  row.hasrepl[shift32]=row.hasrepl[shift64]=row.hasrepl[shift32+3]=row.hasrepl[shift64+4]=1;
+  if (!patch_preflight(mod,image_size,&row) || !patch_commit_rows(mod,&row,1))
+    plog("motion_log_sampling unavailable site=0x%X",row.rva);
+}
+
+static void apply_motion_log_gates(HMODULE mod, DWORD image_size) {
+  static const BYTE motion[] =
     "\xb8\x89\x88\x88\x88\xf7\xe6\xc1\xea\x04\x6b\xc2\x1e\x44\x2b\xc0"
     "\x48\xb8\x89\x88\x88\x88\x88\x88\x88\x88\x48\xf7\xe1\x48\xc1\xea\x04"
     "\x48\x6b\xc2\x1e\x48\x2b\xc8\x49\x3b\xc8\x0f\x85\x12\x01\x00\x00";
-  PATCH row = {.rva=0x1347c9, .len=sizeof(native_gate)-1, .why="sample bots_motion and bots_weapon every 120 bot ticks"};
-  memcpy(row.expect, native_gate, row.len);
-  memset(row.mask, 1, row.len);
-  /* The unsigned /30 and /120 multipliers coincide. Change the two final
-     shifts and the factors that reconstruct the 32- and 64-bit remainders. */
-  row.repl[9] = row.repl[32] = 6;
-  row.repl[12] = row.repl[36] = 120;
-  row.hasrepl[9] = row.hasrepl[12] = row.hasrepl[32] = row.hasrepl[36] = 1;
-  if (!patch_preflight(mod, image_size, &row) || !patch_commit_rows(mod, &row, 1))
-    plog("motion_log_sampling unavailable");
+  static const BYTE accuracy[] =
+    "\x48\xb8\x89\x88\x88\x88\x88\x88\x88\x88\xc1\xea\x05\x6b\xca\x3c\x44\x2b\xc1"
+    "\x48\x8b\x0d\xcf\x54\xbf\x00\x48\xf7\xe1\x48\xc1\xea\x05\x48\x6b\xc2\x3c"
+    "\x48\x2b\xc8\x49\x3b\xc8\x0f\x85\x92\x00\x00\x00";
+  sample_every_120(mod,image_size,(PATCH){.rva=0x1347c9,.len=sizeof(motion)-1,
+    .why="sample bots_motion and bots_weapon every 120 bot ticks"},motion,9,32);
+  BYTE multiplier[5];
+  if (image_size>=0xbb440 && read_exact((BYTE *)mod+0xbb3dc,multiplier,sizeof multiplier) &&
+      !memcmp(multiplier,"\xb8\x89\x88\x88\x88",5))
+    sample_every_120(mod,image_size,(PATCH){.rva=0xbb40f,.len=sizeof(accuracy)-1,
+      .why="sample infantry_accuracy_motion every 120 bot ticks"},accuracy,12,32);
+  else plog("motion_log_sampling unavailable site=0xBB40F");
 }
 
 /* Native spotting is optional and runs only inside the mod's game-thread LOS calls. */
@@ -547,7 +579,11 @@ static bool spot_host_is_bf1offline(void) {
   WCHAR *slash = wcsrchr(g_exepath, L'\\');
   if (!slash) slash = wcsrchr(g_exepath, L'/');
   const WCHAR *name = slash ? slash + 1 : g_exepath;
-  return name[0] && _wcsicmp(name, L"BF1OFFLINE.exe") == 0;
+#define WIDE_NAME(s) L##s
+#define HOST_NAME(s) WIDE_NAME(s)
+  return name[0] && _wcsicmp(name, HOST_NAME(V03_HOST)) == 0;
+#undef HOST_NAME
+#undef WIDE_NAME
 }
 
 /* Stage 2 check: runs once in-game after BF1OFFLINE.exe unpacks and initializes static pointers. */
@@ -2440,10 +2476,22 @@ static void repair_repush(unsigned bot, unsigned native_try, const SpotVec *pos,
 }
 
 static void observe_vehicle_claims(ULONGLONG now);
-typedef struct { LONG64 sum,peak; unsigned count,over50; } TickLatency;
+typedef struct {
+  LONG64 sum,peak;
+  unsigned count,over50,generation;
+  uint64_t peak_tick,peak_os_ms;
+} TickLatency;
 static TickLatency tick_latency;
 static LARGE_INTEGER tick_hz;
+static Addr tick_runtime_origin_at;
 static SRWLOCK tick_lock=SRWLOCK_INIT;
+static void configure_tick_clock(Addr mod) {
+  QueryPerformanceFrequency(&tick_hz);
+  /* The stock startup thread may not have published the epoch yet. */
+  tick_runtime_origin_at=spot_ptr(mod+0x228260)==(Addr)GetTickCount64 &&
+    spot_bytes(mod+0xc5831,"\xff\x15\x29\x2a\x16\x00\x4c\x8d\x05\x22\x7a\x19\x00\x89\x5c\x24\x20\x48\x2b\x05\x9f\x61\xe0\x00",24) ?
+    mod+0xecb9e8 : 0;
+}
 static void record_tick_latency(uint64_t tick,unsigned generation,LONG64 now,LONG64 hz) {
   static uint64_t previous;
   static unsigned map;
@@ -2454,7 +2502,12 @@ static void record_tick_latency(uint64_t tick,unsigned generation,LONG64 now,LON
       LONG64 elapsed=now-last;
       ++tick_latency.count;
       tick_latency.sum+=elapsed;
-      if (elapsed>tick_latency.peak) tick_latency.peak=elapsed;
+      if (elapsed>tick_latency.peak) {
+        tick_latency.peak=elapsed;
+        tick_latency.peak_tick=tick;
+        tick_latency.generation=generation;
+        tick_latency.peak_os_ms=GetTickCount64();
+      }
       tick_latency.over50+=elapsed>hz/20;
     }
     previous=tick; map=generation; last=now;
@@ -2467,9 +2520,15 @@ static void tick_latency_summary(void) {
   tick_latency=(TickLatency){0};
   ReleaseSRWLockExclusive(&tick_lock);
   LARGE_INTEGER hz;
-  if (window.count && QueryPerformanceFrequency(&hz))
-    plog("ai_tick_interval samples=%u mean_ms=%.2f max_ms=%.2f over_50ms=%u",window.count,
-         1000.0*window.sum/hz.QuadPart/window.count,1000.0*window.peak/hz.QuadPart,window.over50);
+  if (window.count && QueryPerformanceFrequency(&hz)) {
+    char when[64]="";
+    uint64_t origin=tick_runtime_origin_at ? spot_ptr(tick_runtime_origin_at) : 0;
+    if (origin && window.peak_os_ms>=origin)
+      snprintf(when,sizeof when," peak_end_runtime_ms=%llu",window.peak_os_ms-origin);
+    plog("ai_tick_interval samples=%u mean_ms=%.2f max_ms=%.2f over_50ms=%u peak_tick=%llu generation=%u%s",
+         window.count,1000.0*window.sum/hz.QuadPart/window.count,1000.0*window.peak/hz.QuadPart,
+         window.over50,window.peak_tick,window.generation,when);
+  }
 }
 #include "player_priority.inc"
 static bool is_bl9(const char *model);
@@ -2502,6 +2561,8 @@ static unsigned profile_uint_setting(const WCHAR *ini,const WCHAR *section,const
 #include "elite_kits.inc"
 #include "loadout_rules.inc"
 #include "combat_sight.inc"
+#include "tactical_grenades.inc"
+#include "field_repair.inc"
 
 static float soldier_damage_scale = 1.0f;
 static float damage_dealt=1, damage_taken=1, damage_bots=1;
@@ -2518,24 +2579,7 @@ static unsigned soldier_damage_percent(const WCHAR *ini) {
   return (!*end || *end==L';' || *end==L'#') ? (unsigned)percent : 100;
 }
 
-/* The native damage wrapper owns an aligned 0xd0-byte stack record. It may
-   already contain the engine-facing flags and attribution for this hit. */
-static const BYTE *scale_soldier_hit(const BYTE *hit, BYTE *local, const BYTE *frame) {
-  float scale=soldier_damage_scale;
-  int attacker, victim;
-  memcpy(&attacker,frame+0xc0,4);
-  memcpy(&victim,frame+0x98,4);
-  if (attacker>=0 && victim>=0) scale*=damage_bots;
-  if (attacker<0 && damage_dealt!=1) {
-    Addr player;
-    memcpy(&player,frame+0xc8,sizeof(player));
-    if (local_identity(player)) scale*=damage_dealt;
-  }
-  if (victim<0 && damage_taken!=1) {
-    Addr body;
-    memcpy(&body,frame+0xe0,sizeof(body));
-    if (observer_damage_player(victim,body)) scale*=damage_taken;
-  }
+static const BYTE *scaled_hit_copy(const BYTE *hit,BYTE *local,float scale) {
   if (scale==1) return hit;
   if (hit!=local && (!hit || !read_exact(hit,local,0xc6))) return hit;
   float amount;
@@ -2545,6 +2589,29 @@ static const BYTE *scale_soldier_hit(const BYTE *hit, BYTE *local, const BYTE *f
   if (!isfinite(scaled) || scaled==amount) return hit;
   memcpy(local+0x88,&scaled,sizeof(scaled));
   return local;
+}
+
+/* The native damage wrapper owns an aligned 0xd0-byte stack record. It may
+   already contain the engine-facing flags and attribution for this hit. */
+static const BYTE *scale_soldier_hit(const BYTE *hit, BYTE *local, const BYTE *frame) {
+  float scale=soldier_damage_scale;
+  int attacker, victim;
+  memcpy(&attacker,frame+0xc0,4);
+  memcpy(&victim,frame+0x98,4);
+  if (attacker>=0 && victim>=0) scale*=damage_bots;
+  if (attacker<0 && damage_dealt!=1) {
+    Addr player,body;
+    memcpy(&player,frame+0xc8,sizeof(player));
+    memcpy(&body,frame+0xe0,sizeof(body));
+    if (local_identity(player) && (victim>=0 || spot_ptr(player+0x1d18)!=body))
+      scale*=damage_dealt; /* A hit credited to the victim uses only the incoming multiplier. */
+  }
+  if (victim<0 && damage_taken!=1) {
+    Addr body;
+    memcpy(&body,frame+0xe0,sizeof(body));
+    if (observer_damage_player(victim,body)) scale*=damage_taken;
+  }
+  return scaled_hit_copy(hit,local,scale);
 }
 
 static char bot_names[255][24];
@@ -2646,6 +2713,7 @@ R2_DECL(unstick); R2_DECL(spawn); R2_DECL(defender_distance); R2_DECL(repush);
 R2_DECL(escape_angles); R2_DECL(escape_probe); R2_DECL(escape_last_turn);
 R2_DECL(route_reply); R2_DECL(crew_age); R2_DECL(driver_age);
 R2_DECL(path_step);
+R2_DECL(census_log);
 R2_DECL(foot_recovery_radius); R2_DECL(foot_recovery_time); R2_DECL(foot_return_retry);
 R2_DECL(p1_call); R2_DECL(p1_tank); R2_DECL(p1_plane); R2_DECL(p1_room);
 R2_DECL(p1_reserved);
@@ -2657,6 +2725,8 @@ R2_DECL(weapon_filter); R2_DECL(weapon_verify);
 R2_DECL(player_menu_count); R2_DECL(player_menu_equipped);
 R2_DECL(soldier_damage);
 R2_DECL(mortar_assets);
+R2_DECL(grenade_decision); R2_DECL(wrench_loadout); R2_DECL(wrench_kind);
+R2_DECL(wrench_surface); R2_DECL(wrench_pick); R2_DECL(wrench_tick);
 R2_DECL(mortar_scatter); R2_DECL(fixed_interest); R2_DECL(fixed_weight);
 R2_DECL(supply_candidate); R2_DECL(supply_begin); R2_DECL(supply_discharge); R2_DECL(aa_pause);
 R2_DECL(bl9_kind); R2_DECL(bl9_limits); R2_DECL(bl9_input);
@@ -2669,7 +2739,30 @@ typedef struct {
   unsigned continuation[3];
   BYTE applied[12];
 } GameplayHook;
+
+/* Single simulation-thread producer, after it commits the complete 0x140-byte
+   census row. Slot changes always log; unchanged rows still refresh the
+   five-second identity window used by tools/verify_runtime_log.py. */
+typedef struct { BYTE row[0x140]; unsigned generation; DWORD ms; } CensusSample;
+static CensusSample census_samples[128];
+static bool census_log_due(const BYTE *row) {
+  unsigned index=*(const unsigned *)(repair_mod+0xb80498)-1;
+  unsigned generation=*(const unsigned *)(repair_mod+MOD_GENERATION);
+  CensusSample *s=&census_samples[index%128];
+  DWORD now=GetTickCount();
+  if (s->generation==generation && now-s->ms<2000 && !memcmp(s->row,row,sizeof s->row)) return false;
+  memcpy(s->row,row,sizeof s->row);
+  s->generation=generation;
+  s->ms=now;
+  return true;
+}
+static GameplayHook census_log_hook={
+  0xfec41,5,1,"\xe8\x9a\x6b\xfc\xff",R2_VENEER(census_log),(Addr)census_log_due,{0x264af0,0xc57e0,0xfec46},{0}
+};
+static bool census_log_active;
 #include "bot_respawn.inc"
+#include "conquest_ai.inc"
+#include "doorways.inc"
 static bool foot_recovery_active;
 static GameplayHook foot_recovery_hooks[] = {
   {0x13ddc6,6,1,"\xf3\x0f\x59\x7c\x84\x68",R2_VENEER(foot_recovery_radius),0,{0x13ddcc},{0}},
@@ -2695,7 +2788,7 @@ static GameplayHook claim_hooks[] = {
 #define CLAIM_NHOOK (sizeof(claim_hooks)/sizeof(*claim_hooks))
 static unsigned sight_mask;
 static GameplayHook sight_hooks[] = {
- {0xba6d5,5,SIGHT_REACTION|SIGHT_SMOKE,"\xe8\x06\x0a\x08\x00",R2_VENEER(p1_call),(Addr)sight_aim,{0xba6da},{0}},
+ {0xba6d5,5,SIGHT_REACTION|SIGHT_SMOKE|SIGHT_ELITE,"\xe8\x06\x0a\x08\x00",R2_VENEER(p1_call),(Addr)sight_aim,{0xba6da},{0}},
  {0x120ef6,5,SIGHT_SMOKE,"\xe8\x95\xbc\xff\xff",R2_VENEER(p1_call),(Addr)sight_grenade,{0x120efb},{0}},
  {0x13387d,5,SIGHT_SMOKE,"\xe8\x0e\x93\xfe\xff",R2_VENEER(p1_call),(Addr)sight_grenade,{0x133882},{0}},
  {0x13109f,5,SIGHT_SMOKE,"\xe8\x6c\x2c\xfc\xff",R2_VENEER(p1_call),(Addr)sight_frame,{0x1310a4},{0}},
@@ -2883,24 +2976,47 @@ static uint32_t bot_choice_hash(uint32_t value) {
   value*=UINT32_C(0x846ca68b);
   return value^(value>>16);
 }
-static uint64_t mortar_offset(unsigned bot,unsigned rounds) {
-  static const float dirs[8][2]={
-    {1,0},{.7071068f,.7071068f},{0,1},{-.7071068f,.7071068f},
-    {-1,0},{-.7071068f,-.7071068f},{0,-1},{.7071068f,-.7071068f}
-  };
+static uint64_t mortar_spread(unsigned bot,unsigned rounds,unsigned generation) {
   if (bot>=254 || mortar_accuracy>=100) return 0;
-  uint32_t generation=__atomic_load_n((unsigned *)(repair_mod+MOD_GENERATION),__ATOMIC_RELAXED);
   uint32_t hash=bot_choice_hash(rounds*UINT32_C(0x9e3779b9)+bot+generation*257u);
-  float radius=(100-mortar_accuracy)*0.24f*((1+(hash>>8)%256)/256.0f);
-  float offset[2]={radius*dirs[hash&7][0],radius*dirs[hash&7][1]};
+  float miss=(float)(100-mortar_accuracy), inner=2+.20f*miss, outer=4+.60f*miss;
+  /* Uniform area, not uniform radius: never sample the center of the ring. */
+  float radius=sqrtf(inner*inner+(outer*outer-inner*inner)*((hash>>16)/65535.0f));
+  float angle=(hash&65535)*(6.28318530718f/65536);
+  float offset[2]={radius*cosf(angle),radius*sinf(angle)};
   uint64_t packed;
   memcpy(&packed,offset,sizeof packed);
   return packed;
+}
+static uint64_t mortar_offset(unsigned bot,unsigned rounds) {
+  return mortar_spread(bot,rounds,__atomic_load_n((unsigned *)(repair_mod+MOD_GENERATION),__ATOMIC_RELAXED));
 }
 static bool mortar_scatter_active;
 static GameplayHook mortar_scatter_hook={
   0x8e7d3,6,1,"\xf2\x44\x0f\x11\x4d\x90",R2_VENEER(mortar_scatter),(Addr)mortar_offset,{0x8e7d9},{0}
 };
+static GameplayHook grenade_hook={
+  0x11ce5d,7,1,"\x0f\xb6\x8d\x08\x01\x00\x00",R2_VENEER(grenade_decision),(Addr)grenade_decision,
+  {0x11ce64,0x11ced6,0x11d6cc},{0}
+};
+static GameplayHook wrench_hooks[]={
+  {0xf68f9,6,1,"\x8b\x05\x1d\x0e\xcf\x00",R2_VENEER(wrench_loadout),(Addr)building_mechanic,{0xde771c,0xf68ff,0xf6a33},{0}},
+  {0xa9185,9,1,"\x48\x85\xc0\x0f\x84\x22\x01\x00\x00",R2_VENEER(wrench_kind),(Addr)is_wrench,{0xa918e,0xa91a1,0xa92b0},{0}},
+  {0x80a2f,6,1,"\x0f\x85\x8f\x00\x00\x00",R2_VENEER(wrench_surface),(Addr)wrench_surface,{0x80ac4,0x80a35},{0}},
+  {0x11ed89,6,1,"\x0f\x82\x6c\x03\x00\x00",R2_VENEER(wrench_pick),(Addr)wrench_pick,{0x11ed8f,0x11f0fb,0x11f130},{0}},
+  {0x11f240,5,1,"\x49\x83\x7e\x08\x00",R2_VENEER(wrench_tick),(Addr)wrench_tick,{0x11f245},{0}}
+};
+#define WRENCH_NHOOK (sizeof(wrench_hooks)/sizeof(*wrench_hooks))
+static bool applied_rva(unsigned rva) {
+  for (int i=0;i<g_npatch;i++) if (g_patches[i].rva==rva && g_patches[i].applied) return true;
+  return false;
+}
+/* Read the installed MOVSS operand; GUI presets can select a different stock constant. */
+static bool grenade_operand(Addr end,float *value) {
+  int32_t disp;
+  memcpy(&disp,(const void *)(end-4),4);
+  return spot_read(end+disp,value,4);
+}
 
 /* The Verdun census identifies this exact vehicle blueprint. Wrecks, the
    scenery variant and other Xpack vehicles must keep their stock classes. */
@@ -2983,17 +3099,20 @@ static GameplayHook fixed_seat_hooks[] = {
    after applying the mounted controller (0x8ed45). AimArtillery uses the same
    gunner axes and indirect-fire HUD. The fixed seat already owns the snapshot,
    selected target, trajectory checks, action keys and current weapon state. */
-static void bl9_input(const CrewSnapshot *seat,unsigned bot,const SpotVec *direction,float pitch) {
+static void bl9_axes(Addr base,const CrewSnapshot *seat,unsigned bot,const SpotVec *direction,float pitch) {
   if (bot>=256 || !is_bl9(seat->model) || !isfinite(pitch) ||
       !isfinite(direction->x) || !isfinite(direction->z) ||
       (direction->x==0 && direction->z==0)) return;
-  BYTE *input=(BYTE *)(repair_mod+0xbb27f0+(Addr)bot*0x1000);
+  BYTE *input=(BYTE *)(base+(Addr)bot*0x1000);
   *(uint32_t *)(input+0x4d0)|=1;
   input[0x4dc]&=0xfc;
   *(float *)(input+0x4f0)=-atan2f(direction->x,direction->z);
   *(float *)(input+0x4f4)=pitch;
 }
 
+static void bl9_input(const CrewSnapshot *seat,unsigned bot,const SpotVec *direction,float pitch) {
+  bl9_axes(repair_mod+0xbb27f0,seat,bot,direction,pitch);
+}
 static bool bl9_active;
 static GameplayHook bl9_hooks[] = {
  {0xab1de,5,1,"\x48\x85\xed\x74\x6c",R2_VENEER(bl9_kind),(Addr)is_bl9,{0xab1e3,0xab251},{0}},
@@ -3102,6 +3221,18 @@ failed:
   return false;
 }
 
+static void configure_motion_log_sampling(HMODULE mod,DWORD image_size) {
+  if (GetPrivateProfileIntW(L"performance",L"sample_bot_motion_logs",1,g_tweakpath)!=1) return;
+  apply_motion_log_gates(mod,image_size);
+  census_log_active=spot_bytes((Addr)mod+0xfeb70,"\x48\x8b\xd6\x44\x89\x05\x1e\x19\xa8\x00",10) &&
+    spot_bytes((Addr)mod+0xfebc6,"\x48\x8d\x0d\x23\x5f\x16\x00",7) &&
+    gameplay_install((Addr)mod,1,&census_log_hook,1,"census_log_sampling");
+  if (!census_log_active) plog("census_log_sampling unavailable");
+}
+
+#include "combat_observer.inc"
+#include "conquest_score.inc"
+
 static void configure_bot_respawn(const WCHAR *ini) {
   bot_extra_ms=respawn_extra_millis(ini);
   bool observe=profile_uint_setting(ini,L"respawn",L"observe_events",0,1)==1;
@@ -3164,11 +3295,14 @@ static DWORD WINAPI watchdog(LPVOID param) {
   spot_watchdog();
   vehicle_watchdog();
   gameplay_watchdog(repair_hooks,R2_NHOOK,repair_mask,"v35_hooks");
+  if (census_log_active) gameplay_watchdog(&census_log_hook,1,1,"census_log_sampling");
   if (claim_active) gameplay_watchdog(claim_hooks,CLAIM_NHOOK,1,"vehicle_claims");
   gameplay_watchdog(player_hooks,P1_NHOOK,p1_features,"p1_hooks");
   if (bot_respawn_mask) gameplay_watchdog(bot_respawn_hooks,BOT_RESPAWN_NHOOK,bot_respawn_mask,"bot_respawn");
+  if (conquest_active) gameplay_watchdog(conquest_hooks,CONQUEST_NHOOK,1,"conquest_ai");
   if (path_step_active) gameplay_watchdog(&path_step_hook,1,1,"infantry_path_budget");
   if (foot_recovery_active) gameplay_watchdog(foot_recovery_hooks,FOOT_RECOVERY_NHOOK,1,"infantry_recovery");
+  if (door_active) gameplay_watchdog(door_hooks,DOOR_NHOOK,1,"doorways");
   if (defender_relief_active) gameplay_watchdog(&defender_relief_hook,1,1,"defender_relief");
   if (sight_mask) gameplay_watchdog(sight_hooks,SIGHT_NHOOK,sight_mask,"combat_sight");
   if (aa_pause_active) gameplay_watchdog(&aa_pause_hook,1,1,"fixed_aa");
@@ -3461,7 +3595,7 @@ static bool background_entry(Addr start,Addr mod) {
          (start==mod+0x149dc0 && spot_bytes(start,"\x48\x89\x5c\x24\x08\x48\x89\x74\x24\x10",10));
 }
 
-static void start_background_scheduling(HMODULE mod) {
+static void apply_timer_request(void) {
   if (request_timer) {
     HMODULE mm=LoadLibraryExW(L"winmm.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     TimerPeriod begin=mm ? (TimerPeriod)GetProcAddress(mm,"timeBeginPeriod") : NULL;
@@ -3469,6 +3603,10 @@ static void start_background_scheduling(HMODULE mod) {
     if (begin && end && !begin(1)) end_period=end;
     plog("perf_timer requested_ms=1 applied=%d",end_period!=NULL);
   }
+}
+
+static void start_background_scheduling(HMODULE mod) {
+  apply_timer_request();
   if (!schedule_background) return;
   if (secondary_count && select_worker_sets)
     select_worker_sets(GetCurrentThread(),secondary_ids,secondary_count);
@@ -3497,6 +3635,15 @@ static void start_background_scheduling(HMODULE mod) {
   plog("perf_background writers_adjusted=%u secondary_sets=%lu",workers,secondary_count);
 }
 
+static void apply_process_options(unsigned boost,unsigned throttle) {
+  if (throttle) topo_disable_throttling();
+  if (boost) {
+    DWORD cls = boost >= 2 ? HIGH_PRIORITY_CLASS : ABOVE_NORMAL_PRIORITY_CLASS;
+    plog("perf_priority class=%lu ok=%d", (unsigned long)cls,
+         SetPriorityClass(GetCurrentProcess(), cls) ? 1 : 0);
+  }
+}
+
 static void apply_topology(void) {
   static LONG once;
   if (InterlockedCompareExchange(&once, 1, 0)) return;
@@ -3508,12 +3655,7 @@ static void apply_topology(void) {
   UINT boost = (UINT)GetPrivateProfileIntW(L"performance", L"boost_priority", 0, g_tweakpath);
   UINT throttle = (UINT)GetPrivateProfileIntW(L"performance", L"disable_power_throttling", 1, g_tweakpath);
 
-  if (throttle) topo_disable_throttling();
-  if (boost) {
-    DWORD cls = boost >= 2 ? HIGH_PRIORITY_CLASS : ABOVE_NORMAL_PRIORITY_CLASS;
-    plog("perf_priority class=%lu ok=%d", (unsigned long)cls,
-         SetPriorityClass(GetCurrentProcess(), cls) ? 1 : 0);
-  }
+  apply_process_options(boost,throttle);
 
   TopoInput in={0};
   TopoDecision d;
@@ -3651,12 +3793,41 @@ static void configure_grenade_timing(void) {
   }
 }
 
-static bool apply_configured_patches(HMODULE m, DWORD image_size) {
-  if (GetPrivateProfileIntW(L"rules",L"upstream_only",0,g_tweakpath)==1) {
-    plog("upstream_only enabled=1; native gameplay and Windows scheduling unchanged");
-    return false; /* no patch watchdog to start */
+/* Check the kill switch before even reading a legacy module offset. Win32's
+   profile reader ignores the first section of a UTF-8 BOM document. */
+static bool upstream_only(void) {
+  if (GetPrivateProfileIntW(L"rules", L"upstream_only", 0, g_tweakpath)) return true;
+  FILE *file = _wfopen(g_tweakpath, L"rb");
+  if (!file) return errno != ENOENT;
+  char line[1024];
+  bool rules = false, stop = false;
+  if (fread(line, 1, 3, file) == 3 && !memcmp(line, "\xef\xbb\xbf", 3)) {
+    while (fgets(line, sizeof line, file)) {
+      char *p = line + strspn(line, " \t");
+      if (*p == '[') rules = !_strnicmp(p, "[rules]", 7);
+      else if (rules && !_strnicmp(p, "upstream_only", 13)) {
+        p += 13;
+        p += strspn(p, " \t");
+        if (*p == '=' && strtol(p + 1 + strspn(p + 1, " \t\"'"), NULL, 0)) {
+          stop = true;
+          break;
+        }
+      }
+    }
   }
+  stop = stop || ferror(file);
+  fclose(file);
+  return stop;
+}
+
+static bool patch_allowed(HMODULE m) {
+  return m && m == g_certified_mod && !upstream_only();
+}
+
+static bool apply_configured_patches(HMODULE m, DWORD image_size) {
+  if (!patch_allowed(m)) return false;
   bool elite_ai_enabled=elite_switch_enabled(L"enabled");
+  configure_conquest_score((Addr)m);
   bool elite_player_enabled=elite_switch_enabled(L"player_enabled");
   bool data_path_arg=elite_data_path_arg(GetCommandLineW());
   plog("elite_startup ai_enabled=%d player_enabled=%d data_path_arg=%d",
@@ -3703,6 +3874,8 @@ static bool apply_configured_patches(HMODULE m, DWORD image_size) {
       spot_bytes((Addr)m+0xd4c6a,"\xe8\xb1\xda\x00\x00\x84\xc0\x74\x17",9))
     foot_recovery_active=gameplay_install((Addr)m,1,foot_recovery_hooks,FOOT_RECOVERY_NHOOK,"infantry_recovery");
   if (!foot_recovery_active) plog("infantry_recovery unavailable");
+  if (spot_bytes((Addr)m+0x146dff,"\xe8\x7c\xa0\xf5\xff\x84\xc0\xb9\x80\x78\xc3\x07\xba\x40\x7b\xc3\x07",17))
+    door_active=gameplay_install((Addr)m,1,door_hooks,DOOR_NHOOK,"doorways");
   if (GetPrivateProfileIntW(L"performance",L"spread_infantry_path_work",1,g_tweakpath)==1) {
     if (spot_bytes((Addr)m+0xe6e07,"\xba\x00\x08\x00\x00\x48\x8b\x0f",8) &&
         spot_bytes((Addr)m+0xe6e80,"\x48\x2b\x87\x70\x15\x00\x00\x48\x3d\x2c\x01\x00\x00",13))
@@ -3721,7 +3894,11 @@ static bool apply_configured_patches(HMODULE m, DWORD image_size) {
   if (features && gameplay_install((Addr)m,features,repair_hooks,R2_NHOOK,"v35_hooks")) repair_mask=features;
   else if (features) plog("v35_hooks disabled: EXPECT or relay failed");
   unsigned loadout=loadout_rules_config() | elite_config(elite_ai_enabled);
+  if (applied_rva(0x11f01e) && !gadget_is_banned("Gameplay/Gadgets/Wrench/U_Wrench"))
+    repair_limit=profile_uint_setting(g_tweakpath,L"support",L"repair_bots_per_team",2,6);
+  if (repair_limit) loadout|=1|8;
   p1_mod=(Addr)m;
+  conquest_active=gameplay_install(p1_mod,1,conquest_hooks,CONQUEST_NHOOK,"conquest_ai");
   unsigned damage_percent=soldier_damage_percent(g_tweakpath);
   damage_dealt=damage_ratio(L"player_damage_dealt_percent");
   damage_taken=damage_ratio(L"player_damage_taken_percent");
@@ -3737,8 +3914,21 @@ static bool apply_configured_patches(HMODULE m, DWORD image_size) {
     player_menu_active=gameplay_install((Addr)m,1,player_menu_hooks,2,"player_elite_menu");
     if (!player_menu_active) plog("player_elite_menu unavailable");
   }
-  if (loadout_mask && (prefer_crate || prefer_at || smoke_chance || faction_mode==1)) {
+  if (loadout_mask && (repair_limit || prefer_crate || prefer_at || smoke_chance || faction_mode==1)) {
     crate_active = gameplay_install((Addr)m,1,crate_hooks,CRATE_NHOOK,"loadout_preference");
+  }
+  if (repair_limit && (!crate_active || !gameplay_install((Addr)m,1,wrench_hooks,WRENCH_NHOOK,"field_repair")))
+    repair_limit=0;
+  if (applied_rva(0x11d219)) {
+    ai_grenades=profile_uint_setting(g_tweakpath,L"grenades",L"ai_targets",1,1)!=0;
+    tactical_smoke=profile_uint_setting(g_tweakpath,L"grenades",L"tactical_smoke",1,1)!=0;
+    grenade_min_targets=*((const BYTE *)m+0x11d2b6);
+    if ((ai_grenades || tactical_smoke) && grenade_operand((Addr)m+0x11d222,&grenade_range) &&
+        grenade_operand((Addr)m+0x11d2dd,&grenade_age[0]) &&
+        grenade_operand((Addr)m+0x11d2d3,&grenade_age[1])) {
+      if (applied_rva(0x11d2dd)) grenade_age[1]=*(float *)((Addr)m+0x227eb0);
+      gameplay_install((Addr)m,1,&grenade_hook,1,"tactical_grenades");
+    }
   }
   if (GetPrivateProfileIntW(L"rules",L"random_bot_names",0,g_tweakpath)==1) {
     LARGE_INTEGER counter;
@@ -3754,10 +3944,7 @@ static bool apply_configured_patches(HMODULE m, DWORD image_size) {
   if (aa_pause_ticks) aa_pause_active=gameplay_install((Addr)m,1,&aa_pause_hook,1,"fixed_aa");
   mortar_assets_active=gameplay_install((Addr)m,1,&mortar_assets_hook,1,"mortar_impact_assets");
   mortar_accuracy=profile_uint_setting(g_tweakpath,L"mortar",L"aim_accuracy_pct",65,100);
-  bool mortar_tuning=false;
-  for (int i=0;i<g_npatch;++i)
-    if (g_patches[i].rva==0x11db4f && g_patches[i].applied) { mortar_tuning=true; break; }
-  if (mortar_accuracy<100 && mortar_tuning)
+  if (mortar_accuracy<100 && applied_rva(0x11db4f))
     mortar_scatter_active=gameplay_install((Addr)m,1,&mortar_scatter_hook,1,"mortar_aim_spread");
   if (GetPrivateProfileIntW(L"vehicles",L"enable_bl9_howitzer",1,g_tweakpath)==1) {
     bl9_active=gameplay_install((Addr)m,1,bl9_hooks,BL9_NHOOK,"bl9_howitzer");
@@ -3782,12 +3969,14 @@ static bool apply_configured_patches(HMODULE m, DWORD image_size) {
          fixed_seat_policy==FIXED_BLOCK_ALL ? "block_all" : "block_heavy_mg",fixed_seat_active);
   }
 
-  QueryPerformanceFrequency(&tick_hz);
+  configure_tick_clock((Addr)m);
   configure_bot_respawn(g_tweakpath);
+  configure_combat_observer(g_tweakpath,(Addr)m,spot_game);
   sight_reaction_ms=GetPrivateProfileIntW(L"rules",L"shotgun_reaction_ms",0,g_tweakpath);
   if (sight_reaction_ms>800) sight_reaction_ms=0;
   sight_smoke=GetPrivateProfileIntW(L"rules",L"smoke_sight",0,g_tweakpath)==1;
-  sight_mask=(sight_reaction_ms ? SIGHT_REACTION : 0) | (sight_smoke ? SIGHT_SMOKE : 0);
+  sight_mask=(sight_reaction_ms ? SIGHT_REACTION : 0) | (sight_smoke ? SIGHT_SMOKE : 0) |
+             ((loadout_mask & 4u) && (elite_mask & (1u << ELITE_KIND_FLAMETHROWER)) ? SIGHT_ELITE : 0);
   if (sight_mask && !gameplay_install(p1_mod,sight_mask,sight_hooks,SIGHT_NHOOK,"combat_sight")) sight_mask=0;
   if (GetPrivateProfileIntW(L"operations",L"defender_reinforcements",1,g_tweakpath)==1) {
     defender_relief_active=gameplay_install(p1_mod,1,&defender_relief_hook,1,"defender_relief");
@@ -3843,6 +4032,7 @@ static bool utf8_profile_copy(const WCHAR *source,WCHAR *copy) {
 }
 
 static bool apply_patches_and_spot(HMODULE m, DWORD image_size) {
+  if (!patch_allowed(m)) return false;
   WCHAR copy[MAX_PATH];
   if (!utf8_profile_copy(g_tweakpath,copy)) return apply_configured_patches(m,image_size);
   WCHAR *original=_wcsdup(g_tweakpath);
@@ -3855,6 +4045,7 @@ static bool apply_patches_and_spot(HMODULE m, DWORD image_size) {
 
 static DWORD WINAPI deferred_patch_worker(LPVOID param) {
   HMODULE m = (HMODULE)param;
+  if (!patch_allowed(m)) return 0;
   IMAGE_NT_HEADERS64 nt;
   if (!mapped_pe(m, &nt)) {
     plog("patch table not applied: invalid loaded BF1BOT image");
@@ -3878,7 +4069,7 @@ static DWORD WINAPI deferred_patch_worker(LPVOID param) {
 }
 
 static void do_patch_work(HMODULE m) {
-  if (!m) return;
+  if (!patch_allowed(m)) return;
   IMAGE_NT_HEADERS64 nt;
   if (!mapped_pe(m, &nt)) {
     plog("patch table not applied: invalid loaded BF1BOT image");
@@ -3933,10 +4124,375 @@ static bool init_paths(void) {
   return true;
 }
 
-static bool file_read_at(HANDLE f, LONG offset, void *out, DWORD length) {
-  DWORD got = 0;
-  return SetFilePointer(f, offset, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
-    ReadFile(f, out, length, &got, NULL) && got == length;
+/* Authenticate the file itself while denying replacement until LoadLibrary
+   returns. Never infer a supported build from a PE layout or an INI marker. */
+static bool file_matches_sha256(HANDLE f, const char *expected) {
+  LARGE_INTEGER size;
+  if (!GetFileSizeEx(f, &size) || size.QuadPart <= 0 || size.HighPart) return false;
+  typedef NTSTATUS (WINAPI *HashFn)(BCRYPT_ALG_HANDLE, PUCHAR, ULONG, PUCHAR, ULONG, PUCHAR, ULONG);
+  static HashFn digest;
+  if (!digest) {
+    HMODULE bcrypt = LoadLibraryExW(L"bcrypt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!bcrypt) return false;
+    digest = (HashFn)GetProcAddress(bcrypt, "BCryptHash");
+    if (!digest) return false;
+  }
+  HANDLE mapping = CreateFileMappingW(f, NULL, PAGE_READONLY, 0, 0, NULL);
+  if (!mapping) return false;
+  BYTE *bytes = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+  CloseHandle(mapping);
+  if (!bytes) return false;
+  BYTE hash[32];
+  NTSTATUS result = digest(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, bytes, size.LowPart, hash, sizeof hash);
+  UnmapViewOfFile(bytes);
+  if (result < 0) return false;
+  static const char hex[] = "0123456789abcdef";
+  for (unsigned i = 0; i < sizeof hash; ++i)
+    if (expected[2*i] != hex[hash[i] >> 4] || expected[2*i+1] != hex[hash[i] & 15]) return false;
+  return expected[64] == '\0';
+}
+
+static bool host_matches(const char *hash) {
+  HANDLE exe = CreateFileW(g_exepath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  if (exe == INVALID_HANDLE_VALUE) return false;
+  bool valid = file_matches_sha256(exe, hash);
+  CloseHandle(exe);
+  return valid;
+}
+
+static bool legacy_host(void) {
+  return spot_host_is_bf1offline() && host_matches(V03_EXE);
+}
+
+/* Alpha is opt-in per process. The shared game directory is always native.
+   Reject all command lines except the three options our solo launcher uses. */
+static bool alpha_solo;
+#define MSK_SITE(test5,alpha) (alpha_solo ? (alpha) : (test5))
+
+/* The Alpha launcher re-execs the same host with its LAN defaults. Only
+   the second process owns a game session. Keep unknown and join flags out. */
+enum AlphaPhase { ALPHA_REJECT, ALPHA_BOOT, ALPHA_GAME };
+static enum AlphaPhase alpha_phase;
+
+static enum AlphaPhase alpha_command(const WCHAR *exe, const WCHAR *cmd, const WCHAR *mode) {
+  static const WCHAR tail[]=L"\\BF1BOT_Alpha_Solo\\bf1_no_drm.exe";
+  size_t n=wcslen(exe), suffix=ARRAYSIZE(tail)-1;
+  if (wcscmp(mode,L"1") || n<=suffix || _wcsicmp(exe+n-suffix,tail)) return ALPHA_REJECT;
+  if (*cmd!=L'"' || _wcsnicmp(cmd+1,exe,n) || cmd[n+1]!=L'"') return ALPHA_REJECT;
+  cmd+=n+2;
+  static const WCHAR *numbers[]={
+    L"-Server.OutgoingFrequency", L"-Server.OutgoingRate",
+    L"-Client.IncomingFrequency", L"-Client.IncomingRate",
+    L"-Server.OutgoingHighFrequencyCap", L"-Server.OutgoingHighFrequency",
+    L"-Game.MaxPlayerCount", L"-Game.MaxSpectatorCount", L"-Network.MaxClientCount"
+  };
+  static const WCHAR *booleans[]={
+    L"-SyncedBFSettings.IsRanked", L"-Online.ClientIsPresenceEnabled", L"-Online.ServerIsPresenceEnabled"
+  };
+  bool backend=false,frequency=false,msk=false,processors=false;
+  while (*cmd) {
+    if (*cmd!=L' ') return ALPHA_REJECT;
+    cmd+=wcsspn(cmd,L" ");
+    if (!*cmd) break;
+    const WCHAR *key=cmd;
+    size_t len=wcscspn(key,L" ");
+    cmd+=len;
+    if (!*cmd) return ALPHA_REJECT;
+    cmd+=wcsspn(cmd,L" ");
+#define KEY(s) (len==wcslen(s) && !wcsncmp(key,s,len))
+    if (KEY(L"-dataPath")) {
+      if (*cmd++!=L'"') return ALPHA_REJECT;
+      const WCHAR *end=wcschr(cmd,L'"');
+      if (!end || (wcsncmp(cmd,L"ModData/",8) && wcsncmp(cmd,L".bf1bot-profile-",16)) ||
+          wcsstr(cmd,L"..") || wcschr(cmd,L':')) return ALPHA_REJECT;
+      cmd=end+1;
+      continue;
+    }
+    const WCHAR *value=cmd;
+    size_t width=wcscspn(value,L" ");
+    if (!width) return ALPHA_REJECT;
+    cmd+=width;
+#define VALUE(s) (width==wcslen(s) && !wcsncmp(value,s,width))
+    if (KEY(L"-Thread.ProcessorCount")) {
+      if (processors || !(VALUE(L"4") || VALUE(L"8") || VALUE(L"12") ||
+                          VALUE(L"16") || VALUE(L"20") || VALUE(L"24"))) return ALPHA_REJECT;
+      static const WCHAR maximum[]=L" -Thread.MaxProcessorCount ";
+      static const WCHAR reserve[]=L" -Thread.MinFreeProcessorCount 0";
+      if (wcsncmp(cmd,maximum,ARRAYSIZE(maximum)-1)) return ALPHA_REJECT;
+      cmd+=ARRAYSIZE(maximum)-1;
+      if (wcsncmp(cmd,value,width)) return ALPHA_REJECT;
+      cmd+=width;
+      if (wcsncmp(cmd,reserve,ARRAYSIZE(reserve)-1)) return ALPHA_REJECT;
+      cmd+=ARRAYSIZE(reserve)-1;
+      processors=true;
+      continue;
+    }
+    if (KEY(L"-Server.SoldierRespawnTimeScale") || KEY(L"-SyncedGame.ManDownTimeModifier")) {
+      if (wcsspn(value,L"0123456789.")!=width) return ALPHA_REJECT;
+      continue;
+    }
+    msk=true;
+    if (KEY(L"-Online.Backend")) {
+      if (!VALUE(L"Backend_Lan") || backend) return ALPHA_REJECT;
+      backend=true;
+    } else if (KEY(L"-Game.DefaultLayerInclusion")) {
+      if (width<=9 || wcsncmp(value,L"GameMode=",9) ||
+          wcsspn(value+9,L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=width-9)
+        return ALPHA_REJECT;
+    } else {
+      bool valid=false;
+      for (unsigned i=0;i<ARRAYSIZE(numbers);++i) if (KEY(numbers[i])) {
+        valid=wcsspn(value,L"0123456789")==width;
+        if (!i) frequency=true;
+      }
+      for (unsigned i=0;i<ARRAYSIZE(booleans);++i) if (KEY(booleans[i]))
+        valid=VALUE(L"false") || (!i && VALUE(L"true"));
+      if (!valid) return ALPHA_REJECT;
+    }
+#undef VALUE
+#undef KEY
+  }
+  if (!msk) return ALPHA_BOOT;
+  return backend && frequency ? ALPHA_GAME : ALPHA_REJECT;
+}
+
+static bool alpha_host(void) {
+  WCHAR mode[2];
+  if (GetEnvironmentVariableW(L"BF1BOT_ALPHA_SOLO",mode,ARRAYSIZE(mode))!=1 ||
+      wcscmp(mode,L"1") || !host_matches(V04_ALPHA_EXE)) return false;
+  alpha_phase=alpha_command(g_exepath,GetCommandLineW(),mode);
+  wcscpy(wcsrchr(g_logpath,L'\\')+1,L"bf1bot_test5.log");
+  plog("Alpha solo v2 stage=%s",alpha_phase==ALPHA_BOOT ? "bootstrap" :
+       alpha_phase==ALPHA_GAME ? "client" : "rejected");
+  return alpha_phase!=ALPHA_REJECT;
+}
+
+/* All 36 verified rows and private scalar slots moved together. Only
+   the 11 RIP-relative float reads refer to the relocated constant pool.
+   The private VaultMax replacement points back into the same code block. */
+enum { ALPHA_AI_SHIFT=0x4e0, ALPHA_POOL_SHIFT=0x1380 };
+static void alpha_float_disp(BYTE *p) {
+  int32_t d;
+  memcpy(&d,p,sizeof d);
+  d+=ALPHA_POOL_SHIFT-ALPHA_AI_SHIFT;
+  memcpy(p,&d,sizeof d);
+}
+
+static void alpha_row(PATCH *p) {
+  switch (p->rva) {
+    case 0xf6aad: case 0xf6d72: case 0xf6e30: case 0xf6e26:
+    case 0xf42e8: case 0xf4326: case 0xf4293: case 0xf9a82:
+    case 0xf9aa4: case 0xf84ae: case 0xf84bb:
+      alpha_float_disp(p->expect+p->len-4);
+      if (p->rva!=0xf84bb) alpha_float_disp(p->repl+p->len-4);
+      break;
+  }
+  p->rva+=ALPHA_AI_SHIFT;
+}
+
+static bool test5_host(void) {
+  const WCHAR *name = wcsrchr(g_exepath, L'\\');
+#define WIDEN(s) L##s
+#define WIDE(s) WIDEN(s)
+  return name && !_wcsicmp(name + 1, WIDE(V04_HOST)) && host_matches(V04_EXE);
+#undef WIDE
+#undef WIDEN
+}
+
+/* Only these bounded game settings are configurable. No addresses or
+   replacement bytes come from the user's config. */
+typedef struct {
+#define TUNE(group, key, base, low, high, step) double key;
+#include "../gui/test5_tuning.inc"
+#undef TUNE
+  bool exit_empty;
+} Test5Settings;
+
+static bool test5_options(const WCHAR *config, Test5Settings *opt) {
+  WCHAR buf[64], *end;
+  UINT n;
+#define WKEY(s) L##s
+#define TUNE(group, key, base, low, high, step) \
+  n = GetPrivateProfileStringW(L"OfflineAI", WKEY(#key), WKEY(#base), buf, 64, config); \
+  opt->key = wcstod(buf, &end); \
+  while (*end == L' ' || *end == L'\t') ++end; \
+  if (!n || n >= 63 || (*end && *end != L';' && *end != L'#') || !isfinite(opt->key) || \
+      opt->key < low || opt->key > high || fabs(opt->key / step - round(opt->key / step)) > 0.000001) { \
+    plog("test5 AI invalid setting: " #key); \
+    return false; \
+  }
+#include "../gui/test5_tuning.inc"
+#undef TUNE
+#undef WKEY
+  opt->exit_empty = GetPrivateProfileIntW(L"OfflineAI", L"ExitEmpty", 1, config) == 1;
+  plog("test5 AI controls v2: OfflineAI");
+  return true;
+}
+
+/* Keep the original 36-site image for the defaults. A changed scalar gets
+   its own 4-byte aligned slot after a verified RET, never a shared constant.
+   Two references to the same scalar use a single preflighted slot. */
+static bool test5_scalar(HMODULE mod, DWORD size, int *count, PATCH *row,
+                         DWORD slot, float number) {
+  int32_t disp;
+  BYTE *operand = row->repl + row->len - 4;
+  memcpy(&disp, operand, 4);
+  float original;
+  if (!read_exact((BYTE *)mod + row->rva + row->len + disp, &original, 4)) return false;
+  if (number == original) return true;
+  int index = 0;
+  while (index < *count && g_patches[index].rva != slot) ++index;
+  if (index == *count) {
+    PATCH *extra = &g_patches[(*count)++];
+    *extra = (PATCH){.rva=slot, .len=4, .why="test5 private scalar",
+      .expect={0xcc,0xcc,0xcc,0xcc}, .mask={1,1,1,1}, .hasrepl={1,1,1,1}};
+    memcpy(extra->repl, &number, 4);
+    if (!patch_preflight(mod, size, extra) || extra->applied) return false;
+  }
+  disp = (int32_t)slot - (int32_t)row->rva - row->len;
+  memcpy(operand, &disp, 4);
+  return true;
+}
+
+static void test5_int(BYTE *operand, int32_t number) {
+  memcpy(operand, &number, sizeof(number));
+}
+
+static bool tune_test5(HMODULE mod, DWORD size, int *count, const Test5Settings *v) {
+  int sites = *count;
+  for (int i = 0; i < sites; ++i) {
+    PATCH *p = g_patches + i;
+    BYTE *data = p->repl;
+    switch (p->rva - MSK_SITE(0,ALPHA_AI_SHIFT)) {
+#define SCALAR(site, slot, key) case site: \
+      if (!test5_scalar(mod, size, count, p, slot+MSK_SITE(0,ALPHA_AI_SHIFT), (float)v->key)) return false; \
+      break;
+      SCALAR(0xf6aad, 0xf6704, ThrowRange)
+      SCALAR(0xf6d72, 0xf6704, ThrowRange)
+      SCALAR(0xf6e30, 0xf6708, ThrowSingle)
+      SCALAR(0xf6e26, 0xf7288, ThrowDense)
+      SCALAR(0xf42e8, 0xf728c, HealBelow)
+      SCALAR(0xf4326, 0xf7f98, SupportRadius)
+      SCALAR(0xf4293, 0xf7f9c, SupportHeight)
+      SCALAR(0xf9a82, 0xf8078, VaultStep)
+      SCALAR(0xf9aa4, 0xf8078, VaultStep)
+      SCALAR(0xf84ae, 0xf807c, VaultMin)
+#undef SCALAR
+      case 0xf6e0c: data[1] = (BYTE)v->ThrowTargets; break;
+      case 0xf6b36: case 0xf67ca: case 0xf6a78: data[3] = (BYTE)v->ThrowPrepare; break;
+      case 0xf7202: test5_int(data + 2, v->ThrowRecovery); break;
+      case 0xf4313: data[2] = (BYTE)v->AmmoBelow; break;
+      case 0xf4e25: test5_int(data + 2, v->SupportCooldown); break;
+      case 0x14c3fc: case 0x14c9d2: data[1] = (BYTE)v->MortarCap; break;
+      case 0x14c9da: data[2] = (BYTE)v->MortarCap; break;
+      case 0x14db0f: test5_int(data + 4, v->MortarDismount); break;
+      case 0x14c256: test5_int(data + 2, v->MortarFail); break;
+      case 0x14c2b9: data[3] = (BYTE)v->MortarPoll; break;
+      case 0x14d89e: data[3] = (BYTE)v->MortarPost; break;
+      case 0x14e187: data[3] = (BYTE)v->MortarRetry; break;
+      case 0xf8598: {
+        float height = (float)v->VaultMax;
+        memcpy(data, &height, 4);
+        break;
+      }
+      case 0xf9e24: data[1] = (BYTE)v->VaultSuccess; break;
+      case 0xe4084:
+        data[1] = (BYTE)v->VaultFail;
+        snprintf(p->why,sizeof p->why,"#93 failed retry %u",data[1]);
+        break;
+      case 0xfac18:
+        data[3] = (BYTE)v->VaultProbe;
+        snprintf(p->why,sizeof p->why,"#103 probe retry %u + jitter",data[3]);
+        break;
+    }
+  }
+  return true;
+}
+
+/* The test 5 image has different code, record layouts and navigation.
+   Only allow the compiled sites below. Never read a legacy RVA table or
+   initialize a v0.3 worker for this host. Prepare the entire set first. */
+static bool apply_test5(HMODULE mod, DWORD size, const WCHAR *config) {
+  int count = 0;
+  bool enabled;
+  BYTE value[4];
+  Test5Settings settings;
+  if (!test5_options(config, &settings)) return false;
+#define GROUP_KEY(s) L##s
+#define GROUP(name) enabled = GetPrivateProfileIntW(L"OfflineAI", GROUP_KEY(#name), 1, config) == 1;
+#define ROW(site, from, to, label) do { \
+    _Static_assert(sizeof(from) == sizeof(to) && sizeof(from) <= MAXLEN, "invalid test5 row"); \
+    if (!enabled || (site == 0x14d8e6 && !settings.exit_empty)) break; \
+    PATCH *p = &g_patches[count++]; \
+    *p = (PATCH){.rva=site, .len=sizeof(from)-1, .why=label, .expect=from, .repl=to}; \
+    if (alpha_solo) alpha_row(p); \
+    memset(p->mask, 1, p->len); \
+    memset(p->hasrepl, 1, p->len); \
+    if (!patch_preflight(mod, size, p) || p->applied) return false; \
+  } while (0);
+#define CHECK(site, expected) do { \
+    DWORD at=site+MSK_SITE(0,ALPHA_POOL_SHIFT); \
+    if (at + sizeof(value) > size || !read_exact((BYTE *)mod + at, value, sizeof(value)) || \
+        memcmp(value, expected, sizeof(value))) { \
+      plog("test5: constant mismatch at 0x%X", at); \
+      return false; \
+    } \
+  } while (0);
+#include "test5.inc"
+#undef CHECK
+#undef ROW
+#undef GROUP
+#undef GROUP_KEY
+  if (!tune_test5(mod, size, &count, &settings)) return false;
+  if (count && !patch_commit_rows(mod, g_patches, count)) return false;
+  plog("test5 AI summary: applied=%d", count);
+  return true;
+}
+
+#include "test5_loadout.inc"
+#include "solo_performance.inc"
+#include "test5_priority.inc"
+#include "test5_rules.inc"
+#include "alpha_layout.inc"
+
+/* Opt out only for this Alpha single-player launch. No configuration writes. */
+static bool alpha_baseline(void) {
+  WCHAR flag[2];
+  return alpha_solo && alpha_phase==ALPHA_GAME &&
+    GetEnvironmentVariableW(L"BF1BOT_ALPHA_BASELINE",flag,ARRAYSIZE(flag))==1 && flag[0]==L'1';
+}
+
+static void start_test5(HMODULE mod) {
+  WCHAR config[PATH_CAP];
+  wcscpy(config, g_selfpath);
+  wcscpy(wcsrchr(config, L'\\') + 1, L"config.txt");
+  wcscpy(wcsrchr(g_logpath, L'\\') + 1, L"bf1bot_test5.log");
+  plog("test5 AI start %s", BF1BOT_PRODUCT_VERSION);
+  if (!mod || mod == g_self) {
+    plog("test5 AI unavailable: mod load failed");
+    return;
+  }
+  if (alpha_baseline()) {
+    plog("test5 AI disabled: Alpha solo baseline");
+    return;
+  }
+  if (upstream_only()) {
+    plog("test5 AI disabled: upstream_only");
+    return;
+  }
+  IMAGE_NT_HEADERS64 nt;
+  if (alpha_solo) plog("Alpha solo v2 stage=module_loaded");
+  if (!mapped_pe(mod, &nt) || (alpha_solo && !alpha_layout((Addr)mod)) ||
+      !apply_test5(mod, nt.OptionalHeader.SizeOfImage, config))
+    plog("test5 AI failed: see preflight or commit error");
+  else {
+    if (!test5_loadout_start((Addr)mod, config))
+      plog("test5 loadout unavailable: using MSK equipment");
+    if (!test5_priority_start((Addr)mod, config))
+      plog("test5 priority unavailable: using MSK roster");
+    else if (!test5_rules_start((Addr)mod, config))
+      plog("test5 rules unavailable: using MSK seats and deployment");
+  }
 }
 
 static bool same_file(HANDLE modfile) {
@@ -3951,18 +4507,6 @@ static bool same_file(HANDLE modfile) {
     && a.nFileIndexLow == b.nFileIndexLow;
   CloseHandle(self);
   return same;
-}
-
-static bool plausible_mod(HANDLE f) {
-  IMAGE_DOS_HEADER dos;
-  IMAGE_NT_HEADERS64 nt;
-  return file_read_at(f, 0, &dos, sizeof(dos)) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
-    dos.e_lfanew >= (LONG)sizeof(dos) && dos.e_lfanew <= 0x10000 &&
-    file_read_at(f, dos.e_lfanew, &nt, sizeof(nt)) &&
-    nt.Signature == IMAGE_NT_SIGNATURE && nt.FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
-    (nt.FileHeader.Characteristics & IMAGE_FILE_DLL) &&
-    nt.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
-    nt.OptionalHeader.SizeOfImage > 0xeca368;
 }
 
 static DWORD WINAPI show_warning(LPVOID param) {
@@ -4001,6 +4545,27 @@ static void init_mod(void) {
     OutputDebugStringW(L"BF1BOT: proxy path unavailable; System32 passthrough");
     return;
   }
+  alpha_solo = alpha_host();
+  bool test5 = !alpha_solo && test5_host();
+  if (!alpha_solo && !test5 && !legacy_host()) return;
+  HANDLE f = CreateFileW(g_modpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                         FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  if (f == INVALID_HANDLE_VALUE) return;
+  if (same_file(f) || !file_matches_sha256(f, alpha_solo ? V04_ALPHA_DLL : test5 ? V04_TEST5_DLL : V03_DLL)) {
+    CloseHandle(f);
+    return;
+  }
+  HMODULE m = LoadLibraryW(g_modpath);
+  DWORD err = m ? 0 : GetLastError();
+  CloseHandle(f);
+  if (alpha_solo && alpha_phase==ALPHA_BOOT) {
+    plog("Alpha bootstrap module=%s error=%lu",m ? "loaded" : "failed",err);
+    return;
+  }
+  if (alpha_solo || test5) { start_test5(m); return; }
+  /* The certified upstream still initializes in stock mode. No patch log,
+     readiness probe, worker, scheduler or observer is started. */
+  if (upstream_only()) return;
   plog("=== dinput8 proxy attach revision=%s version=%s commit=%s ===",
        PATCH_STRING(BF1BOT_PATCH_REV), BF1BOT_PRODUCT_VERSION, BF1BOT_GIT_COMMIT);
 
@@ -4011,35 +4576,6 @@ static void init_mod(void) {
     return;
   }
 
-  HANDLE f = CreateFileW(g_modpath, GENERIC_READ,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-  if (f == INVALID_HANDLE_VALUE) {
-    DWORD err = GetLastError();
-    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
-      plog("bf1bot.dll missing beside dinput8.dll; System32 passthrough (win32=%lu)", err);
-      warn_user(L"未找到原版 bf1bot.dll。请先将原版约 7.5 MB 的 dinput8.dll 改名为 bf1bot.dll 后再启动。\n本次已使用系统 DirectInput。");
-    } else {
-      plog("bf1bot.dll cannot be opened; System32 passthrough (win32=%lu)", err);
-      warn_user(L"无法读取游戏目录中的 bf1bot.dll。请检查文件权限或安全软件拦截。\n本次已使用系统 DirectInput。");
-    }
-    return;
-  }
-
-  bool same = same_file(f);
-  bool plausible = !same && plausible_mod(f);
-  CloseHandle(f);
-
-  if (!plausible) {
-    plog("bf1bot.dll rejected before loading: %s; System32 passthrough",
-         same ? "same file as dinput8.dll (self-reference)"
-              : "not a BF1BOT x64 image (possible renamed proxy)");
-    warn_user(L"bf1bot.dll 不是原版模组，可能误放了补丁代理。请用原版约 7.5 MB 的 DLL 替换 bf1bot.dll。\n本次已使用系统 DirectInput。");
-    return;
-  }
-
-  HMODULE m = LoadLibraryW(g_modpath);
-  DWORD err = m ? 0 : GetLastError();
   plog("LoadLibraryW(adjacent bf1bot.dll) -> %p win32=%lu", (void *)m, err);
   if (!m || m == g_self) {
     plog("offline mod unavailable; System32 passthrough");
@@ -4054,6 +4590,7 @@ static void init_mod(void) {
     return;
   }
 
+  g_certified_mod = m;
   spot_game = (Addr)GetModuleHandleW(NULL);
   do_patch_work(m);
 }

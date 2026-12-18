@@ -3,12 +3,15 @@
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 
 
-UPSTREAM_COMPATIBILITY = "BF1BOT_3779779 Pre-Alpha v0.3"
+UPSTREAM_COMPATIBILITY = ("BF1BOT_3779779 Pre-Alpha v0.3 (proxy), "
+                          "BF1BOT_5161504 Pre-Alpha v0.4 test4/test5 (native), test5 (optional offline AI), "
+                          "BF1BOT_5161504 Alpha v0.4 (native)")
 # The original unnumbered configuration files use this layout.
 CONFIG_SCHEMA_VERSION = 1
 NUMBER = r"(?:0|[1-9][0-9]*)"
@@ -40,6 +43,14 @@ def parse_version(text):
     if any(i.isdecimal() and len(i) > 1 and i.startswith("0") for i in identifiers):
         raise ValueError(f"Invalid leading zero in SemVer prerelease: {text!r}")
     return Version(int(major), int(minor), int(patch), identifiers, tuple(metadata.split(".")) if metadata else ())
+
+
+def user_data_root(root):
+    """Released packages stay portable. Runtime state belongs to the Windows account."""
+    root = Path(root)
+    if (root / "gui/runtime/python.exe").is_file() or (root / "files/bf1bot_patches.txt").is_file():
+        return Path(os.environ["LOCALAPPDATA"]) / "BF1BOT-AI-Patch"
+    return root
 
 
 def read_version(root):

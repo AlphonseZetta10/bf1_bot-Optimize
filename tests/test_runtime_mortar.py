@@ -26,6 +26,23 @@ def counts(rows):
 
 
 class MortarLogTests(unittest.TestCase):
+    def test_capture_separates_l30_aircraft_and_support_kinds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "runtime_17.log"
+            path.write_text("".join(lines(
+                (0, "combat_capture status=armed"), (1, "combat_observation category=fx event=server_created"),
+                (2, "combat_observation category=hit event=hud_hp subject=soldier indicator_appended=1"),
+                (3, "aircraft_native_discharge kind=bomb before=2 after=1"),
+                (4, "support_result kind=heal observed_recipient_change=1 reason=observed_revival"),
+                (5, "combat_observation category=bomb"),  # truncated tail
+            )), encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out:
+                runtime.main(path)
+        self.assertIn("受击 1，爆点 1，L30 重弹 0", out.getvalue())
+        self.assertIn("加入指示 1", out.getvalue())
+        self.assertIn("飞机投弹扣弹 1 次", out.getvalue())
+        self.assertIn("救起 0，治疗 1，补弹 0", out.getvalue())
+
     def test_current_seat_target_explosive_flag_and_observed_health(self):
         rows = lines(
             (0, ROUND), (1000, SEAT), (1100, SHOT), (1101, ASSETS), (1120, ROUND), (3335, HIT),

@@ -1,6 +1,61 @@
 /* RIP-local veneers copied into the proxy's RX page. All sites enter with aligned RSP. */
 .intel_syntax noprefix
 .text
+/* An opt-in site calls this bridge before replaying its exact native instruction.
+   Its literal table follows the relay return address: bridge, callback, stack adjustment. */
+.global combat_observe_frame
+combat_observe_frame:
+    pushfq
+    push rax
+    mov rax,rsp
+    and rsp,-64
+    sub rsp,[rip+combat_frame_bytes]
+    .set co_i,1
+    .irp reg,rcx,rdx,r8,r9,r10,r11,rsi,rdi,rbp,r12,r13,r14,r15,rbx
+        mov [rsp+0x40+co_i*8],\reg
+        .set co_i,co_i+1
+    .endr
+    mov [rsp+0x28],rax
+    mov rdx,[rax+16]
+    lea r10,[rax+24]
+    add r10,[rdx+18]
+    mov [rsp+0xb8],r10
+    mov rcx,[rax]
+    mov [rsp+0x40],rcx
+    fxsave64 [rsp+0xc0]
+    mov eax,[rip+combat_xmask]
+    test eax,eax
+    jz .Lco_saved
+    xor edx,edx
+    pxor xmm0,xmm0
+    .irp off,0,16,32,48
+        movaps [rsp+0x2c0+\off],xmm0
+    .endr
+    xsave64 [rsp+0xc0]
+.Lco_saved:
+    cld
+    mov rdx,[rsp+0x28]
+    mov rdx,[rdx+16]
+    mov rdx,[rdx+10]
+    lea rcx,[rsp+0x40]
+    call combat_dispatch_frame
+    mov eax,[rip+combat_xmask]
+    test eax,eax
+    jz .Lco_restore
+    xor edx,edx
+    xrstor64 [rsp+0xc0]
+.Lco_restore:
+    fxrstor64 [rsp+0xc0]
+    .set co_i,1
+    .irp reg,rcx,rdx,r8,r9,r10,r11,rsi,rdi,rbp,r12,r13,r14,r15,rbx
+        mov \reg,[rsp+0x40+co_i*8]
+        .set co_i,co_i+1
+    .endr
+    mov rsp,[rsp+0x28]
+    pop rax
+    popfq
+    ret
+
 .macro begin name
 .global r2_\name, r2_\name\()_end, r2_\name\()_slots
 r2_\name:
@@ -28,14 +83,18 @@ r2_\name\()_end:
     movaps [rsp+0x60],xmm4
     movaps [rsp+0x70],xmm5
 .endm
-.macro restore
+.macro restore keepflags=0
     movaps xmm0,[rsp+0x20]
     movaps xmm1,[rsp+0x30]
     movaps xmm2,[rsp+0x40]
     movaps xmm3,[rsp+0x50]
     movaps xmm4,[rsp+0x60]
     movaps xmm5,[rsp+0x70]
-    add rsp,0x88
+    .if \keepflags
+        lea rsp,[rsp+0x88]
+    .else
+        add rsp,0x88
+    .endif
     pop r11
     pop r10
     pop r9
@@ -199,6 +258,97 @@ begin mortar_scatter
     movsd [rbp-0x70],xmm9
     jmp [rip+r2_mortar_scatter_slots+8]
 slots mortar_scatter,2
+
+begin grenade_decision
+    save
+    mov ecx,r15d
+    mov rdx,rbp
+    call [rip+r2_grenade_decision_slots]
+    cmp eax,1
+    restore 1
+    je 1f
+    ja 2f
+    movzx ecx,byte ptr [rbp+0x108]
+    jmp [rip+r2_grenade_decision_slots+8]
+1:  jmp [rip+r2_grenade_decision_slots+16]
+2:  jmp [rip+r2_grenade_decision_slots+24]
+slots grenade_decision,4
+
+begin wrench_kind
+    test rax,rax
+    jnz 1f
+    lea rcx,[rsp+0xe0]
+    call [rip+r2_wrench_kind_slots]
+    test al,al
+    jz 2f
+    mov edi,4
+    jmp [rip+r2_wrench_kind_slots+16]
+1:  jmp [rip+r2_wrench_kind_slots+8]
+2:  jmp [rip+r2_wrench_kind_slots+24]
+slots wrench_kind,4
+
+/* Only a designated mechanic bypasses the stock Support slot-5 mortar preselection. */
+begin wrench_loadout
+    save
+    call [rip+r2_wrench_loadout_slots]
+    test al,al
+    restore 1
+    jnz 1f
+    mov rax,[rip+r2_wrench_loadout_slots+8]
+    mov eax,[rax]
+    jmp [rip+r2_wrench_loadout_slots+16]
+1:  jmp [rip+r2_wrench_loadout_slots+24]
+slots wrench_loadout,4
+
+/* Native ray: only a non-null match of the requested target has a hull contact. */
+begin wrench_surface
+    jz 1f
+    lea rcx,[rbp-0x40]
+    mov rdx,r15
+    call [rip+r2_wrench_surface_slots]
+    jmp [rip+r2_wrench_surface_slots+8]
+1:  jmp [rip+r2_wrench_surface_slots+16]
+slots wrench_surface,3
+
+begin wrench_pick
+    jb 2f
+    cmp ebx,4
+    jne 1f
+    save
+    mov ecx,esi
+    mov rdx,r13
+    call [rip+r2_wrench_pick_slots]
+    mov [rsp+0xb8],rax
+    restore
+    test rax,rax
+    jz 2f
+    movups xmm1,[rbp-0x60]
+    movups [rbp+8],xmm1
+    movsd xmm7,[rax]
+    movsd xmm8,[rax+12]
+    mov r9d,[rax+8]
+    mov r10d,[rax+20]
+    xor r8d,r8d
+    xor r11d,r11d
+    mov [rsp+0x50],r8
+    xorps xmm9,xmm9
+    jmp [rip+r2_wrench_pick_slots+24]
+1:  jmp [rip+r2_wrench_pick_slots+8]
+2:  jmp [rip+r2_wrench_pick_slots+16]
+slots wrench_pick,4
+
+begin wrench_tick
+    cmp dword ptr [r14+0x18],4
+    jne 1f
+    save
+    mov ecx,esi
+    mov rdx,r14
+    mov r8,r13
+    call [rip+r2_wrench_tick_slots]
+    restore
+1:  cmp qword ptr [r14+8],0
+    jmp [rip+r2_wrench_tick_slots+8]
+slots wrench_tick,2
 
 begin fixed_weight
     push rax
@@ -583,6 +733,312 @@ slots crate_filter,3
    the sidearm; the remaining slots carry grenades, gadgets and melee. A veto
    branches to the same next-candidate path as a stock veto. The C side decides
    per slot, so the stock branch layout is preserved when no rule applies. */
+/* Test 5 offline bot builder. Data stays in the current build frame.
+   The native forced-kit path reaches the map selector without visiting here. */
+/* Only the Test 5 deployment selector reaches these four branches. */
+.macro t5_point name,row,key
+begin \name
+    save
+    mov rcx,\row
+    .ifc \key,horse
+      xor edx,edx
+    .else
+      mov rdx,\key
+    .endif
+    call [rip+r2_\name\()_slots]
+    test al,al
+    restore 1
+    jz 1f
+    .ifc \name,t5_marine
+      mov r15d,[rsp+0x30]
+    .else
+      mov r15,[rsp+0x48]
+    .endif
+    jmp [rip+r2_\name\()_slots+8]
+1:  jmp [rip+r2_\name\()_slots+16]
+slots \name,3
+.endm
+t5_point t5_horse,rbx,horse
+t5_point t5_tank,r14,rdi
+t5_point t5_plane,rdi,rsi
+t5_point t5_marine,r14,rbp
+
+begin t5_correction
+    mov r8d,[rdi+0x20]
+    mov rcx,r15
+    call [rip+r2_t5_correction_slots]
+    jmp [rip+r2_t5_correction_slots+8]
+slots t5_correction,2
+
+begin t5_interest
+    save
+    mov rcx,rbp
+    mov edx,eax
+    mov r8d,[rsp+0xc0+0x5c]
+    mov r9d,[rsp+0xc0+0x58]
+    call [rip+r2_t5_interest_slots]
+    test al,al
+    restore 1
+    jz 1f
+    jmp [rip+r2_t5_interest_slots+8]
+1:  jmp [rip+r2_t5_interest_slots+16]
+slots t5_interest,3
+
+/* MSK's soldier handler saves the resolved attacker and victim before
+   reusing the registers. R13 may already point at its private hit copy. */
+begin t5_damage
+    save
+    mov rcx,r13
+    lea rdx,[rbp+0x270]
+    mov r8,[rbp-0x48]
+    mov r9,[rbp-0x78]
+    call [rip+r2_t5_damage_slots]
+    mov [rsp+0xa0],rax
+    restore
+    mov rax,[rip+r2_t5_damage_slots+8]
+    mov rax,[rax]
+    jmp [rip+r2_t5_damage_slots+16]
+slots t5_damage,3
+
+/* MSK's soldier HP pair is XMM8/XMM7, or -1 for an unverified entity. */
+begin t5_hp
+    save
+    lea rcx,[rbp+0x270]
+    movaps xmm1,xmm8
+    movaps xmm2,xmm7
+    call [rip+r2_t5_hp_slots]
+    restore
+    mov r12d,1
+    jmp [rip+r2_t5_hp_slots+8]
+slots t5_hp,2
+
+/* The visible candidate has passed native checks. A full cavalry target
+   returns MSK's normal unsuccessful result so it can test other candidates. */
+begin t5_engage
+    save
+    mov rcx,r14
+    mov rdx,[rsi+0x28]
+    mov edx,[rdx]
+    call [rip+r2_t5_engage_slots]
+    test al,al
+    restore 1
+    jz 1f
+    xor eax,eax
+    mov [rbp-0x49],rax
+    jmp [rip+r2_t5_engage_slots+8]
+1:  jmp [rip+r2_t5_engage_slots+16]
+slots t5_engage,3
+
+/* The native infantry decision has written the trigger and smoothed angles. */
+begin t5_fire
+    save
+    mov rcx,r15
+    mov edx,[rsp+0xc0+0x74]
+    lea r8,[rsi+r14]
+    movaps xmm3,xmm12
+    call [rip+r2_t5_fire_slots]
+    restore
+    cmp byte ptr [rsi+r14+0x70b],0
+    jmp [rip+r2_t5_fire_slots+8]
+slots t5_fire,2
+
+begin t5_permission
+    call [rip+r2_t5_permission_slots]
+    test al,al
+    jmp [rip+r2_t5_permission_slots+8]
+slots t5_permission,2
+
+/* MSK has just matched the selected infantry point with the bound point.
+   A deferred build uses the same epilogue as MSK's own no-point path. */
+begin t5_infantry
+    mov r9,rax
+    mov r8d,[rbp+0x38]
+    mov rdx,r15
+    call [rip+r2_t5_infantry_slots]
+    bt rax,32
+    jc 1f
+    mov r14d,eax
+    jmp [rip+r2_t5_infantry_slots+8]
+1:  jmp [rip+r2_t5_infantry_slots+16]
+slots t5_infantry,3
+
+/* Keep MSK's three build arguments and pass its original builder in R9. */
+begin t5_build_kit
+    mov r9,[rip+r2_t5_build_kit_slots+8]
+    call [rip+r2_t5_build_kit_slots]
+    jmp [rip+r2_t5_build_kit_slots+16]
+slots t5_build_kit,3
+
+begin t5_bl9
+    mov rcx,rsi
+    mov edx,[rbp-0x7c]
+    lea r8,[rbp+0x48]
+    movss xmm3,[rbp-0x3c]
+    call [rip+r2_t5_bl9_slots]
+    mov byte ptr [rbp-0x6b],1
+    jmp [rip+r2_t5_bl9_slots+8]
+slots t5_bl9,2
+
+/* MSK has filtered out friendlies, dead targets and the minimum
+   distance. Fold the old range and score checks into this single pass. */
+begin t5_air
+    test sil,sil
+    jz 1f
+    test r15b,r15b
+    jz 1f
+    cmp byte ptr [rdi+0x49],0
+    jne 1f
+    save
+    mov rcx,[rbx+0x50]
+    mov rdx,r14
+    mov r8,[rbx]
+    mov r8d,[r8]
+    movaps xmm3,xmm6
+    call [rip+r2_t5_air_slots]
+    test al,al
+    restore 1
+    jz 1f
+    subss xmm6,[rip+.Lt5_bonus]
+    jmp [rip+r2_t5_air_slots+8]
+1:  comiss xmm6,xmm1
+    ja 2f
+    jmp [rip+r2_t5_air_slots+8]
+2:  jmp [rip+r2_t5_air_slots+16]
+.Lt5_bonus: .float 500
+slots t5_air,3
+
+/* Only the friendly-neighbour part of deployment cost is changed.
+   Keep EFLAGS from the candidate-presence test and the other score terms. */
+begin t5_ops
+    pushfq
+    push rax
+    mov rax,[rip+r2_t5_ops_slots]
+    cmp byte ptr [rax],0
+    je 1f
+    cvtsi2ss xmm1,esi
+    addss xmm1,xmm1
+    minss xmm1,[rip+.Lt5_cap]
+    jmp 2f
+1:  mov rax,[rip+r2_t5_ops_slots+16]
+    minss xmm1,[rax]
+2:  pop rax
+    popfq
+    jmp [rip+r2_t5_ops_slots+8]
+.Lt5_cap: .float 40
+slots t5_ops,3
+
+begin t5_aim
+    save
+    mov rcx,rax
+    lea rdx,[rsi+r14]
+    mov r8d,[rsp+0xc0+0x74]
+    lea r9,[rsp+0xc0]
+    call [rip+r2_t5_aim_slots]
+    restore
+    mov rdx,[rsi+r14+0x4e0]
+    jmp [rip+r2_t5_aim_slots+8]
+slots t5_aim,2
+
+begin t5_cloud
+    mov byte ptr [rsi+rdi*8+0x38],1
+    save
+    lea rcx,[rsi+rdi*8]
+    mov edx,[rbp-0x28]
+    call [rip+r2_t5_cloud_slots]
+    restore
+    jmp [rip+r2_t5_cloud_slots+8]
+slots t5_cloud,2
+
+begin t5_aa
+    test dil,dil
+    jz 1f
+    cmp dword ptr [rbp-0x78],1
+    jne 1f
+    cmp byte ptr [rbp-0x80],0
+    je 1f
+    push rcx
+    mov eax,[rbp-0x7c]
+    imul eax,eax,7
+    mov rcx,[rip+r2_t5_aa_slots+8]
+    add eax,[rcx]
+    and eax,31
+    mov rcx,[rip+r2_t5_aa_slots]
+    cmp eax,[rcx]
+    pop rcx
+    jae 1f
+    xor dil,dil
+1:  mov rax,[rip+r2_t5_aa_slots+16]
+    mov rax,[rax]
+    jmp [rip+r2_t5_aa_slots+24]
+slots t5_aa,4
+
+begin t5_spread
+    save
+    mov ecx,[rsp+0xc0+0x1b0]
+    mov edx,[rdi+0x64]
+    call [rip+r2_t5_spread_slots]
+    movd xmm0,eax
+    addss xmm9,xmm0
+    shr rax,32
+    movd xmm0,eax
+    addss xmm10,xmm0
+    restore
+    subss xmm10,[r14+0x30]
+    subss xmm9,[r14+0x28]
+    jmp [rip+r2_t5_spread_slots+8]
+slots t5_spread,2
+
+begin test5_team
+    mov rdx,r12
+    call [rip+r2_test5_team_slots]
+    jmp [rip+r2_test5_team_slots+8]
+slots test5_team,2
+
+begin test5_kit
+    save
+    mov rcx,r13
+    mov edx,[rsp+0xc0+0x40]
+    mov r8,rsi
+    mov r9d,[rsp+0xc0+0x54]
+    call [rip+r2_test5_kit_slots]
+    mov ebx,eax
+    mov r12d,eax
+    and ebx,0xff
+    shr r12d,8
+    mov [rsp+0xc0+0x54],ebx
+    restore
+    jmp [rip+r2_test5_kit_slots+8]
+slots test5_kit,2
+
+/* Both the specialist and general selectors consume this same candidate list. */
+begin test5_pool
+    save
+    mov rcx,r13
+    mov edx,[rsp+0xc0+0x54]
+    mov r8d,r15d
+    lea r9,[rsp+0xc0+0x40]
+    call [rip+r2_test5_pool_slots]
+    mov edi,[rsp+0xc0+0x4c]
+    mov rsi,[rsp+0xc0+0x70]
+    restore
+    test r15d,r15d
+    jnz 1f
+    jmp [rip+r2_test5_pool_slots+8]
+1:  jmp [rip+r2_test5_pool_slots+16]
+slots test5_pool,3
+
+begin test5_result
+    save
+    mov rcx,rdi
+    mov edx,[rsp+0xc0+0x40]
+    mov r8,r14
+    mov r9,r15
+    call [rip+r2_test5_result_slots]
+    mov r12b,al
+    restore
+    jmp [rip+r2_test5_result_slots+8]
+slots test5_result,2
+
 begin weapon_filter
     save
     lea rcx,[rbp+0x540]                 /* asset path */
@@ -685,6 +1141,21 @@ begin p1_call
     call [rip+r2_p1_call_slots]
     jmp [rip+r2_p1_call_slots+8]
 slots p1_call,2
+
+/* The native census row is complete. All nine floating arguments and the
+   model string are already in the caller's outgoing stack arguments. */
+begin census_log
+    lea rcx,[rbp-0x40]
+    call [rip+r2_census_log_slots]
+    test al,al
+    jz 1f
+    mov rcx,[rip+r2_census_log_slots+8]
+    mov rdx,rsi
+    mov r8d,[rbp-0x2c]
+    mov r9d,[rbp-0x30]
+    call [rip+r2_census_log_slots+16]
+1:  jmp [rip+r2_census_log_slots+24]
+slots census_log,4
 
 /* The statistics handler saves R14 and reserves 0x20 bytes. At its original
    message-ID read the caller's return address is at rsp+0x28. */
@@ -836,3 +1307,127 @@ begin p1_dispatch
     mov byte ptr [rsp+0x20],bl
     jmp [rip+r2_p1_dispatch_slots+16]
 slots p1_dispatch,3
+
+/* No owned front: keep the real ranking distance but not the front's 120 m
+   ceiling. Enemy proximity, finite distance and bounds were already checked. */
+begin conquest_squad_range
+    cmp qword ptr [rbp-0x60],0
+    je 1f
+    comiss xmm0,xmm12
+    jb 2f
+1:  jmp [rip+r2_conquest_squad_range_slots+8]
+2:  jmp [rip+r2_conquest_squad_range_slots+16]
+slots conquest_squad_range,3
+
+/* BF1 Math VM opcode InputI. Its native frame already reserves Win64 home
+   space; RBX/RDI/RSI hold the instruction, register file and evaluator. */
+begin conquest_score
+    cmp dword ptr [rbx+8],0x686d1281
+    jne 1f
+    mov rcx,[rsi+8]
+    call [rip+r2_conquest_score_slots]
+    mov rdx,rbx
+    test eax,eax
+    jz 1f
+    movsxd rcx,dword ptr [rbx+4]
+    mov r8,rdi
+    jmp [rip+r2_conquest_score_slots+16]
+1:  jmp [rip+r2_conquest_score_slots+8]
+slots conquest_score,3
+
+begin door_state
+    cmp [rdi+0x88],r13d
+    je 1f
+    save
+    mov rcx,rdi
+    call [rip+r2_door_state_slots]
+    restore
+1:  mov [rdi+0x88],r13d
+    jmp [rip+r2_door_state_slots+8]
+slots door_state,2
+
+begin door_probe
+    movss [rbp+0x38],xmm3
+    save
+    mov rcx,rdi
+    lea rdx,[rbp+0x40]
+    lea r8,[rbp+0x30]
+    xor r9d,r9d
+    call [rip+r2_door_probe_slots]
+    restore
+    jmp [rip+r2_door_probe_slots+8]
+slots door_probe,2
+
+begin door_castle_probe
+    movss [rbp-0x50],xmm1
+    save
+    mov rcx,rsi
+    lea rdx,[rbp-0x68]
+    lea r8,[rbp-0x58]
+    mov r9d,1
+    call [rip+r2_door_castle_probe_slots]
+    restore
+    jmp [rip+r2_door_castle_probe_slots+8]
+slots door_castle_probe,2
+
+begin door_retry
+    mov rdx,rdi
+    mov r8d,r14d
+    mov r9,r13
+    call [rip+r2_door_retry_slots]
+    jmp [rip+r2_door_retry_slots+8]
+slots door_retry,2
+
+begin door_floor
+    mov rdx,rdi
+    lea r8,[rbp-0x38]
+    mov r9d,r12d
+    call [rip+r2_door_floor_slots]
+    jmp [rip+r2_door_floor_slots+8]
+slots door_floor,2
+
+begin door_turn
+    save
+    mov rcx,rdi
+    mov rdx,r14
+    mov r8,r13
+    mov r9,r12
+    call [rip+r2_door_turn_slots]
+    test al,al
+    jz 1f
+    restore
+    xor r15d,r15d
+    lea rax,[r14+0x30]
+    jmp [rip+r2_door_turn_slots+8]
+1:  restore
+    jmp [rip+r2_door_turn_slots+16]
+slots door_turn,3
+
+begin door_mate
+    movsd [rbp-0x60],xmm0
+    save
+    mov rcx,rdi
+    mov rdx,r13
+    mov r8,rbx
+    mov r9d,[rbp-0x7c]
+    call [rip+r2_door_mate_slots]
+    restore
+    jmp [rip+r2_door_mate_slots+8]
+slots door_mate,2
+
+begin door_vault
+    test al,al
+    jz 2f
+    save
+    mov ecx,r13d
+    lea rdx,[rbp-0x40]
+    mov r8,r15
+    call [rip+r2_door_vault_slots]
+    test al,al
+    jz 1f
+    restore
+    jmp [rip+r2_door_vault_slots+8]
+1:  restore
+    jmp [rip+r2_door_vault_slots+24] /* ally moved: don't blacklist the navigation edge */
+2:  jmp [rip+r2_door_vault_slots+16]
+slots door_vault,4

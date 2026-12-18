@@ -1,5 +1,6 @@
 """内置和自定义 Frosty 启动选项测试。"""
 import json
+import os
 import shutil
 import sys
 import unittest
@@ -63,6 +64,49 @@ def main():
 
 
 class LaunchOptionsTests(unittest.TestCase):
+    def test_six_class_order_versions_and_real_data_link(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder)
+            (game / "Data").mkdir()
+            name = "Example-Six-Class"
+            profile = game / "ModData" / name
+            patch = profile / "Patch"
+            patch.mkdir(parents=True)
+            (patch / "layout.toc").write_bytes(b"layout")
+            (patch / "initfs_win32").write_bytes(b"init")
+            versions = ("0.5.21-6class", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5")
+            names = [engine.SIX_CLASS_DEPLOY, "Example_Op6_Unified_EliteCompat", "Example_Op6_Verdun_Stage1",
+                     "Example_StartScreen", "Example_Op6_Elite_Bridge", "Example_HeavyBomber_VisualLOD"]
+            mods = [dict(name=engine.ELITE_AI_MOD if not i else "display", version=versions[i],
+                         file_name=f"folder/{mod}.fbmod") for i, mod in enumerate(names)]
+            manifest = patch / "mods.json"
+            manifest.write_text(json.dumps(mods))
+            key = "custom:" + name
+            self.assertFalse(engine.launch_profile_status(game, key)["ready"])
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(game / "Data"), str(profile / "Data"))
+            else:
+                (profile / "Data").symlink_to(game / "Data", target_is_directory=True)
+            status = engine.launch_profile_status(game, key)
+            self.assertTrue(status["ready"] and status["external_six_class"] and status["ai_elite_ready"])
+            self.assertFalse(status["player_elite_ready"] or status["elite_both_ready"])
+            self.assertEqual([m["name"] for m in status["mod_details"]], names)
+            self.assertEqual([m["version"] for m in status["mod_details"]], list(versions))
+            self.assertEqual(engine.launch_args(game, profile=key), f'-dataPath "ModData/{name}"')
+            for hidden in (".rollback_321", ".tmp", "tmp-02", "backup_1"):
+                write_profile(game, hidden, [engine.ELITE_AI_MOD])
+                (game / "ModData" / hidden / "Patch/mods.json").write_text(
+                    json.dumps([{"name": engine.ELITE_AI_MOD, "version": "1.2.0"}]))
+            self.assertEqual(engine._find_elite_profile(game, [engine.ELITE_AI_MOD]), profile)
+            self.assertEqual(engine.discover_custom_profiles(game), [(key, name)])
+            for invalid in (mods[:-1], mods[::-1], mods[:5] + [mods[0]], [mods[0] | {"version": ""}] + mods[1:]):
+                manifest.write_text(json.dumps(invalid))
+                self.assertFalse(engine.launch_profile_status(game, key)["ready"])
+                self.assertEqual(engine.discover_custom_profiles(game), [])
+            manifest.write_text(json.dumps(mods))
+            (patch / "initfs_win32").unlink()
+            self.assertFalse(engine.launch_profile_status(game, key)["ready"])
     def test_frontline_and_original_resources(self):
         main()
 
@@ -93,6 +137,9 @@ class LaunchOptionsTests(unittest.TestCase):
             for name in ("zebra", "真实 战场", "Default", "alpha Pack", ".hidden/Nested", engine.FRONTLINE_PROFILE.lower(),
                          engine.ELITE_AI_PROFILE.upper(), engine.ELITE_AI_FRONTLINE_PROFILE):
                 (root / name).mkdir(parents=True)
+            self.assertEqual(engine.discover_custom_profiles(tmp), [])
+            for name in ("alpha Pack", "Default", "zebra", "真实 战场", ".rollback_recent", "Temp-234"):
+                write_profile(Path(tmp), name, ["Example"])
             self.assertEqual(engine.discover_custom_profiles(tmp), [
                 ("custom:" + name, name) for name in ("alpha Pack", "Default", "zebra", "真实 战场")
             ])

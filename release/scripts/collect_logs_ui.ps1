@@ -55,6 +55,7 @@ function Set-LogBusy($State, [bool]$Busy) {
 }
 
 function New-LogCollectorWindow([string]$Root) {
+    $defaultOutput = Join-Path $env:LOCALAPPDATA 'BF1BOT-AI-Patch\exports'
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     [Windows.Forms.Application]::EnableVisualStyles()
     $form = [Windows.Forms.Form]::new()
@@ -109,7 +110,7 @@ function New-LogCollectorWindow([string]$Root) {
         $box.Name = if ($row -eq 1) { 'GameDirectory' } else { 'OutputDirectory' }
         $box.Dock = 'Fill'
         $box.TabIndex = $row * 2 - 1
-        if ($row -eq 2) { $box.Text = $Root }
+        if ($row -eq 2) { $box.Text = $defaultOutput }
         $browse = [Windows.Forms.Button]::new()
         $browse.AutoSize = $true
         $browse.Text = '浏览…'
@@ -178,7 +179,7 @@ function New-LogCollectorWindow([string]$Root) {
     $timer = [Windows.Forms.Timer]::new()
     $timer.Interval = 100
     $state = [PSCustomObject]@{ Root = $Root; Python = (Join-Path $Root 'gui\runtime\python.exe')
-        Script = (Join-Path $Root 'scripts\collect_logs.py'); Mode = $modes; Game = $paths[0]; Output = $paths[1]
+        Script = (Join-Path $Root 'scripts\collect_logs.py'); Mode = $modes; Game = $paths[0]; Output = $paths[1]; DefaultOutput = $defaultOutput
         Status = $status; Result = $result; Progress = $progress; Timer = $timer; Detector = $null; Worker = $null
         Inputs = @($modes, $paths[0], $paths[1], $browsers[0], $browsers[1], $start, $close); ExitCode = 0 }
     $form.Tag = $state
@@ -221,7 +222,7 @@ function New-LogCollectorWindow([string]$Root) {
             $game = $state.Game.Text.Trim().Trim('"')
             if ($game) { $options += @('--game-dir', $game) }
             $output = $state.Output.Text.Trim().Trim('"')
-            if ($output -and ![string]::Equals([IO.Path]::GetFullPath($output).TrimEnd('\'), $state.Root.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+            if ($output -and ![string]::Equals([IO.Path]::GetFullPath($output).TrimEnd('\'), $state.DefaultOutput, [StringComparison]::OrdinalIgnoreCase)) {
                 $options += @('--output-dir', $output)
             }
             $state.Worker = Start-LogProcess $state $options

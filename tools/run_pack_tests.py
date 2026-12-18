@@ -10,7 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 from pack_release import (CONQUEST_PLUGIN, ELITE_PLUGIN, ELITE_PREPARE, EQUIPMENT_CATALOG, EXTENSION_FILES,
                           GAME_LAUNCHER, GUI_RUNTIME_VERSION, LOCAL_UPDATE, MAX_PAYLOAD_SIZE, MOD_TITLES, ONLINE_UPDATE, PROXY,
@@ -50,7 +50,8 @@ def check_log_collector(package, game, scratch):
     (reports / "startup_91234.log").write_text("bootstrap.child_pid=91235\n", encoding="utf-8")
     (reports / "runtime_91235.log").write_text("session loaded map\n", encoding="utf-8")
     (game / "bf1bot_patch.log").write_text("patch summary: ok=116\n", encoding="utf-8")
-    (game / "config.txt").write_text("private config fixture", encoding="utf-8")
+    if not (game / "config.txt").exists():
+        (game / "config.txt").write_text("private config fixture", encoding="utf-8")
     temp = scratch / "isolated temp"
     temp.mkdir()
     (temp / "BF1BOT-91235-patch.log").write_text("fallback patch report\n", encoding="utf-8")
@@ -67,15 +68,18 @@ def check_log_collector(package, game, scratch):
         assert any(name.startswith("operation-install-") for name in names), names
         assert json.loads(archive.read("index.json"))["mode"] == "full"
     run([os.environ["COMSPEC"], "/d", "/c", "一键打包日志.bat", "--compact"], package, 0, ".zip", temp=temp)
-    sibling, = (package / GAME_LAUNCHER).parent.glob("BF1BOT-logs-*.zip")
-    with ZipFile(sibling) as archive:
+    assert not list(package.glob("BF1BOT-logs-*.zip"))
+    exported, = (Path(os.environ["LOCALAPPDATA"]) / "BF1BOT-AI-Patch/exports").glob("BF1BOT-logs-*.zip")
+    with ZipFile(exported) as archive:
         assert json.loads(archive.read("index.json"))["mode"] == "compact"
-    print("PASS 一键打包日志使用内置运行时和安装目录，收录启动与安装记录，默认 ZIP 与启动入口同目录")
+    print("PASS 一键打包日志使用本机安装目录，默认 ZIP 与可转发的程序目录分开")
 
 
-def check_portable_gui(package, manifest, game_dir, extensions):
+def check_portable_gui(package, manifest, game_dir, extensions, *, test5=False, alpha=False):
     system32 = Path(os.environ["SystemRoot"]) / "System32"
     env = os.environ | {"PATH": str(system32), "BF1BOT_LOG_DIR": str(package.parent / "gui-logs")}
+    if alpha:
+        env.pop("BF1BOT_LOG_DIR")
     log = package.parent / "gui-start.txt"
     with log.open("wb") as output, subprocess.Popen(
         [os.environ["COMSPEC"], "/d", "/c", "launch_gui.bat --port 0 --no-browser"],
@@ -108,8 +112,49 @@ def check_portable_gui(package, manifest, game_dir, extensions):
                         state = json.load(response)
                         assert state["config_dir"] == "files" and state["config_source"] == "game", state
                         assert Path(state["game_dir"]) == game_dir and state["load_error"] is None, state
-                        selected = {key for key, value in state["config"]["weapon_extensions"].items() if value}
-                        assert selected == {ext["id"] for ext in extensions if ext["default"]}, selected
+                        if alpha:
+                            assert state["compatibility"]["upstream"] == "v0.4-alpha"
+                            assert state["config"]["mod_config"]["bots"] == 0
+                            cfg = state["solo_config"]
+                            mod = cfg["mod_config"]
+                            assert mod["bots"] == 63 and mod["EliteBots"] is True
+                            assert mod["SupportRadius"] is None and mod["AimErrorPercent"] is None
+                            for key in ("test5_ai", "test5_diy", "test5_rules", "test5_loadout", "test5_priority",
+                                        "TeamSupport", "SupportRadius", "EliteBots", "SeatPriority", "TeamPriority",
+                                        "banned_weapons", "banned_gadgets", "CavalryFocusLimit", "SimulationCores",
+                                        "player_damage_taken_percent", "player_damage_dealt_percent", "AimErrorBoost"):
+                                cap = state["capabilities"][key]
+                                assert cap["available"] and cap["solo_only"], key
+                            with urlopen(url + "api/launch-options", timeout=5) as handle:
+                                opts = json.load(handle)
+                                assert opts["profile_key"] == "none" and opts["profile"]["ready"]
+                                assert not opts["profile"]["data_path"] and not opts["custom_profiles"]
+                            with urlopen(url + "api/presets", timeout=5) as handle:
+                                assert all(item["builtin"] for item in json.load(handle)["presets"])
+                            edits = dict(TeamSupport=True, SupportRadius=22.5, HealBelow=86, ElitePerTeam=2,
+                                         AimErrorPercent=155, TeamPriority=True, SeatPriority=True,
+                                         banned_weapons="BrowningM1917", CavalryFocusLimit=2,
+                                         player_damage_dealt_percent=130, player_damage_taken_percent=80)
+                            mod.update(edits)
+                            def submit(route, **data):
+                                request = Request(url + "api/" + route, data=json.dumps(data).encode(),
+                                                  headers={"Content-Type": "application/json"})
+                                with urlopen(request, timeout=10) as handle:
+                                    return json.load(handle)
+                            submit("presets", name="private-test", description="local only", config=cfg)
+                            submit("game-dir/deploy", game_dir=str(game_dir), config=cfg, alpha_solo=True)
+                            with urlopen(url + "api/state", timeout=5) as handle:
+                                saved = json.load(handle)["solo_config"]["mod_config"]
+                                assert all(saved[k] == v for k, v in edits.items()), edits
+                        elif test5:
+                            compat = state["compatibility"]
+                            assert compat["state"] == "ready" and compat["upstream"] == "v0.4-test5", compat
+                            assert compat["host"] == "bf1_no_drm.exe"
+                            for feature in ("deploy_and_launch", "test5_ai", "test5_loadout", "test5_priority", "test5_rules"):
+                                assert state["capabilities"][feature]["available"], feature
+                        else:
+                            selected = {key for key, value in state["config"]["weapon_extensions"].items() if value}
+                            assert selected == {ext["id"] for ext in extensions if ext["default"]}, selected
                     with urlopen(url + "api/app-logs?event=server_start", timeout=5) as response:
                         events = json.load(response)["events"]
                     assert any(row.get("python_version") == GUI_RUNTIME_VERSION for row in events), events
@@ -124,21 +169,162 @@ def check_portable_gui(package, manifest, game_dir, extensions):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
 
+def check_alpha(package, manifest, extensions, upstream, previous=None):
+    """Install from an unedited MSK Alpha directory without a game client or Frosty."""
+    game = package.parent / "仅 Alpha (原始配置)"
+    game.mkdir()
+    for name in ("bf1_no_drm.exe", "2042LSX.dll", "dinput8.dll", "config.txt", "navigation.bf1pack"):
+        shutil.copyfile(upstream / name, game / name)
+    original = (game / "config.txt").read_bytes()
+    entry = (game / "dinput8.dll").read_bytes()
+    solo = game / "BF1BOT_Alpha_Solo"
+    local = Path(os.environ["LOCALAPPDATA"]) / "BF1BOT-AI-Patch"
+    def install():
+        bat(package, INSTALL, 0, "Alpha 单人优化已部署", "-GameDir", str(game))
+        assert (game / "config.txt").read_bytes() == original and (game / "dinput8.dll").read_bytes() == entry
+        assert (solo / "bf1bot.dll").read_bytes() == entry
+        assert (solo / "dinput8.dll").read_bytes() == (package / PROXY).read_bytes()
+        assert not (game / "ModData").exists() and not (solo / "ModData").exists()
+        assert not (package / "gui/.gui_state.json").exists()
+        assert json.loads((local / "gui/.gui_state.json").read_bytes())["launch_profile"] == "none"
+    install()
+    check_portable_gui(package, manifest, game, extensions, alpha=True)
+    cfg = (solo / "config.txt").read_bytes()
+    assert b"EliteBots=1" in cfg and b"SupportRadius=22.5" in cfg
+    assert list((local / "gui/presets/user").glob("*.json"))
+    assert not (package / "gui/presets/user").exists() and not (package / "bf1bot_logs").exists()
+    # A v0.3 flag used to leak into the single-player copy and disable the entire mod.
+    legacy = b"[rules]\r\nupstream_only=1\r\n[example]\r\nother=7\r\n"
+    for target in (game, solo):
+        (target / "bf1bot_tweaks.ini").write_bytes(legacy)
+    if previous is not None:
+        shutil.copyfile(previous, solo / "dinput8.dll")
+    install()
+    if previous is not None:
+        assert (solo / "dinput8.dll.alpha-v079-dev.bak").read_bytes() == previous.read_bytes()
+        print("PASS 从 v0.7.9 开发包升级到正式版并保留旧版入口")
+    assert (solo / "config.txt").read_bytes() == cfg
+    assert (game / "bf1bot_tweaks.ini").read_bytes() == legacy
+    assert (solo / "bf1bot_tweaks.ini").read_bytes() == legacy.replace(b"only=1", b"only=0")
+    assert any(p.read_bytes() == legacy for p in (solo / ".bf1bot_gui_backups").glob("*/bf1bot_tweaks.ini"))
+    check_log_collector(package, game, package.parent)
+    # Old caches and a stray source tree in a forwarded folder must not become another user's data.
+    (package / "patches").mkdir()
+    shutil.copytree(local / "gui/presets/user", package / "gui/presets/user")
+    stale = package / "gui/.gui_state.json"
+    stale.write_text(json.dumps({"game_dir":str(game), "launch_profile":"custom:foreign-layout"}), "utf-8")
+    other = package.parent / "另一位玩家"
+    other.mkdir()
+    for name in ("bf1_no_drm.exe", "2042LSX.dll", "dinput8.dll", "navigation.bf1pack"):
+        os.link(game / name, other / name)
+    (other / "config.txt").write_bytes(original)
+    os.environ["LOCALAPPDATA"] = str(package.parent / "另一账户" / "AppData/Local")
+    bat(package, INSTALL, 0, "Alpha 单人优化已部署", "-GameDir", str(other))
+    check_portable_gui(package, manifest, other, extensions, alpha=True)
+    assert json.loads(stale.read_bytes())["launch_profile"] == "custom:foreign-layout"
+    assert (solo / "config.txt").read_bytes() == cfg
+    print("PASS Alpha 原包无 Frosty，单人优化、精英兵、医疗与补弹、用户隔离、重复安装与联机原件保留")
+
+
+def check_test5(package, manifest, extensions, upstream, old_dll, old_proxy):
+    """Exercise the unmodified package against private copies of verified MSK files."""
+    game = package.parent / "测试5 升级 (独立目录)"
+    game.mkdir()
+    for name in ("bf1_no_drm.exe", "2042LSX.dll", "dinput8.dll", "config.txt", "navigation.bf1pack"):
+        shutil.copyfile(upstream / name, game / name)
+    original = (game / "dinput8.dll").read_bytes()
+    config = (game / "config.txt").read_bytes()
+    proxy = (package / PROXY).read_bytes()
+    neighbor = game / "bf1bot.dll"
+    entry = game / "dinput8.dll"
+
+    def install():
+        bat(package, INSTALL, 0, "安装成功", "-GameDir", str(game))
+        assert entry.read_bytes() == proxy and neighbor.read_bytes() == original
+        assert (game / "config.txt").read_bytes() == config
+
+    def restore():
+        bat(package, UNINSTALL, 0, "已恢复 v0.4-test5", "-GameDir", str(game))
+        assert entry.read_bytes() == original and not neighbor.exists()
+
+    install()
+    install()
+    restore()
+    print("PASS 测试5 原包安装、重复安装、还原")
+    if old_dll:
+        old = old_dll.read_bytes()
+        neighbor.write_bytes(old)
+        marker = game / "bf1bot_patch_version.txt"
+        marker.write_bytes(b"version=0.5.21\nversion_scheme=semver\npatches=116\n")
+        tweaks = game / "bf1bot_tweaks.ini"
+        custom = b"[rules]\nupstream_only=0\nshotgun_reaction_ms=310\n"
+        tweaks.write_bytes(custom)
+        (game / "BF1OFFLINE.exe").touch()
+        install()
+        install()
+        backup, = game.glob("bf1bot_test5_backup_*/bf1bot.dll")
+        assert backup.read_bytes() == old and tweaks.read_bytes() == custom
+        print("PASS 测试5 覆盖 v0.3 后迁移、备份和配置保留")
+    else:
+        install()
+    check_portable_gui(package, manifest, game, extensions, test5=True)
+    restore()
+    if old_dll:
+        assert backup.read_bytes() == old
+    if old_proxy:
+        # A user may skip duplicates while extracting MSK, keeping both 0.5.21 and 0.3.
+        legacy_proxy = old_proxy.read_bytes()
+        (game / "BF1OFFLINE.exe").unlink()
+        entry.write_bytes(legacy_proxy)
+        neighbor.write_bytes(old)
+        (game / "dinput8 (1).dll").write_bytes(original)
+        install()
+        snapshot, = [f for f in game.glob("bf1bot_test5_backup_*/bf1bot.dll") if f != backup]
+        assert snapshot.read_bytes() == old
+        assert snapshot.with_name("dinput8.dll").read_bytes() == legacy_proxy
+        assert tweaks.read_bytes() == custom
+        restore()
+        neighbor.write_bytes(original)
+        entry.write_bytes(legacy_proxy)
+        install()
+        restore()
+        print("PASS V0.5.21 双旧文件、保留重复副本和已安装测试5 原件的迁移")
+    entry.write_bytes(b"unknown input library")
+    neighbor.write_bytes(original)
+    bat(package, INSTALL, 1, "无法确认 dinput8.dll", "-GameDir", str(game))
+    assert entry.read_bytes() == b"unknown input library" and neighbor.read_bytes() == original
+    entry.write_bytes(original)
+    neighbor.write_bytes(b"unrecognized neighbor")
+    bat(package, INSTALL, 1, "无法确认 bf1bot.dll", "-GameDir", str(game))
+    assert neighbor.read_bytes() == b"unrecognized neighbor" and entry.read_bytes() == original
+    print("PASS 测试5 随包控制台、宿主选择、升级后还原和未知文件保护")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("zip_path", type=Path)
     parser.add_argument("--upstream-dll", type=Path, help="可选的已知原版模组 DLL，仅在临时游戏目录测试备份恢复")
+    parser.add_argument("--test5-dir", type=Path, help="使用 MSK v0.4 测试5 原包验收，可配合 --upstream-dll 验证 v0.3 覆盖升级")
+    parser.add_argument("--alpha-dir", type=Path, help="用已解压的原版 MSK Alpha 验证单人安装，只在临时副本运行，不启动游戏")
+    parser.add_argument("--alpha-dev-proxy", type=Path, help="配合 --alpha-dir 验证 v0.7.9 开发包升级和备份")
+    parser.add_argument("--legacy-proxy", type=Path, help="用真实优化补丁 v0.5.21 入口验收测试5 残留修复")
     args = parser.parse_args()
+    if args.alpha_dev_proxy and not args.alpha_dir:
+        parser.error("--alpha-dev-proxy requires --alpha-dir")
+    if args.legacy_proxy and not (args.upstream_dll and args.test5_dir):
+        parser.error("--legacy-proxy requires --test5-dir and --upstream-dll")
     zip_path = args.zip_path.resolve()
     manifest = verify_archive(zip_path)
     names = set(manifest["files"]) | {"manifest.json"}
     package = zip_path.stem
     with ZipFile(zip_path) as z, TemporaryDirectory(prefix="bf1bot-pack-") as workspace:
         root = Path(workspace)
+        os.environ["LOCALAPPDATA"] = str(root / "测试账户" / "AppData/Local")
+        local_state = Path(os.environ["LOCALAPPDATA"]) / "BF1BOT-AI-Patch/gui/.gui_state.json"
         archive_entries = set(z.namelist())
         runtime_entries = {name for name in archive_entries if name.startswith(f"{package}/gui/runtime/")}
         elite_mod_entries = {f"{package}/Frosty/Mods/{name}" for name in MOD_TITLES}
-        mod_entries = elite_mod_entries | {f"{package}/{VERDUN_MOD}"}
+        mod_entries = elite_mod_entries | {f"{package}/{VERDUN_MOD}", f"{package}/Frosty/EliteProfile.zip"}
         for member in z.infolist():
             if member.filename in runtime_entries:
                 continue
@@ -187,9 +373,9 @@ def main():
             (path / "BF1OFFLINE.exe").touch()
             return path
 
-        def install(path, code=0, message="安装成功"):
+        def install(path, code=0, message="安装成功", *options):
             run([str(PS), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                 str(unpacked / "scripts/install.ps1"), "-NonInteractive", "-GameDir", str(path)],
+                 str(unpacked / "scripts/install.ps1"), "-NonInteractive", "-GameDir", str(path), *options],
                 unpacked, code, message)
 
         def check_installed(path, overrides=None, *, upstream=ORIGINAL):
@@ -217,13 +403,26 @@ def main():
             backup, = path.glob("bf1bot_patch_backup_*")
             assert {f.name: f.read_bytes() for f in backup.iterdir()} == old
 
+        if args.alpha_dir is not None:
+            check_alpha(unpacked, manifest, extensions, args.alpha_dir, args.alpha_dev_proxy)
+            return
+        if args.test5_dir is not None:
+            check_test5(unpacked, manifest, extensions, args.test5_dir, args.upstream_dll, args.legacy_proxy)
+            return
+
         fresh = game("clean")
         (fresh / "dinput8.dll").write_bytes(ORIGINAL)
+        if "Frosty/EliteProfile.zip" in names:
+            install(fresh, 1, "缺少一键精英兵方案所需的 Frosty 运行组件", "-Elite")
+            assert {f.name for f in fresh.iterdir()} == {"BF1OFFLINE.exe", "dinput8.dll"}
+            assert (fresh / "dinput8.dll").read_bytes() == ORIGINAL
+            print("PASS 只有 MSK 时，精英安装在修改游戏前停止")
         install(fresh)
         check_installed(fresh)
         first_backup, = fresh.glob("bf1bot_patch_backup_*")
         assert (first_backup / "dinput8.dll").read_bytes() == ORIGINAL
-        state = json.loads((unpacked / "gui/.gui_state.json").read_text("utf-8-sig"))
+        assert not (unpacked / "gui/.gui_state.json").exists()
+        state = json.loads(local_state.read_text("utf-8-sig"))
         assert Path(state["game_dir"]) == fresh and state["config_source"] == "game"
         if "一键打包日志.bat" in names:
             check_log_collector(unpacked, fresh, root)
@@ -234,7 +433,15 @@ def main():
         (fresh / "bf1bot_tweaks.ini").write_bytes(src["bf1bot_tweaks.ini"])
         print("PASS 1/8 首次全新安装")
 
-        check_upgrade(game("upgrade"))
+        upgraded = game("upgrade")
+        check_upgrade(upgraded)
+        profile = upgraded / "ModData" / "Example-Local-Profile"
+        profile.mkdir(parents=True)
+        (profile / "profile.marker").write_bytes(b"keep")
+        install(upgraded, 0, "安装成功", "-ConquestTargetScore", "1753")
+        settings = (upgraded / "bf1bot_tweaks.ini").read_text(encoding="utf-8-sig")
+        assert "[conquest]\ntarget_score=1753" in settings and "enable_passenger_approach=0" in settings
+        assert (profile / "profile.marker").read_bytes() == b"keep"
         print("PASS 2/8 升级备份并保留自定义补丁表与两份 INI")
 
         wrong = game("proxy-in-bf1bot")
@@ -335,8 +542,15 @@ def main():
 
         z.extractall(fresh)
         (fresh / "bf1bot_patch.log").touch()
+        import _winapi
+        custom = fresh / "ModData" / "中文自选"
+        custom.mkdir(parents=True)
+        (custom / "keep.txt").write_bytes(b"keep")
+        alias = fresh / (".bf1bot-profile-" + "a" * 32)
+        _winapi.CreateJunction(str(custom), str(alias))
         bat(fresh / package, UNINSTALL, 0, "还原成功", "-GameDir", "..")
         assert (fresh / "dinput8.dll").read_bytes() == ORIGINAL
+        assert not os.path.lexists(alias) and (custom / "keep.txt").read_bytes() == b"keep"
         assert not any((fresh / n).exists() for n in ("bf1bot.dll", *FILES[1:], "bf1bot_patch.log", "bf1bot_patch_version.txt"))
         print("PASS 5/8 一键卸载还原")
 
@@ -388,7 +602,8 @@ def main():
                 check_installed(updated)
                 staged, = [path for path in previous_package.parent.iterdir()
                            if path.is_dir() and path.name.startswith(package + "-")]
-                state_file = staged / "gui/.gui_state.json"
+                assert not (staged / "gui/.gui_state.json").exists()
+                state_file = local_state
                 state = json.loads(state_file.read_bytes().decode("utf-8-sig"))
                 assert Path(state["game_dir"]) == updated and state["config_source"] == "game", state
                 assert not any(scratch.rglob("gui/.gui_state.json")), "新包不应再解压到临时目录"

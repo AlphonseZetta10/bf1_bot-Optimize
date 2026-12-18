@@ -1,3 +1,4 @@
+from collections import ChainMap
 import hashlib
 import json
 import os
@@ -24,7 +25,7 @@ class DiagnosticContextTests(unittest.TestCase):
         events = mock.patch.object(context, "_events", return_value={"status": "unavailable", "events": []})
         events.start()
         self.addCleanup(events.stop)
-        env = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.root)})
+        env = mock.patch.object(os, "environ", ChainMap({"LOCALAPPDATA": str(self.root)}, os.environ))
         env.start()
         self.addCleanup(env.stop)
 
@@ -45,15 +46,19 @@ class DiagnosticContextTests(unittest.TestCase):
             "project": "BF1BOT AI Patch", "version": version, "development": False, "dirty": False,
             "git_commit": "1" * 40, "build_time_utc": "2026-12-04T10:12:19Z",
             "config_schema": 1, "patch_baseline": "v3.5", "patch_count": 1, "default_patch_count": 2,
-            "upstream_compatibility": "BF1BOT_3779779 Pre-Alpha v0.3",
+            "upstream_compatibility": context.UPSTREAM_COMPATIBILITY,
             "files": {"files/dinput8.dll": sha, "files/bf1bot_patches.txt": "0" * 64}}))
         self.write(self.game, "dinput8.dll", b"previous proxy")
+        self.write(self.game, "version.json", '{"build":"5142699","extra":"secret"}')
+        self.write(self.game, "BF1BOT_Alpha_Solo/dinput8.dll", proxy)
+        self.write(self.game, "BF1BOT_Alpha_Solo/bf1bot.dll", b"previous proxy")
         self.write(self.game, "bf1bot_patches.txt", "0x1 | aa | bb | why\n0x2 | aa | cc | why\n")
         self.write(self.game, "bf1bot_patch_version.txt", "version=0.4.1\nversion_scheme=semver\npatches=3\n"
                    "installed=2026-12-04 16:38:22\nignored=user-secret\n")
         self.write(self.game, "bf1bot_tweaks.ini", ("[elite_kits]\nenabled=1\nclasses=anon,secret\n"
                    "[rules]\nbanned_weapons=a,b\nsmoke_sight=private-value\n").encode("utf-16"))
-        self.write(self.package, "gui/.gui_state.json", '{"game_dir":"secret-path","launch_profile":"custom:private-name",'
+        self.write(self.package, "gui/.gui_state.json", '{"launch_profile":"frontline"}')
+        self.write(self.root / "BF1BOT-AI-Patch", "gui/.gui_state.json", '{"game_dir":"secret-path","launch_profile":"custom:private-name",'
                    '"package_saved":true,"config_source":"game"}')
         result = context.collect_context(self.game, self.package)
         package, game = result["package"], result["game"]
@@ -66,6 +71,9 @@ class DiagnosticContextTests(unittest.TestCase):
         self.assertEqual(package["patch_table"]["rows"], 1)
         self.assertEqual(package["gui_state"]["launch_profile"], "custom")
         self.assertFalse(game["installed_proxy_matches_package"])
+        self.assertEqual(game["base_build"], "5142699")
+        self.assertTrue(game["solo_proxy_matches_package"])
+        self.assertTrue(game["solo_upstream_matches_root"])
         self.assertEqual(game["installation_marker"]["version"], "0.4.1")
         self.assertFalse(game["marker_rows_match_table"])
         self.assertEqual(game["patch_table"]["rows"], 2)
@@ -78,7 +86,7 @@ class DiagnosticContextTests(unittest.TestCase):
 
     def test_private_configuration_game_assets_and_dumps_are_never_opened(self):
         sensitive = [self.write(self.game, n, "CanarySecret") for n in
-                     ("config.txt", "MapList.txt", "BF1OFFLINE.exe", "bf1.exe", "navigation.bf1pack", "reports/PrivateDump.dmp")]
+                     ("config.txt", "MapList.txt", "BF1OFFLINE.exe", "bf1.exe", "bf1_no_drm.exe", "BF1BOT_Alpha_Solo/bf1_no_drm.exe", "navigation.bf1pack", "reports/PrivateDump.dmp")]
         self.write(self.game, "ModData/PrivateAccount/Patch/mods.json", "CanarySecret")
         self.write(self.game, "ModData/BF1Bot-Frontline/Patch/layout.toc", "layout")
         self.write(self.package, "manifest.json", '{"files":{"PrivateAccount":"CanarySecret"},"git_commit":"CanarySecret"}')
@@ -158,10 +166,11 @@ class DiagnosticContextTests(unittest.TestCase):
                "AppPath": "C:\\PrivatePath"}) +
                event("Windows Error Reporting", 1001, {"EventName": "APPCRASH", "P1": "BF1.exe",
                      "P4": "PrivateUser.dll", "P7": "0XC000001D", "P8": "PrivateToken"}) +
+               event("Application Error", 1000, {"AppName": "bf1_no_drm.exe", "ModuleName": "bf1_no_drm.exe"}) +
                event("Application Error", 1000, {"AppName": "unrelated.exe", "ModuleName": "ntdll.dll"}) +
                event("Windows Error Reporting", 1001, {"EventName": "OTHER", "P1": "BF1OFFLINE.exe"}) + "</Events>")
         rows = context._event_rows(xml.encode("utf-16"))
-        self.assertEqual([r["exception_code"] for r in rows], ["0xc0000005", "0xc000001d"])
-        self.assertEqual([r["fault_module"] for r in rows], ["kernelbase.dll", "other_or_unknown"])
-        self.assertEqual([r["process"] for r in rows], ["bf1offline.exe", "bf1.exe"])
+        self.assertEqual([r["exception_code"] for r in rows], ["0xc0000005", "0xc000001d", None])
+        self.assertEqual([r["fault_module"] for r in rows], ["kernelbase.dll", "other_or_unknown", "bf1_no_drm.exe"])
+        self.assertEqual([r["process"] for r in rows], ["bf1offline.exe", "bf1.exe", "bf1_no_drm.exe"])
         self.assertNotIn("Private", json.dumps(rows))

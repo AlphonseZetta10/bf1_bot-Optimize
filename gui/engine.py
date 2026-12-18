@@ -23,17 +23,21 @@ import uuid
 import zipfile
 
 from gui import logging_sys as diagnostics
+from gui.compatibility import (ALPHA, ALPHA_SOLO_BACKUPS, PREVIOUS_PROXIES, HOSTS, LSX_FILE, NATIVE_VERSIONS, NAV_FILE, TEST4, TEST5, V03, V04,
+                               active_upstream, host_family, required_host, identify_host, identify_upstream,
+                               navigation_error, resolve_compatibility as _resolve_pair)
 from gui.elite_resources import (LEGACY_AI_MINIMUM, LEGACY_PLAYER_MINIMUM, POSTSPAWN_FIRST_RELEASE,
                                  RELEASE_CATEGORY, elite_resource_version, has_legacy_postspawn_graph)
 from gui.frosty_layout import patch_head
-from gui.release_version import CONFIG_SCHEMA_VERSION, UPSTREAM_COMPATIBILITY, build_info, parse_version
+from gui.release_version import CONFIG_SCHEMA_VERSION, UPSTREAM_COMPATIBILITY, build_info, parse_version, read_version, user_data_root
 from tools import verify_runtime_log as runtime
 
 GUI = Path(__file__).resolve().parent
 REPO = GUI.parent
 BUILD_INFO = build_info(REPO)
 RELEASE_VERSION = BUILD_INFO["tag"]
-PACKAGED = not (REPO / "patches").is_dir() and (REPO / "files" / "bf1bot_patches.txt").is_file()
+USER_DATA = user_data_root(REPO)
+PACKAGED = USER_DATA != REPO
 PATCHES = REPO / ("files" if PACKAGED else "patches")
 PRESETS = GUI / "presets"
 PROXY = REPO / ("files" if PACKAGED else "proxy")
@@ -48,11 +52,12 @@ DEPLOY_FILES = (TWEAK_FILE, PATCH_FILE, SPOT_FILE, MOD_FILE, MAP_FILE, PROXY_FIL
 # 208 MB game executable and the credential-bearing config.txt stay out of it.
 VANILLA_DIR = "bf1bot_vanilla_backup"
 VANILLA_FILES = (PROXY_FILE, "bf1bot.dll", PATCH_FILE, SPOT_FILE, TWEAK_FILE, MAP_FILE)
-# Marker files a BF1BOT_3779779 offline mod archive must provide.
-OFFLINE_MOD_REQUIRED = ("BF1OFFLINE.exe", "2042LSX.dll", "dinput8.dll")
+# Discover the host family first. Test 4 and 5 share a host and have different DLLs.
+OFFLINE_MOD_REQUIRED = {V03: (HOSTS[V03], LSX_FILE, PROXY_FILE),
+                        V04: (HOSTS[V04], PROXY_FILE, MOD_FILE, NAV_FILE)}
 OFFLINE_MOD_MIN_BYTES = 1_000_000
 OFFLINE_MOD_MAX_BYTES = 4 * 1024 ** 3
-GAME_FILES = ("BF1OFFLINE.exe", PROXY_FILE, "bf1bot.dll", PATCH_FILE, SPOT_FILE, MOD_FILE, MAP_FILE,
+GAME_FILES = (*HOSTS.values(), LSX_FILE, PROXY_FILE, "bf1bot.dll", NAV_FILE, PATCH_FILE, SPOT_FILE, MOD_FILE, MAP_FILE,
               TWEAK_FILE, LOG_FILE, "reports")
 BUILTINS = ("v34_default", "vanilla_conservative", "no_mortar_infantry", "intense_battlefield",
             "training_range", "stock_gameplay")
@@ -64,16 +69,19 @@ BYTE_LIST = re.compile(r"(?:[0-9a-f]{2}|\?\?)(?:[ \t,]+(?:[0-9a-f]{2}|\?\?))*", 
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MODE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 GAME_MODES = ("Conquest0", "Breakthrough0", "Rush0", "Domination0", "TeamDeathMatch0", "Frontlines0", "AirAssault0")
+MODE_TITLES = {"Conquest0": "征服", "Breakthrough0": "行动模式", "Rush0": "突袭", "Domination0": "抢攻",
+               "TeamDeathMatch0": "团队死斗", "Frontlines0": "前线", "AirAssault0": "空中突袭"}
 # Only these gameplay keys may cross the config.txt / browser boundary.
 BOT_COUNT_KEY = "Count"
 BOT_SWITCHES = (
     "Combat", "Grenades", "Mortars", "BayonetCharge", "Support", "ArmorResponse",
     "DefenderCounterattack", "Vehicles", "VehicleDeploy", "VehicleDrive", "Aircraft",
-    "AircraftCombat", "Cavalry", "Behemoths", "WaterTransport", "Squad", "AutoBoard",
+    "AircraftCombat", "Cavalry", "Behemoths", "WaterTransport", "AutoBoard",
     "Navigate", "Traverse", "SwimAssault", "MajorRoutes",
 )
-# MapList.txt is the only place the offline server accepts a game mode from.
-MAP_LINE = re.compile(r"([^;\r\n]*);([^;\r\n]*);(.*)")
+MAP_LINE = re.compile(r"\ufeff?[ \t]*([^;\s]+)(?:[ \t]*(;)[ \t]*|[ \t]+)"
+                      r"(?P<mode>[A-Za-z][A-Za-z0-9_]{0,63})(?(2)[ \t]*;[ \t]*|[ \t]+)"
+                      r"[0-9]+[ \t]*(?:(?:[;#]|//).*)?")
 MODULE_LABELS = {
     "dense_contact": "进点投掷节奏", "driver_retry": "弃车重试冷却",
     "grenades": "手雷投掷", "support": "医疗与弹药支援", "vehicle_crew": "载具席位补充",
@@ -115,12 +123,15 @@ def boolean(default, description):
 PARAMETERS = {
     "dense_contact": {}, "driver_retry": {},
     "grenades": {
+        "ai_targets": boolean(True, "向已接敌的敌军群或争夺据点内的敌兵投弹。爆点附近有队友时取消。"),
+        "tactical_smoke": boolean(True, "已携带烟雾弹的 AI 会为争夺据点、救援倒地队友或受击后的转移封烟。"),
         "max_distance_m": field("enum", 40, "入口和投掷前的距离上限（米）", choices=(36, 38, 40, 50)),
         "contact_mode": field("enum", "fast", "fast 为 0.8 / 0.4 秒，stock 为 5.0 / 2.25 秒", choices=("fast", "stock")),
         "min_targets": integer(1, 1, 4, "目标数门槛，保留原生特殊分支修正"),
         "cooldown_ticks": integer(20, 10, 120, "准备、重置和取消的基础冷却（tick）"),
     },
     "support": {
+        "repair_bots_per_team": integer(2, 0, 6, "每队配发扳手的支援兵人数；0 关闭。每车最多两人，优先维修本地玩家乘坐的友车。"),
         "heal_health_threshold": decimal(95.0, 50.0, 99.0, "低于此血量时允许医疗支援"),
         "search_radius_m": decimal(15.0, 6.0, 30.0, "队友支援搜索半径（米），原版 9 米"),
         "max_vertical_diff_m": decimal(4.0, 1.5, 10.0, "支援目标高度差上限（米）"),
@@ -138,7 +149,7 @@ PARAMETERS = {
     },
     "mortar_nerf": {
         "team_limit": integer(1, 0, 8, "每队迫击炮上限。0 禁止人机通过此部署路径部署迫击炮，原版上限为 8。"),
-        "aim_accuracy_pct": integer(65, 0, 100, "100 使用原有瞄准精度。数值越低，每发炮弹的瞄准偏差越大。0 为最大偏差。"),
+        "aim_accuracy_pct": integer(65, 0, 100, "100 保留原版瞄准。默认 65 将瞄点偏移 9–25 米；0 为 22–64 米。实际落点仍由弹道和障碍物决定。"),
         "disable_auto_refill": boolean(True, "禁止自动补弹，打空后请求离座"),
         "dismount_cooldown_ticks": integer(1350, 120, 3600, "离座冷却基础值（tick）"),
         "failed_deploy_cooldown_ticks": integer(1350, 150, 3600, "部署失败后的冷却（tick）"),
@@ -182,6 +193,8 @@ PARAMETERS = {
     },
 }
 WEAPON_INI_PARAMETERS = (("mortar", "mortar_nerf", "aim_accuracy_pct"),
+                         ("grenades", "grenades", "ai_targets"), ("grenades", "grenades", "tactical_smoke"),
+                         ("support", "support", "repair_bots_per_team"),
                          ("fixed_weapons", "fixed_weapons", "use_frequency_pct"))
 
 RULE_PARAMETERS = {
@@ -194,7 +207,7 @@ RULE_PARAMETERS = {
        for key in ("assault", "medic", "support", "scout")},
     "prefer_antitank_gadgets": boolean(False, "突击兵优先选合法的反坦克装备，没有时保留原生选择。"),
     "prefer_smoke_grenade": integer(0, 0, 100, "每次步兵配装优先选择烟雾手雷的概率（%）。"),
-    "player_damage_dealt_percent": integer(100, 25, 300, "本地玩家造成的士兵伤害，相对于全局倍率。"),
+    "player_damage_dealt_percent": integer(100, 25, 300, "本地玩家对其他士兵造成的伤害。自伤只用玩家承伤倍率。"),
     "player_damage_taken_percent": integer(100, 25, 300, "本地玩家承受的士兵伤害。50% 可承受约两倍伤害，不改最大生命值。"),
     "ai_damage_percent": integer(100, 25, 300, "人机对人机的伤害，相对于全局倍率。"),
     "shotgun_reaction_ms": integer(0, 0, 800, "8 米内，手持霰弹枪的人机刚发现你时，至少等这段时间才开第一枪。0 恢复原版。"),
@@ -210,7 +223,9 @@ RULE_PARAMETERS = {
 }
 MAX_BANNED_WEAPONS = 256
 MAX_BANNED_GADGETS = 64
-ELITE_CLASSES = {"Sentry": "哨兵", "Flamethrower": "喷火兵", "AntiTank": "坦克猎手", "Raider": "战壕奇兵", "Runner": "Runner"}
+ELITE_CLASSES = {"Sentry": "哨兵", "Flamethrower": "喷火兵", "AntiTank": "坦克猎手", "Raider": "战壕奇兵",
+                 "Runner": "Runner", "SentrySMG": "冲锋枪哨兵"}
+ELITE_MASKS = {name: 1 << index for index, name in enumerate(ELITE_CLASSES)}
 ELITE_PARAMETERS = {
     "enabled": boolean(False, "启用配套 .fbmod 后，服务器在 AI 出生时发放所选精英兵的装备。"),
     "player_enabled": boolean(False, "在部署地图底部的职业栏选择精英兵，例如「战壕奇兵」，并使用该职业的整套装备。"),
@@ -218,6 +233,7 @@ ELITE_PARAMETERS = {
     "respawn_cooldown_s": integer(120, 0, 2**32 - 1, "原持有人重新配装或离开名单后，名额冷却的秒数。0 表示不冷却。"),
     "classes": field("elite_classes", "Sentry,Flamethrower", "仅从勾选的职业中选择。全不选时不部署。") | {"choices": ELITE_CLASSES},
 }
+CONQUEST_PARAMETERS = {"target_score": integer(0, 0, 100000, "0 使用地图胜分；自定义基础胜分仍乘服务器倍率。")}
 TWEAK_OPERATIONS_PARAMETERS = {
     "defender_reinforcements": boolean(True, "行动模式：在保留驻守的前提下，增援受压的友方据点。"),
 }
@@ -227,6 +243,7 @@ RESPAWN_PARAMETERS = {
     "apply_to_bots": boolean(True, "关闭后保留填写的秒数，玩家与人机均沿用模式原有的基础等待。人机额外等待可单独设置。") | {"label": "允许同时修改人机重生时间"},
     "bot_extra_seconds": integer(0, 0, 86400, "已阵亡的人机获准部署后，再等待这些秒数。0 表示立即交还原生部署流程。此项可单独启用。") | {"label": "仅人机额外等待（秒）"},
 }
+COMBAT_DIAGNOSTICS = {"observe_combat": boolean(False, "仅在本次战斗采样时开启，修改后重启游戏。")}
 VEHICLE_CLAIM_GROUPS = {
     "地面载具与战马": (
         ("heavy_tank", "重型坦克（A7V）", 50), ("landship", "陆行舰（Mark V）", 50),
@@ -283,13 +300,102 @@ OPERATIONS_PARAMETERS = {
 }
 OPERATIONS_SECTION = "operations"
 OPERATIONS_HEADER = "Operations"
+TEST5_AI_FIELDS = {
+    "GrenadeTiming": boolean(None, "独立调整接触时间与投掷间隔，至少需要一个目标。"),
+    "TeamSupport": boolean(None, "普通支援搜索半径 18 米，保留原生请求处理和目标优先级。"),
+    "MortarLimits": boolean(None, "每队最多一门，弹尽后离座，保留新版爆炸效果。"),
+    "FixedMG": boolean(None, "固定机枪与野战炮共用名额，仍需通过原生入座检查。"),
+    "VaultTiming": boolean(None, "调整翻越高度、重试和成功间隔，沿用新版路线与探测逻辑。"),
+}
+# The proxy and console use the same bounds, precision and effective defaults.
+def _test5_tuning():
+    fields = {"ExitEmpty": boolean(None, "关闭后沿用 MSK 的自动补弹行为。") | dict(initial=True, group="MortarLimits")}
+    for line in Path(__file__).with_name("test5_tuning.inc").read_text(encoding="ascii").splitlines():
+        group, key, base, low, high, step = line.removeprefix("TUNE(").removesuffix(")").split(", ")
+        numeric = int if step == "1" else float
+        spec = (integer if numeric is int else decimal)(None, numeric(low), numeric(high), "")
+        fields[key] = spec | dict(initial=numeric(base), group=group, step=numeric(step))
+    return fields
+
+
+TEST5_TUNING = _test5_tuning()
+TEST5_LOADOUT = {
+    "EliteBots": boolean(None, "只调整人机，使用当前地图内置的精英职业。") | dict(initial=False),
+    "ElitePerTeam": integer(None, 1, 8, "每队同时分配的精英兵名额。") | dict(initial=1, step=1),
+    "EliteCooldown": integer(None, 0, 900, "已确认出场的精英兵离场后，名额再次可用前的等待时间。未出场不扣冷却。") | dict(initial=120, step=1),
+    "EliteMask": integer(None, 0, 63, "可选的精英职业。") | dict(initial=63),
+    **{key: RULE_PARAMETERS[key] | dict(initial="") for key in ("banned_weapons", "banned_gadgets")},
+}
+CAVALRY_FIELDS = {
+    "CavalryFocusLimit": integer(None, 0, 8, "每名骑兵最多同时吸引多少名步兵人机。0 不限制。") | dict(initial=3),
+    "HorseAimPercent": integer(None, 0, 100, "每轮射击向马身压低瞄点的概率。0 不压低，100 每轮都压低。") | dict(initial=65),
+    "CavalryLagMs": integer(None, 0, 350, "横向移动时人机跟枪落后的时间。数值越高越难跟上，0 关闭。") | dict(initial=160),
+}
+TEST5_PRIORITY = {
+    **CAVALRY_FIELDS,
+    "AimErrorBoost": boolean(None, "仅 Alpha 单人。误差高于 100% 时，在步兵开火指令上加入独立偏移。关闭后只用基础误差。") | dict(initial=False),
+    "SimulationCores": boolean(None, "仅 Alpha 单人。按实际负载让繁忙的模拟线程优先使用性能核或较大缓存的核心，其他线程沿用系统调度。") | dict(initial=False),
+    "EngineProcessors": integer(None, 0, 24, "仅 Alpha 单人。0 沿用引擎自动检测，4 至 24 按 4 递增。重启生效。") | dict(initial=0, step=4),
+    "PreferFastCores": boolean(None, "仅为游戏进程使用 Windows CPU Sets 软优选。") | dict(initial=False),
+    "DriverDelay": integer(None, 0, 5000, "玩家换到空座后，同车乘客接替驾驶的等待毫秒数。") | dict(initial=1500),
+    "TeamPriority": boolean(None, "未部署时点「更换队伍」或按 F10。满员时与对面人机互换，必要时自动退出原小队。") | dict(initial=True),
+    "SeatPriority": boolean(None, "F1–F8 让同车人机换到你的原座位。") | dict(initial=True),
+    "RandomBotNames": boolean(None, "新建人机使用随机呼号，可读取 bf1bot_names.txt。") | dict(initial=True),
+}
+CLASS_WEIGHTS = tuple(key for key in RULE_PARAMETERS if key.startswith("class_weight_"))
+TEST5_INFANTRY = {
+    key: RULE_PARAMETERS[key] | dict(default=None, initial=RULE_PARAMETERS[key]["default"], live=True)
+    for key in (*CLASS_WEIGHTS, "faction_weapons", "team1_faction", "prefer_antitank_gadgets",
+                "prefer_smoke_grenade", "prefer_ammo_crate")
+}
+TEST5_RULES = TEST5_INFANTRY | {
+    key: PERFORMANCE_PARAMETERS[key] | dict(default=None, initial=0 if key == "boost_priority" else False)
+    for key in ("high_precision_timer", "boost_priority", "disable_power_throttling")
+} | {
+    "shotgun_reaction_ms": RULE_PARAMETERS["shotgun_reaction_ms"] | dict(default=None, initial=0),
+    "smoke_sight": RULE_PARAMETERS["smoke_sight"] | dict(default=None, initial=False,
+        description="按人机投掷记录和玩家投掷方向估算烟区。穿过烟区时，远处暂停开火，近处间歇盲射。"),
+    "OpsCrowding": boolean(None, "仅在行动模式增加拥挤部署点的扣分，保留小队选择、扇区和任务分配。") | dict(initial=False),
+    "aa_acquisition_m": integer(None, 0, 1500, "飞机机组优先考虑由敌方占用的防空炮。0 沿用 MSK，旧设置为 800 米。") | dict(initial=0),
+    "enable_bl9_howitzer": boolean(None, "允许人机使用凡尔登可操作的特殊固定炮位。") | dict(initial=False),
+    "fixed_aa_pause_ticks": AIRCRAFT_PARAMETERS["fixed_aa_pause_ticks"] | dict(default=None, initial=0),
+} | {
+    key: RULE_PARAMETERS[key] | dict(default=None, initial=100)
+    for key in ("soldier_damage_percent", "player_damage_dealt_percent", "player_damage_taken_percent", "ai_damage_percent")
+} | {
+    key: spec | dict(default=None, initial=100) for key, spec in VEHICLE_CLAIM_PARAMETERS.items()
+} | {
+    "aim_accuracy_pct": integer(None, 0, 100, "100 保留 MSK 落点选择，调低后增加随机偏移。") | dict(initial=100),
+    "use_frequency_pct": integer(None, 0, 200, "0 禁用固定设施，100 保留原频率，超过 100 提高使用倾向。") | dict(initial=100),
+    "GlobalDriver": boolean(None, "空驾驶位可由同车地面载具乘客接管。") | dict(initial=False),
+    "FixedYield": boolean(None, "步行贴近同队固定设施，按住 E 请求人机离座。") | dict(initial=False),
+    "SampleMovement": boolean(None, "每 5 秒记录人数、移动、乘车和角色出现与离开。") | dict(initial=False),
+    "bot_extra_seconds": RESPAWN_PARAMETERS["bot_extra_seconds"] | dict(default=None, initial=0,
+        description="仅人机。角色消失后首次获准再次部署时开始等待。首次部署、原地复活不延迟。"),
+    "vehicle_spawn_grace_ms": integer(None, 0, 30000, "同队人机首次选中空闲部署点后留给你的时间，1000 毫秒为 1 秒，0 关闭。") | dict(initial=0),
+    "observe_combat": boolean(None, "每 5 秒统计各类士兵受击事件，含游戏随后可能减免的伤害。") | dict(initial=False),
+    "RespawnEnabled": boolean(None, "使用游戏启动参数，同步影响玩家和人机。") | dict(initial=False),
+    "RespawnSeconds": RESPAWN_PARAMETERS["seconds"] | dict(default=None, initial=15, step=0.1),
+}
+TEST5_RULES = {k: spec | dict(rule=True) for k, spec in TEST5_RULES.items()}
+OFFLINE_FIELDS = TEST5_AI_FIELDS | TEST5_TUNING | TEST5_LOADOUT | TEST5_PRIORITY | TEST5_RULES
 MOD_FIELDS = {
+    "Squad": integer(None, 0, 32, "0 由 MSK 自动分队。1–32 指定人机优先加入的小队编号。") | dict(initial=0),
     "AimErrorPercent": integer(None, 0, 400, "0 稳准 / 100 原版 / 400 描边"),
     "MaxVehicleCrewPerTeam": integer(None, 0, 255, "每队载具乘员上限"),
-    "UnlockAll": boolean(None, "解锁玩家装备"),
+    "UnlockAll": boolean(None, "开启全解或按等级解锁玩家装备。"),
+    "Enable60Hz": boolean(None, "写入 [Network] Enable60Hz。测试5 和 Alpha 默认 30 Hz。"),
 }
-GAME_KEYS = {"bots": {key.casefold() for key in (*BOT_SWITCHES, "Count", "AimErrorPercent", "MaxVehicleCrewPerTeam")},
-             "player": {"unlockall"}, "operations": {key.casefold() for key in OPERATIONS_PARAMETERS}}
+LEGACY_KEYS = {
+    "match": {"mode"},
+    "bots": {key.casefold() for key in (*BOT_SWITCHES, "Count", "Squad", "AimErrorPercent", "MaxVehicleCrewPerTeam")},
+    "player": {"unlockall"}, "operations": {key.casefold() for key in OPERATIONS_PARAMETERS},
+}
+ALL_MOD_FIELDS = MOD_FIELDS | OFFLINE_FIELDS
+GAME_KEYS = LEGACY_KEYS | {"network": {"enable60hz"}, "offlineai": {k.lower() for k in OFFLINE_FIELDS}}
+TEST4_KEYS = {"bots": {"count", "bayonetcharge"}, "match": {"mode"}, "operations": GAME_KEYS["operations"]}
+GAME_KEYS_BY_VERSION = {V03: LEGACY_KEYS, TEST4: TEST4_KEYS, TEST5: GAME_KEYS,
+                        ALPHA: LEGACY_KEYS | {"network": {"enable60hz"}}}
 
 SPOT_PARAMETERS = {
     "enable_auto_spot": boolean(True, "启用主动标记。文件缺少此键时代理默认关闭。"),
@@ -311,6 +417,185 @@ RESERVED_EXTENSIONS = (
     dict(id="special_throwable_rules", title="特殊投掷物细化规则", status="reserved",
          description="需要对闭源模组的投掷物分类及各分支进行逆向验证。"),
 )
+
+
+ALPHA_SOLO = "BF1BOT_Alpha_Solo"
+SOLO_MARKER = ".bf1bot-alpha-solo"
+SOLO_FEATURES = ("test5_ai", "test5_diy", "test5_loadout", "test5_priority", "test5_rules")
+
+
+def _alpha_source():
+    source = _proxy_source()
+    if source["problem"] or b"Alpha solo v2" not in _proxy_dll_path().read_bytes():
+        return None
+    return source["identity"]["sha256"]
+
+
+def _initial_solo_settings(text):
+    """An unconfigured MSK Alpha installation ships with Count=0 and no OfflineAI."""
+    mod = parse_mod_config(text)
+    changes = {}
+    if mod["bots"] in (None, 0) and all(mod[k] is None for k in OFFLINE_FIELDS):
+        changes["bots"] = 63
+    if mod["EliteBots"] is None:
+        changes["EliteBots"] = True
+    return changes
+
+
+def _solo_path(game, *, create=False):
+    folder = game / ALPHA_SOLO
+    marker = folder / SOLO_MARKER
+    if _safe_entry(folder, directory=True):
+        if not _safe_entry(marker) or marker.read_bytes() != b"MSK 5161504 Alpha\n":
+            raise ConfigError(f"{ALPHA_SOLO} 已被占用。请先移走同名目录。")
+    elif create:
+        folder.mkdir()
+        marker.write_bytes(b"MSK 5161504 Alpha\n")
+    return folder
+
+
+def _solo_settings(game):
+    folder = _solo_path(game, create=True)
+    # A legacy v0.3 rules/upstream_only flag would suppress all Alpha optimizations.
+    for name in (MOD_FILE, MAP_FILE, NAME_FILE, "ServerSettings.txt"):
+        source, target = game / name, folder / name
+        if _safe_entry(target):
+            continue
+        if name == MOD_FILE:
+            data = source.read_bytes() if _safe_entry(source) else b""
+            changes = _initial_solo_settings(_game_document(data))
+            _atomic_write(target, _game_document(data, changes, _update_offline_ai))
+        elif _safe_entry(source):
+            _atomic_write(target, source.read_bytes())
+    return folder
+
+
+def _update_offline_ai(text, changes):
+    return update_mod_config(text, changes, upstream=TEST5)
+
+
+def _solo_disabled(folder):
+    tweaks = folder / TWEAK_FILE
+    return _safe_entry(tweaks) and _upstream_only(_read_ini(tweaks))
+
+
+def install_alpha_solo(game_dir):
+    """Prepare and check the same isolated deployment used by the launcher, without starting it."""
+    game = _game_path(game_dir)
+    compat = resolve_compatibility(game)
+    if compat["upstream"] != ALPHA or compat["mode"] != "native":
+        raise ConfigError(compat["reason"] or "需要完整配对的 MSK v0.4 Alpha。")
+    if not compat["capabilities"]["test5_ai"]["available"]:
+        raise ConfigError(compat["solo_problem"])
+    folder = _solo_settings(game)
+    _prepare_solo(game, folder, compat, {"data_path": ""})
+    config = folder / MOD_FILE
+    changes = _initial_solo_settings(_game_document(config.read_bytes()))
+    if changes or _solo_disabled(folder):
+        # Upgrade older, unconfigured solo copies through the normal backup and rollback path.
+        deploy_to_game_dir({"mod_config": changes}, game, {"alpha_solo": True})
+    current = load_game_config(game, compatibility=compat, solo=True)["config"]["mod_config"]
+    if _solo_disabled(folder) or any(current[k] != v for k, v in changes.items()):
+        raise ConfigError("单人配置未能写入，请检查单人目录的写入权限。")
+    return current
+
+
+def _prepare_solo(game, folder, compat, status):
+    # The parent always retains the unmodified Alpha pair, including on launch failure.
+    # Share read-only dependencies. Each mode owns its config, saves and logs.
+    digest = _alpha_source()
+    if not digest or resolve_compatibility(game) != compat:
+        raise ConfigError("单人组件或原版文件已变化，请重新扫描。")
+    for name in ("Core", "Data", "Patch", "ModData", status["data_path"]):
+        if not name or "/" in name or not (game / name).is_dir():
+            continue
+        link = folder / name
+        if not os.path.lexists(link):
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(game / name), str(link))
+            else:
+                link.symlink_to(game / name, target_is_directory=True)
+        if not link.is_dir() or not link.samefile(game / name):
+            raise ConfigError(f"单人目录的 {name} 已指向其他位置。")
+    host = compat["host"]
+    for name in (host, LSX_FILE, NAV_FILE, "amd_ags_x64.dll", "dbdata.dll", "EAWebKit64.dll",
+                 "Engine.BuildInfo_Win64_retail.dll", "Extension.Twinkle.Codec_Win64_retail.dll",
+                 "Extension.Twinkle.JavaScriptCore_Win64_retail.dll", "steam_appid.txt", "version.json"):
+        src, target = game / name, folder / name
+        if not _safe_entry(src):
+            if name in (host, LSX_FILE, NAV_FILE) or _safe_entry(target):
+                raise ConfigError(f"单人目录与原版不一致，请检查 {name}。")
+            continue
+        if not _safe_entry(target):
+            os.link(src, target)
+        if not target.samefile(src):
+            raise ConfigError(f"单人目录的 {name} 与原版不一致，请检查后再启动。")
+    upstream = folder / "bf1bot.dll"
+    if not _safe_entry(upstream):
+        _atomic_write(upstream, (game / PROXY_FILE).read_bytes())
+    if identify_upstream(upstream) != (compat["dinput8"] | {"filename": upstream.name}):
+        raise ConfigError("单人目录的 MSK 组件与 Alpha 原版不符。")
+    entry = folder / PROXY_FILE
+    if identify_host(folder / host) != compat["hosts"][V04]:
+        raise ConfigError("单人宿主与原版不匹配。")
+    current = identify_upstream(entry)
+    if current["sha256"] != digest:
+        backup_name = ALPHA_SOLO_BACKUPS.get(current["sha256"])
+        if current["kind"] != "missing" and not backup_name:
+            raise ConfigError("单人组件校验未通过，已保留现有文件。请检查独立目录和控制台版本。")
+        payload = _proxy_dll_path().read_bytes()
+        if hashlib.sha256(payload).hexdigest() != digest:
+            raise ConfigError("安装包中的单人组件已变化，请重新解压。")
+        if backup_name:
+            backup = folder / backup_name
+            if not _safe_entry(backup):
+                os.link(entry, backup)
+            if identify_upstream(backup)["sha256"] != current["sha256"]:
+                raise ConfigError("旧版单人组件备份已被占用，未覆盖。")
+        if identify_upstream(entry) != current:
+            raise ConfigError("单人组件在更新前已变化，请重新扫描。")
+        _atomic_write(entry, payload)
+        if identify_upstream(entry)["sha256"] != digest:
+            raise ConfigError("写入的单人组件校验未通过。")
+    return folder / host
+
+
+def resolve_compatibility(game_dir):
+    result = _resolve_pair(game_dir)
+    features = result["capabilities"]
+    if result["upstream"] == ALPHA and result["mode"] == "native":
+        if _alpha_source():
+            for key in SOLO_FEATURES:
+                features[key] = dict(available=True, reason="", solo_only=True)
+        else:
+            problem = _proxy_source()["problem"] or "安装包中的组件不支持 Alpha 单人优化。请完整解压修复包。"
+            result["solo_problem"] = problem
+            for key in SOLO_FEATURES:
+                features[key] = dict(available=False, reason=problem)
+    features["Count"] = features["bots"]
+    for name in TEST5_AI_FIELDS:
+        features[name] = features["test5_ai"]
+    for name in TEST5_RULES:
+        features[name] = features["test5_rules"]
+    for name in TEST5_PRIORITY:
+        features[name] = features["test5_priority"]
+    if result["upstream"] != ALPHA:
+        for key in CAVALRY_FIELDS:
+            features[key] = dict(available=False, reason="仅适用于 Alpha 单人骑兵交战。")
+        features["AimErrorBoost"] = dict(available=False, reason="仅适用于 Alpha 单人步兵。")
+        features["SimulationCores"] = dict(available=False, reason="仅适用于 Alpha 单人模拟线程。")
+        features["EngineProcessors"] = dict(available=False, reason="仅 Alpha 单人支持引擎线程设置。")
+    for name in TEST5_LOADOUT:
+        features[name] = features["test5_loadout"]
+    for name in TEST5_TUNING:
+        features[name] = features["test5_diy"]
+    for name in BOT_SWITCHES:
+        if name != "BayonetCharge":
+            features[name] = features["bot_switches"]
+    for name in OPERATIONS_PARAMETERS:
+        features[name] = features["operations"]
+    return result
 
 
 def rva_text(rva):
@@ -609,12 +894,14 @@ def default_config(extensions=None):
         "rules": defaults(RULE_PARAMETERS),
         "elite_kits": defaults(ELITE_PARAMETERS),
         "tweak_operations": defaults(TWEAK_OPERATIONS_PARAMETERS),
+        "conquest": defaults(CONQUEST_PARAMETERS),
         "performance": defaults(PERFORMANCE_PARAMETERS),
         "aircraft": defaults(AIRCRAFT_PARAMETERS),
         "respawn": defaults(RESPAWN_PARAMETERS),
+        "diagnostics": defaults(COMBAT_DIAGNOSTICS),
         "vehicle_claims": defaults(VEHICLE_CLAIM_PARAMETERS),
         "bot_names": None,
-        "mod_config": {"bots": None, "bots_switches": dict.fromkeys(BOT_SWITCHES), **dict.fromkeys(MOD_FIELDS)},
+        "mod_config": _normalize_mod({}),
         "map_list": {"mode": None},
         "operations": defaults(OPERATIONS_PARAMETERS),
         "weapon_extensions": {key: True for key, entry in extensions.items() if entry["default"]},
@@ -636,7 +923,7 @@ def _check_field(value, spec, path):
     if kind == "elite_classes":
         if not isinstance(value, str):
             raise ConfigError("精英兵职业名单须为字符串。")
-        selected = set(re.findall(r"[^, \t]+", value.lower()))
+        selected = {_elite_token(token) for token in re.findall(r"[^, \t]+", value)}
         if selected - {key.lower() for key in ELITE_CLASSES}:
             raise ConfigError("精英兵职业名单包含不支持的职业。")
         return ",".join(key for key in ELITE_CLASSES if key.lower() in selected)
@@ -658,6 +945,8 @@ def _check_field(value, spec, path):
         "float": lambda: type(value) in (int, float) and spec["min"] <= value <= spec["max"],
         "enum": lambda: any(type(value) is type(item) and value == item for item in spec["choices"]),
     }[kind]()
+    if valid and "step" in spec and not math.isclose(value / spec["step"], round(value / spec["step"]), abs_tol=1e-6):
+        raise ConfigError(f'{path} 请按 {spec["step"]} 的步长输入。')
     if not valid:
         detail = f'{spec["min"]}..{spec["max"]}' if "min" in spec else spec.get("choices", kind)
         raise ConfigError(f"{path} must be {kind} ({detail})")
@@ -681,7 +970,7 @@ def _normalize_module(module, settings):
 
 
 def _normalize_mod(value):
-    base = {"bots": None, "bots_switches": dict.fromkeys(BOT_SWITCHES), **dict.fromkeys(MOD_FIELDS)}
+    base = {"bots": None, "match_mode": None, "bots_switches": dict.fromkeys(BOT_SWITCHES), **dict.fromkeys(ALL_MOD_FIELDS)}
     mod = _object(value, base.keys(), "mod_config")
     bots = mod.get("bots")
     if bots is not None:
@@ -690,9 +979,14 @@ def _normalize_mod(value):
     for key, enabled in switches.items():
         if enabled is not None:
             _check_field(enabled, boolean(False, ""), f"mod_config.bots_switches.{key}")
-    return dict(bots=bots, bots_switches=base["bots_switches"] | switches,
+    if all(mod.get(key) == 0 for key in CLASS_WEIGHTS):
+        raise ConfigError("至少保留一个权重大于 0 的步兵兵种。")
+    mode = mod.get("match_mode")
+    if mode is not None and (not isinstance(mode, str) or not MODE.fullmatch(mode)):
+        raise ConfigError("mod_config.match_mode must be a game mode identifier")
+    return dict(bots=bots, match_mode=mode, bots_switches=base["bots_switches"] | switches,
                 **{key: None if mod.get(key) is None else _check_field(mod[key], spec, f"mod_config.{key}")
-                   for key, spec in MOD_FIELDS.items()})
+                   for key, spec in ALL_MOD_FIELDS.items()})
 
 
 def normalize_names(names):
@@ -755,9 +1049,11 @@ def normalize_config(config, extensions=None):
     return dict(mortar_enabled=_check_field(config.get("mortar_enabled", True), boolean(True, ""), "mortar_enabled"), modules=normalized, spot=_normalize_fields(config.get("spot", {}), SPOT_PARAMETERS, "spot"),
                 rules=rules, elite_kits=_normalize_fields(config.get("elite_kits", {}), ELITE_PARAMETERS, "elite_kits"),
                 tweak_operations=_normalize_fields(config.get("tweak_operations", {}), TWEAK_OPERATIONS_PARAMETERS, "tweak_operations"),
+                conquest=_normalize_fields(config.get("conquest", {}), CONQUEST_PARAMETERS, "conquest"),
                 performance=_normalize_fields(config.get("performance", {}), PERFORMANCE_PARAMETERS, "performance"),
                 aircraft=_normalize_fields(config.get("aircraft", {}), AIRCRAFT_PARAMETERS, "aircraft"),
                 respawn=_normalize_fields(config.get("respawn", {}), RESPAWN_PARAMETERS, "respawn"),
+                diagnostics=_normalize_fields(config.get("diagnostics", {}), COMBAT_DIAGNOSTICS, "diagnostics"),
                 vehicle_claims=_normalize_fields(config.get("vehicle_claims", {}), VEHICLE_CLAIM_PARAMETERS, "vehicle_claims"),
                 operations=_normalize_fields(config.get("operations", {}), OPERATIONS_PARAMETERS, "operations"),
                 mod_config=_normalize_mod(config.get("mod_config", {})), bot_names=normalize_names(config.get("bot_names")),
@@ -1002,11 +1298,15 @@ def _win32_int(value):
     return _win32_uint(value) == 1
 
 
+def _elite_token(token):
+    name = token.strip().casefold()
+    return "sentrysmg" if name == "villarperosa" else name
+
+
 def _elite_classes(value):
-    # The native reader rejects a full 159-character buffer and separates kit names with commas.
-    if len(value) >= 159:
+    if len(value.encode("utf-16-le", errors="surrogatepass")) >= 255 * 2:
         return ""
-    names = {token.strip().casefold() for token in value.split(",")}
+    names = {_elite_token(token) for token in value.split(",")}
     return ",".join(name for name in ELITE_CLASSES if name.casefold() in names)
 
 
@@ -1042,12 +1342,12 @@ def format_spot_ini(spot):
 
 def parse_mod_config(text):
     """Only interpret allowlisted gameplay assignments."""
-    config = default_config()["mod_config"]
+    config = _normalize_mod({})
     switches = {key.casefold(): key for key in BOT_SWITCHES}
     tokens = {"1": True, "0": False, "true": True, "false": False, "on": True, "off": False,
               "yes": True, "no": False}
     seen = set()
-    extra = {key.casefold(): key for key in MOD_FIELDS}
+    extra = {key.casefold(): key for key in ALL_MOD_FIELDS}
     for section, match, _ in _ini_lines(text, GAME_KEYS):
         if not match:
             continue
@@ -1055,47 +1355,72 @@ def parse_mod_config(text):
         if (section, key) in seen:
             continue
         seen.add((section, key))
-        if section == "bots" and key == BOT_COUNT_KEY.casefold() and re.fullmatch(r"[0-9]{1,3}", value):
+        if section == "match" and key == "mode" and MODE.fullmatch(value):
+            config["match_mode"] = value
+        elif section == "bots" and key == BOT_COUNT_KEY.casefold() and re.fullmatch(r"[0-9]{1,3}", value):
             if int(value) <= 255:
                 config["bots"] = int(value)
         elif section == "bots" and key in switches:
             config["bots_switches"][switches[key]] = tokens.get(value.casefold())
         elif key in extra:
             name = extra[key]
-            if MOD_FIELDS[name]["type"] == "bool":
+            if ALL_MOD_FIELDS[name]["type"] == "bool":
                 config[name] = tokens.get(value.casefold())
-            elif re.fullmatch(r"[0-9]{1,3}", value) and int(value) <= MOD_FIELDS[name]["max"]:
+            elif name in ("banned_weapons", "banned_gadgets"):
+                config[name] = _check_field(value, TEST5_LOADOUT[name], name)
+            elif ALL_MOD_FIELDS[name]["type"] == "enum":
+                config[name] = _check_field(value.casefold(), ALL_MOD_FIELDS[name], name)
+            elif name in OFFLINE_FIELDS:
+                spec = OFFLINE_FIELDS[name]
+                if not re.fullmatch(r"\d+(?:\.\d+)?", value):
+                    raise ConfigError(f"请检查 [OfflineAI] 下的 {name} 数值。")
+                number = float(value)
+                config[name] = _check_field(int(number) if spec["type"] == "int" and number.is_integer() else number, spec, name)
+            elif re.fullmatch(r"[0-9]{1,3}", value) and int(value) <= ALL_MOD_FIELDS[name]["max"]:
                 config[name] = int(value)
     return config
 
 
-def update_mod_config(text, mod_config):
-    """Edit the [Bots] section the AI module consumes, preserving the rest of the file."""
+def update_mod_config(text, mod_config, *, upstream=V03):
+    """Only explicit, supported assignments are eligible for replacement."""
     mod = _normalize_mod(mod_config)
+    current = parse_mod_config(text)
+    allowed = GAME_KEYS_BY_VERSION[upstream]
+    if mod["match_mode"] is not None and mod["match_mode"] != current["match_mode"]:
+        text = _update_ini_section(text, {}, "match", {"mode": ("Mode", mod["match_mode"])},
+                                   header="Match", allowed=GAME_KEYS)
     bots = {}
-    if mod["bots"] is not None:
+    if mod["bots"] is not None and mod["bots"] != current["bots"]:
         bots[BOT_COUNT_KEY.casefold()] = (BOT_COUNT_KEY, str(mod["bots"]))
     bots.update({key.casefold(): (key, str(int(val))) for key, val in mod["bots_switches"].items()
-                 if val is not None})
-    for key in ("AimErrorPercent", "MaxVehicleCrewPerTeam"):
-        if mod[key] is not None:
+                 if val is not None and key.casefold() in allowed["bots"] and val != current["bots_switches"][key]})
+    for key in ("Squad", "AimErrorPercent", "MaxVehicleCrewPerTeam"):
+        if key.casefold() in allowed["bots"] and mod[key] is not None and mod[key] != current[key]:
             bots[key.casefold()] = (key, str(mod[key]))
     text = _update_ini_section(text, {}, "bots", bots, allowed=GAME_KEYS)
-    if mod["UnlockAll"] is not None:
-        text = _update_ini_section(text, {}, "player", {"unlockall": ("UnlockAll", str(int(mod["UnlockAll"])))},
-                                   header="Player", allowed=GAME_KEYS)
+    for section, key in (("Player", "UnlockAll"), ("Network", "Enable60Hz")):
+        if section.lower() in allowed and mod[key] is not None and mod[key] != current[key]:
+            text = _update_ini_section(text, {}, section.lower(), {key.lower(): (key, str(int(mod[key])))},
+                                       header=section, allowed=GAME_KEYS)
+    if "offlineai" in allowed:
+        if any(mod[k] is not None for k in CLASS_WEIGHTS) and all(
+                (mod[k] if mod[k] is not None else current[k]) == 0 for k in CLASS_WEIGHTS):
+            raise ConfigError("合并现有配置后，四个兵种的权重不能全部为 0。")
+        changes = {k.lower(): (k, mod[k] if isinstance(mod[k], str) else format(mod[k], "g")) for k in OFFLINE_FIELDS
+                   if mod[k] is not None and mod[k] != current[k]}
+        text = _update_ini_section(text, {}, "offlineai", changes, header="OfflineAI", allowed=GAME_KEYS)
     return text
 
 
 def parse_map_list(text):
-    """The offline server takes the game mode from MapList.txt, one 'level;mode;repeat' per line."""
+    """Return the first rotation mode independently of config.txt [Match]."""
     for line in text.splitlines():
         body = line.strip()
         if not body or body.startswith(("#", ";", "//")):
             continue
         match = MAP_LINE.fullmatch(body)
         if match:
-            return {"mode": match[2].strip() or None}
+            return {"mode": match["mode"]}
     return {"mode": None}
 
 
@@ -1112,7 +1437,8 @@ def update_map_list(text, map_list):
             continue
         match = MAP_LINE.fullmatch(body)
         if match:
-            lines[index] = f"{match[1]};{mode};{match[3]}" + line[len(body):]
+            start, end = match.span("mode")
+            lines[index] = line[:start] + mode + line[end:]
     return "".join(lines)
 
 
@@ -1144,43 +1470,46 @@ OPERATIONS_PREVIEW = f"[{OPERATIONS_HEADER}]\n" + "".join(
 MAP_PREVIEW = "Levels/MP/MP_Amiens/MP_Amiens;Conquest0;1\n"
 
 
-def update_operations(text, operations):
+def update_operations(text, operations, *, reset_existing=True, keys=None):
     """Edit the [Operations] ticket overrides while leaving an untouched file alone."""
     values = _normalize_fields(operations, OPERATIONS_PARAMETERS, "operations")
     existing = {match[2].casefold() for section, match, _ in _ini_lines(text, GAME_KEYS)
                 if section == OPERATIONS_SECTION and match}
+    current = parse_operations(text)
     entries = {key.casefold(): (key, str(value)) for key, value in values.items()
-               if value != OPERATIONS_PARAMETERS[key]["default"] or key.casefold() in existing}
+               if (keys is None or key in keys) and current[key] != value and
+               (value != OPERATIONS_PARAMETERS[key]["default"] or (reset_existing and key.casefold() in existing))}
     return _update_ini_section(text, {}, OPERATIONS_SECTION, entries, header=OPERATIONS_HEADER, allowed=GAME_KEYS)
 
 
-def update_game_config(text, config):
+def update_game_config(text, config, *, upstream=V03):
     """Apply the [Bots] switches and the [Operations] tickets in one pass."""
-    return update_operations(update_mod_config(text, config["mod_config"]), config["operations"])
+    return update_operations(update_mod_config(text, config["mod_config"], upstream=upstream), config["operations"],
+                             keys=config["operations"] if upstream in NATIVE_VERSIONS else None)
 
 
-def restore_gameplay(text, original):
+def restore_gameplay(text, original, *, allowed=LEGACY_KEYS):
     """Restore only gameplay keys; later account changes and comments remain local and untouched."""
     source, headers = {}, set()
-    for section, match, header in _ini_lines(original, GAME_KEYS):
+    for section, match, header in _ini_lines(original, allowed):
         if header:
             headers.add(section)
         if match:
             source.setdefault(section, {}).setdefault(match[2].casefold(), (match[2], _unquote(match[3])))
     lines = text.splitlines(keepends=True)
-    for i, (section, match, _) in enumerate(_ini_lines(text, GAME_KEYS)):
+    for i, (section, match, _) in enumerate(_ini_lines(text, allowed)):
         if match and match[2].casefold() not in source.get(section, {}):
             lines[i] = match[4] + lines[i][match.end():] if match[4] else ""
     # Drop only newly created, now-empty gameplay sections; never remove unknown text.
     end = len(lines)
-    for i, (section, _, header) in reversed(list(enumerate(_ini_lines(text, GAME_KEYS)))):
+    for i, (section, _, header) in reversed(list(enumerate(_ini_lines(text, allowed)))):
         if header:
-            if section in GAME_KEYS and section not in headers and not any(lines[i+1:end]):
+            if section in allowed and section not in headers and not any(lines[i+1:end]):
                 lines[i] = ""
             end = i
     text = "".join(lines)
     for section, entries in source.items():
-        text = _update_ini_section(text, {}, section, entries, header=section.title(), allowed=GAME_KEYS)
+        text = _update_ini_section(text, {}, section, entries, header=section.title(), allowed=allowed)
     return text
 
 
@@ -1229,6 +1558,10 @@ def _update_ini_section(text, root, target_section, bots, header=None, allowed=N
     if new_bots:
         if bots_end is None and not in_bots:
             new_bots.insert(0, f"[{header or ('Bots' if target_section == 'bots' else target_section)}]")
+        # Keep the leading comments of the next section with its header.
+        if allowed and bots_end is not None:
+            while bots_end and lines[bots_end - 1].lstrip().startswith("#"):
+                bots_end -= 1
         insert(bots_end if bots_end is not None else len(lines), new_bots)
     insert(first_section, [f"{key}={value}" for key, value in root.items() if key not in seen_root])
     return bom + "".join(lines)
@@ -1237,12 +1570,17 @@ def _update_ini_section(text, root, target_section, bots, header=None, allowed=N
 def update_tweaks(text, config):
     new_file = not text
     existing_keys = {(section, match[2].casefold()) for section, match, _ in _ini_lines(text) if match}
+    # A gameplay preset must not switch off a capture already armed in the local INI.
+    if ("diagnostics", "observe_combat") not in existing_keys:
+        observe = config["diagnostics"]["observe_combat"]
+        if new_file or observe:
+            text = _update_ini_section(text, {}, "diagnostics", {"observe_combat": ("observe_combat", str(int(observe)))})
     support = config["modules"]["support"]
     fields = {key: (key, str(support[param])) for key, param in
               (("radius_m", "search_radius_m"), ("ammo_threshold", "ammo_reserve_threshold"))
               if new_file or ("support", key) in existing_keys or support[param] != PARAMETERS["support"][param]["default"]}
     text = _update_ini_section(text, {}, "support", fields)
-    for section, specs in (("respawn", RESPAWN_PARAMETERS), ("vehicle_claims", VEHICLE_CLAIM_PARAMETERS)):
+    for section, specs in (("respawn", RESPAWN_PARAMETERS), ("vehicle_claims", VEHICLE_CLAIM_PARAMETERS), ("conquest", CONQUEST_PARAMETERS)):
         fields = {key: (key, str(int(value) if isinstance(value, bool) else value))
                   for key, value in config[section].items()
                   if new_file or (section, key) in existing_keys or value != specs[key]["default"]}
@@ -1253,7 +1591,7 @@ def update_tweaks(text, config):
     for section, module, key in WEAPON_INI_PARAMETERS:
         value = config["modules"][module][key]
         if new_file or (section, key) in existing_keys or value != PARAMETERS[module][key]["default"]:
-            text = _update_ini_section(text, {}, section, {key: (key, str(value))})
+            text = _update_ini_section(text, {}, section, {key: (key, str(int(value)) if isinstance(value, bool) else str(value))})
     aircraft = {key: (key, str(value)) for key, value in config["aircraft"].items()}
     text = _update_ini_section(text, {}, "aircraft", aircraft)
     existing = {match[2].lower() for section, match, _ in _ini_lines(text) if section == "rules" and match}
@@ -1268,9 +1606,11 @@ def update_tweaks(text, config):
     tweak_ops = {key: (key, str(int(value))) for key, value in config["tweak_operations"].items()}
     text = _update_ini_section(text, {}, "operations", tweak_ops)
     elite = config["elite_kits"]
+    previous = next((_unquote(m[3]) for section, m, _ in _ini_lines(text)
+                     if section == "elite_kits" and m and m[2].casefold() == "classes"), None)
     return _update_ini_section(text, {}, "elite_kits", {
         key: (key, str(int(value)) if isinstance(value, bool) else str(value))
-        for key, value in elite.items()
+        for key, value in elite.items() if key != "classes" or previous is None or _elite_classes(previous) != value
     })
 
 
@@ -1279,7 +1619,7 @@ def _read_ini(path):
     return data.decode("utf-16") if data.startswith((b"\xff\xfe", b"\xfe\xff")) else data.decode("utf-8-sig", errors="surrogateescape")
 
 
-def _game_document(data, settings=None, update=None):
+def _game_document(data, settings=None, update=None, *, allowed=GAME_KEYS):
     """Decode gameplay assignments only. Opaque lines/comments round-trip as their original bytes."""
     data = data or b""
     bom, codec = next(((b, c) for b, c in ((b"\xff\xfe","utf-16-le"), (b"\xfe\xff","utf-16-be"),
@@ -1290,9 +1630,9 @@ def _game_document(data, settings=None, update=None):
     units = [u for u, in struct.iter_unpack("<H" if codec.endswith("le") else ">H",raw[:len(raw)//2*2])] if wide else raw
     opaque, lines, section = [], [], ""
 
-    def mark(chunk, header=None):
+    def mark(chunk, header=None, *, comment=False):
         opaque.append(chunk)
-        prefix = f"[{header}];\0H" if header else ";\0V"
+        prefix = f"[{header}];\0H" if header else "#\0V" if comment else ";\0V"
         return f"{prefix}{len(opaque)-1}\0"
 
     start = 0
@@ -1308,11 +1648,13 @@ def _game_document(data, settings=None, update=None):
         body = raw[start*width:end*width]
         syntax = bytes(u if u < 128 else 255 for u in units[start:end]) if wide else body
         visible = None
-        if m := re.match(rb"[ \t]*\[([^\r\n]+?)\][ \t]*(?:[;#]|$)",syntax):
-            section = next((s for s in GAME_KEYS if s.encode() == m[1].strip().lower()), "other")
+        if not syntax.strip() or syntax.lstrip().startswith((b"#", b";")):
+            visible = mark(body, comment=True)
+        elif m := re.match(rb"[ \t]*\[([^\r\n]+?)\][ \t]*(?:[;#]|$)",syntax):
+            section = next((s for s in allowed if s.encode() == m[1].strip().lower()), "other")
             visible = mark(body, section)
-        elif section in GAME_KEYS and (m := re.match(rb"[ \t]*([a-zA-Z_][a-zA-Z0-9_]*)[ \t]*=",syntax)):
-            if m[1].decode("ascii").lower() in GAME_KEYS[section]:
+        elif section in allowed and (m := re.match(rb"[ \t]*([a-zA-Z_][a-zA-Z0-9_]*)[ \t]*=",syntax)):
+            if m[1].decode("ascii").lower() in allowed[section]:
                 comment = re.search(rb"[;#]", syntax[m.end():])
                 stop = (m.end()+comment.start())*width if comment else len(body)
                 visible = body[:stop].decode(codec, errors="surrogatepass" if wide else "surrogateescape")
@@ -1325,7 +1667,7 @@ def _game_document(data, settings=None, update=None):
     view = "".join(lines)
     if update is None:
         return view
-    parts = re.split(r"(?:\[[a-z]+\];\0H|;\0V)(\d+)\0", update(view, settings))
+    parts = re.split(r"(?:\[[a-z]+\];\0H|[;#]\0V)(\d+)\0", update(view, settings))
     return bom + b"".join(opaque[int(p)] if i % 2 else p.encode(codec, errors="surrogatepass" if wide else "surrogateescape")
                           for i,p in enumerate(parts))
 
@@ -1357,6 +1699,24 @@ def _read_numeric_section(text, section_name, specs, *, include_defaults=True):
     return defaults(specs) | values if include_defaults else values
 
 
+def _parse_elite_kits(text):
+    elite = defaults(ELITE_PARAMETERS)
+    seen_elite = set()
+    for section, match, _ in _ini_lines(text):
+        if section == "elite_kits" and match:
+            key, value = match[2].lower(), _unquote(match[3])
+            if key in ELITE_PARAMETERS and key not in seen_elite:
+                if key == "classes":
+                    elite[key] = _elite_classes(value)
+                elif ELITE_PARAMETERS[key]["type"] == "bool":
+                    elite[key] = _win32_int(value)
+                else:
+                    number = _win32_uint(value, ELITE_PARAMETERS[key]["default"])
+                    elite[key] = min(number, ELITE_PARAMETERS[key]["max"])
+                seen_elite.add(key)
+    return elite
+
+
 def _parse_config_from_files(patches_txt_path, spot_ini_path, mod_config_path=None, map_list_path=None):
     patches_txt_path, spot_ini_path = Path(patches_txt_path), Path(spot_ini_path)
     rows, dormant = _parse_patch_text(patches_txt_path.read_text(encoding="utf-8-sig"))
@@ -1380,17 +1740,16 @@ def _parse_config_from_files(patches_txt_path, spot_ini_path, mod_config_path=No
         operations = parse_operations(mod_text)
     map_list = {}
     if map_list_path and Path(map_list_path).is_file():
-        map_list = parse_map_list(Path(map_list_path).read_text(encoding="utf-8-sig", errors="surrogateescape"))
+        map_list = parse_map_list(_read_ini(Path(map_list_path)))
     tweaks = patches_txt_path.with_name(TWEAK_FILE)
     mortar_enabled = True
     rules = defaults(RULE_PARAMETERS)
-    elite = defaults(ELITE_PARAMETERS)
-    seen_elite = set()
     tweak_operations = defaults(TWEAK_OPERATIONS_PARAMETERS)
     performance = {}
     aircraft = {}
     seen_rules = set()
     tweak_text = _read_ini(tweaks) if tweaks.is_file() else ""
+    elite = _parse_elite_kits(tweak_text)
     if tweak_text:
         for section, match, _ in _ini_lines(tweak_text):
             if section == "aircraft" and match:
@@ -1418,17 +1777,6 @@ def _parse_config_from_files(patches_txt_path, spot_ini_path, mod_config_path=No
                 else:
                     mode = "auto"
                 performance["prefer_vcache_or_pcores"] = mode
-            if section == "elite_kits" and match:
-                key, value = match[2].lower(), _unquote(match[3])
-                if key in ELITE_PARAMETERS and key not in seen_elite:
-                    if key == "classes":
-                        elite[key] = _elite_classes(value)
-                    elif ELITE_PARAMETERS[key]["type"] == "bool":
-                        elite[key] = _win32_int(value)
-                    else:
-                        number = _win32_uint(value, ELITE_PARAMETERS[key]["default"])
-                        elite[key] = min(number, ELITE_PARAMETERS[key]["max"])
-                    seen_elite.add(key)
             if section == "operations" and match and match[2].lower() in TWEAK_OPERATIONS_PARAMETERS:
                 tweak_operations[match[2].lower()] = _win32_uint(match[3], 1) == 1
             if section == "rules" and match and match[2].lower() in RULE_PARAMETERS:
@@ -1463,6 +1811,8 @@ def _parse_config_from_files(patches_txt_path, spot_ini_path, mod_config_path=No
     name_path = patches_txt_path.with_name(NAME_FILE)
     config = normalize_config(dict(mortar_enabled=mortar_enabled, rules=rules, elite_kits=elite, tweak_operations=tweak_operations, performance=performance, aircraft=aircraft,
                                    respawn=_read_numeric_section(tweak_text, "respawn", RESPAWN_PARAMETERS),
+                                   conquest=_read_numeric_section(tweak_text, "conquest", CONQUEST_PARAMETERS),
+                                   diagnostics=_read_numeric_section(tweak_text, "diagnostics", COMBAT_DIAGNOSTICS),
                                    vehicle_claims=_read_numeric_section(tweak_text, "vehicle_claims", VEHICLE_CLAIM_PARAMETERS),
                                    operations=operations, modules=modules, spot=spot, mod_config=mod,
                                    map_list=map_list, weapon_extensions=selected,
@@ -1521,7 +1871,8 @@ def pristine_package_table():
 def load_repo_config():
     with diagnostics.Operation("config_load", "parse", category="config_parse_error",
                                source="repo", fallback_source="baseline", row_count=len(_baseline()["patches"])) as op:
-        config, row_count = _parse_config_from_files(PATCHES / PATCH_FILE, PATCHES / SPOT_FILE)
+        folder = USER_DATA / "files" if PACKAGED and (USER_DATA / "files" / PATCH_FILE).is_file() else PATCHES
+        config, row_count = _parse_config_from_files(folder / PATCH_FILE, folder / SPOT_FILE)
         op.emit("Repository configuration loaded", row_count=row_count, fallback_source=None)
         return config
 
@@ -1529,6 +1880,7 @@ def load_repo_config():
 ELITE_AI_MOD = "BF1 Bot Elite Deployment"
 ELITE_PLAYER_MOD = "BF1 Player Elite Menu"
 ELITE_MOD = ELITE_AI_MOD  # Public name used by the 3.6.x launch helpers.
+SIX_CLASS_DEPLOY = "BF1-Bot-Elite-Deploy-6Class"
 
 
 FRONTLINE_PROFILE = "BF1Bot-Frontline"
@@ -1560,7 +1912,8 @@ def custom_profile_name(key):
     if not isinstance(key, str) or not key.startswith(CUSTOM_PROFILE_PREFIX):
         return None
     name = key[len(CUSTOM_PROFILE_PREFIX):]
-    if (not name or len(name) > 128 or name != name.strip() or name.endswith(".")
+    if (not name or len(name) > 128 or name != name.strip() or name.startswith(".") or name.endswith(".")
+            or re.search(r"(^|[._ -])(temp|tmp|rollback|staging|backup)([._ -]|$)", name, re.I)
             or re.search(r'[/\\:"*?<>|\x00-\x1f\x7f\ud800-\udfff]', name)):
         return None
     return name
@@ -1574,18 +1927,67 @@ def custom_profile_label(name):
     return f"自定义 Frosty 方案：{name}"
 
 
-def discover_custom_profiles(game):
-    root = Path(game) / "ModData"
+def _custom_profiles(game):
+    root = game / "ModData"
     if not root.is_dir():
-        return []
+        return
     built_in = {entry[0].casefold() for entry in LAUNCH_PROFILES.values() if entry}
-    profiles = []
-    for path in root.iterdir():
-        name = path.name
-        key = CUSTOM_PROFILE_PREFIX + name
-        if not name.startswith(".") and name.casefold() not in built_in and custom_profile_name(key) and path.is_dir():
-            profiles.append((key, name))
-    return sorted(profiles, key=lambda entry: entry[1].casefold())
+    for path in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
+        if path.name.casefold() in built_in or not custom_profile_name(CUSTOM_PROFILE_PREFIX + path.name):
+            continue
+        if not path.is_dir() or not (path / "Patch/mods.json").is_file():
+            continue
+        try:
+            mods = _read_profile_mods(path, strict=True)
+            if not mods:
+                continue
+            _check_frosty_layout(game, path)
+            external = _check_six_class(game, path, mods)
+        except (ConfigError, OSError):
+            # A damaged profile is excluded from discovery. Explicit inspection reports its error.
+            continue
+        yield path, mods, external
+
+
+def discover_custom_profiles(game):
+    return [(CUSTOM_PROFILE_PREFIX + path.name, path.name) for path, _, _ in _custom_profiles(Path(game))]
+
+
+def _mod_id(mod):
+    # Frosty saves the package path separately from its localized display name.
+    filename = mod.get("file_name") or mod.get("fileName") or mod.get("filename") or mod.get("file")
+    if isinstance(filename, str) and filename:
+        return PureWindowsPath(filename).stem
+    if mod["name"] == ELITE_AI_MOD and str(mod.get("version")).endswith("-6class"):
+        return SIX_CLASS_DEPLOY
+    return re.sub(r"\.fbmod$", "", mod["name"], flags=re.I)
+
+
+def _check_six_class(game, profile, mods):
+    """Validate the six-class integration from the selected local Frosty manifest only."""
+    ids = [_mod_id(m) for m in mods]
+    if SIX_CLASS_DEPLOY not in ids and not any(name.endswith("_Op6_Unified_EliteCompat") for name in ids):
+        return False
+    roles = ("_EliteCompat", "_Stage1", "_StartScreen", "_Elite_Bridge", "_VisualLOD")
+    if (len(ids) != 6 or ids[0] != SIX_CLASS_DEPLOY or
+            any(not name.endswith(role) for name, role in zip(ids[1:], roles)) or
+            any(not isinstance(m.get("version"), str) or not m["version"].strip() for m in mods)):
+        raise ConfigError(f"{profile.name} 的六职业扩展缺项、次序或版本信息有误。")
+    init = profile / "Patch/initfs_win32"
+    if not init.is_file() or not init.stat().st_size:
+        raise ConfigError(f"{profile.name} 缺少有效的 Patch/initfs_win32。")
+    if not (game / "Data").is_dir() or not (profile / "Data").samefile(game / "Data"):
+        raise ConfigError(f"{profile.name} 的 Data 链接没有指向当前游戏资源。")
+    return True
+
+
+def managed_elite_profile(profile):
+    marker = profile / ".bf1bot-oneclick"
+    if not _safe_entry(marker) or marker.read_text(encoding="ascii") != profile.name:
+        return False
+    mods = _read_profile_mods(profile, strict=True)
+    return ([m["name"] for m in mods] == [ELITE_AI_MOD, ELITE_PLAYER_MOD] and
+            not any(_mod_id(m) == SIX_CLASS_DEPLOY for m in mods))
 
 
 def _read_profile_mods(profile, *, strict=False):
@@ -1644,6 +2046,8 @@ def _check_profile_mods(profile, expected, selected, *, postspawn):
 
 
 def _check_frosty_layout(game, profile):
+    if (profile / ".bf1bot-oneclick").is_file():
+        check_oneclick_runtime(game)
     if not (profile / "Data").is_dir() or ((game / "Update").is_dir() and not (profile / "Update").is_dir()):
         raise ConfigError(f"{profile.name} 的 Data 或 Update 目录未连接到游戏资源。请从当前游戏目录重新应用此方案。")
     # Frosty links the base Data folder and copies Patch/initfs_win32 when present.
@@ -1673,14 +2077,14 @@ def _check_profile(game, profile, expected, selected, *, postspawn=False):
     _check_frosty_layout(game, profile)
 
 
-def _custom_elite_ai_ready(profile, mods):
-    ai = [m for m in mods if m["name"] == ELITE_AI_MOD]
-    if not ai:
+def _custom_elite_ready(profile, mods, expected):
+    selected = [m for m in mods if m["name"] in expected]
+    if not selected:
         return False
     # Arbitrary profiles may use either the legacy AI export or the PostSpawn graph.
-    for postspawn in (False, True):
+    for postspawn in ((False, True) if expected == (ELITE_AI_MOD,) else (False,)):
         try:
-            _check_profile_mods(profile, (ELITE_AI_MOD,), ai, postspawn=postspawn)
+            _check_profile_mods(profile, expected, selected, postspawn=postspawn)
         except (ConfigError, OSError):
             continue
         return True
@@ -1688,10 +2092,15 @@ def _custom_elite_ai_ready(profile, mods):
 
 
 def _required_elite_mods(game):
+    if active_upstream(game) in NATIVE_VERSIONS:
+        return []
     tweaks = game / TWEAK_FILE
     values = {}
     if tweaks.is_file():
-        for section, m, _ in _ini_lines(_read_ini(tweaks)):
+        text = _read_ini(tweaks)
+        if _upstream_only(text):
+            return []
+        for section, m, _ in _ini_lines(text):
             if section == "elite_kits" and m:
                 values.setdefault(m[2].lower(), _unquote(m[3]))
     expected = []
@@ -1704,12 +2113,22 @@ def _required_elite_mods(game):
     return expected
 
 
+def check_oneclick_runtime(game):
+    if not (game / "CryptBase.dll").is_file():
+        raise ConfigError("此目录缺少一键精英兵方案所需的 Frosty 运行组件。普通 AI 安装不需要它。")
+
+
 def _find_elite_profile(game, expected):
     if not expected:
         return None
     if len(expected) == 2:
         # Releases before 1.1 used this second name for the combined pack.
         names = ("BF1Bot-Elite-Both", "BF1Bot-Elite-Player")
+        managed = game / "ModData" / "BF1Bot-Elite-Both-OneClick"
+        if (managed / ".bf1bot-oneclick").is_file():
+            # A managed installation selects this exact pair, not another local mod pack.
+            _check_profile(game, managed, expected, _read_profile_mods(managed))
+            return managed.absolute()
     else:
         names = ("BF1Bot-Elite-Player",) if ELITE_PLAYER_MOD in expected else ("BF1Bot-Elite-AI", ELITE_AI_PROFILE)
     root = game / "ModData"
@@ -1725,24 +2144,23 @@ def _find_elite_profile(game, expected):
                 continue
             return profile.absolute()
     matches = []
-    if root.is_dir():
-        canonical = {name.casefold() for name in (*names, ELITE_AI_PROFILE, ELITE_AI_FRONTLINE_PROFILE, FRONTLINE_PROFILE)}
-        for profile in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
-            if profile.name.casefold() in canonical or not (profile / "Patch" / "mods.json").is_file():
-                continue
-            try:
-                selected = _profile_mods(profile)
-            except ConfigError:
-                continue
-            if {m["name"] for m in selected} != set(expected):
-                continue
-            try:
-                _check_profile(game, profile, expected, selected)
-            except ConfigError as exc:
-                if first_error is None:
-                    first_error = exc
-            else:
+    for profile, mods, external in _custom_profiles(game):
+        if profile.name.casefold() in {n.casefold() for n in names}:
+            continue
+        if external:
+            if list(expected) == [ELITE_AI_MOD]:
                 matches.append(profile)
+            continue
+        selected = _managed_profile_mods(mods, include_frontline=False)
+        if {m["name"] for m in selected} != set(expected):
+            continue
+        try:
+            _check_profile_mods(profile, expected, selected, postspawn=False)
+        except ConfigError as exc:
+            if first_error is None:
+                first_error = exc
+        else:
+            matches.append(profile)
     if len(matches) == 1:
         return matches[0].absolute()
     if matches:
@@ -1756,9 +2174,10 @@ def elite_launch_profile(game):
     return _find_elite_profile(game, _required_elite_mods(game))
 
 
-def elite_profile_status(game):
+def elite_profile_status(game, expected=None):
     try:
-        expected = _required_elite_mods(game)
+        if expected is None:
+            expected = _required_elite_mods(game)
     except (ValueError, OSError) as exc:
         return dict(enabled=None, ready=False, profile=None, error=str(exc))
     try:
@@ -1770,18 +2189,39 @@ def elite_profile_status(game):
 
 def elite_launch_args(game):
     profile = elite_launch_profile(game)
-    return f'-dataPath "{profile}"' if profile else ""
+    return f'-dataPath "{profile_data_path(profile, prepare=True)}"' if profile else ""
 
 
-def launch_profile_status(game, key="auto"):
+def profile_data_path(profile, *, prepare=False):
+    # BF1OFFLINE misreads non-ASCII text in -dataPath, even when Windows opens the same directory.
+    if profile.name.isascii():
+        return "ModData/" + profile.name
+    alias = ".bf1bot-profile-" + uuid.uuid5(uuid.NAMESPACE_URL, os.path.normcase(str(profile.absolute()))).hex
+    if prepare:
+        link = profile.parent.parent / alias
+        if not os.path.lexists(link):
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(profile.absolute()), str(link.absolute()))
+            else:
+                link.symlink_to(profile.absolute(), target_is_directory=True)
+        if not link.is_dir() or not link.samefile(profile):
+            raise ConfigError(f"启动别名 {alias} 被占用，未更改原方案。")
+    return alias
+
+
+def launch_profile_status(game, key="auto", *, native=None, expected=None):
     if not is_valid_launch_profile_key(key):
         raise ConfigError(f"未知的启动方案：{key}")
     game = Path(game)
+    if native is None:
+        native = active_upstream(game) in NATIVE_VERSIONS
     profile = None
     mods = []
     elite_ai_ready = False
     name = custom_profile_name(key)
-    status = dict(key=key, custom=name is not None)
+    status = dict(key=key, custom=name is not None, external_six_class=False, elite_player_ready=False,
+                  elite_both_ready=False, elite_ai_ready=False)
     try:
         if name is not None:
             profile = game / "ModData" / name
@@ -1790,19 +2230,27 @@ def launch_profile_status(game, key="auto"):
             if not profile.is_dir():
                 raise ConfigError(f"缺少 ModData/{name} 方案。请在 Frosty 中应用该方案，或选择其他启动方案。")
             _check_frosty_layout(game, profile)
+            if not status["mods_json_present"] and native:
+                raise ConfigError(f"{name} 缺少 Patch/mods.json，无法核验资源。")
             if status["mods_json_present"]:
                 mods = _read_profile_mods(profile, strict=True)
-                elite_ai_ready = _custom_elite_ai_ready(profile, mods)
+                status["external_six_class"] = _check_six_class(game, profile, mods)
+                elite_ai_ready = status["external_six_class"] or _custom_elite_ready(profile, mods, (ELITE_AI_MOD,))
+                status["elite_player_ready"] = _custom_elite_ready(profile, mods, (ELITE_PLAYER_MOD,))
+                status["elite_both_ready"] = _custom_elite_ready(profile, mods, (ELITE_AI_MOD, ELITE_PLAYER_MOD))
+                if status["external_six_class"]:
+                    status["elite_player_ready"] = status["elite_both_ready"] = False
         elif key == "auto":
-            expected = _required_elite_mods(game)
+            if expected is None:
+                expected = [] if native else _required_elite_mods(game)
             profile = _find_elite_profile(game, expected)
             if profile:
-                try:
-                    mods = _read_profile_mods(profile)
-                except ConfigError:
-                    pass
+                mods = _read_profile_mods(profile, strict=True)
+                status["external_six_class"] = _check_six_class(game, profile, mods)
+                status["elite_player_ready"] = ELITE_PLAYER_MOD in expected
+                status["elite_both_ready"] = len(expected) == 2
             elite_ai_ready = ELITE_AI_MOD in expected
-            if not elite_ai_ready:
+            if not elite_ai_ready and not native and profile is None:
                 try:
                     elite_ai_ready = _find_elite_profile(game, [ELITE_AI_MOD]) is not None
                 except (ValueError, OSError):
@@ -1816,12 +2264,15 @@ def launch_profile_status(game, key="auto"):
             mods = _read_profile_mods(profile)
             _check_profile(game, profile, expected, _managed_profile_mods(mods, include_frontline=True),
                            postspawn=ELITE_AI_MOD in expected)
+            elite_ai_ready = ELITE_AI_MOD in expected
     except (ValueError, OSError) as exc:
         status.update(ready=False, path=str(profile) if profile else "", reason=str(exc))
     else:
         status.update(ready=True, path=str(profile.absolute()) if profile else "", reason="", elite_ai_ready=elite_ai_ready)
     names = [mod["name"] for mod in mods]
-    return dict(status, profile=profile.name if profile else None, mods=names,
+    details = [dict(name=_mod_id(m), version=m.get("version")) for m in mods]
+    return dict(status, profile=profile.name if profile else None, data_path=profile_data_path(profile) if profile else "", mods=names,
+                mod_details=details, ai_elite_ready=status["elite_ai_ready"], player_elite_ready=status["elite_player_ready"],
                 third_party_mods=[name for name in names if name not in _MANAGED_FROSTY_MODS])
 
 
@@ -1829,26 +2280,57 @@ def frontline_profile(game):
     return launch_profile_status(game, "frontline")
 
 
-def respawn_launch_args(game):
+def _upstream_only(text):
+    return next((_win32_int(_unquote(m[3])) for section, m, _ in _ini_lines(text)
+                 if section == "rules" and m and m[2].lower() == "upstream_only"), False)
+
+
+def respawn_launch_args(game, *, solo=None):
     """Both native settings affect every participant. A bot opt-out must keep the stock rules."""
-    path = Path(game) / TWEAK_FILE
-    settings = _read_numeric_section(_read_ini(path) if path.is_file() else "", "respawn", RESPAWN_PARAMETERS)
-    if not settings["enabled"] or not settings["apply_to_bots"]:
-        return ""
-    seconds = settings["seconds"]
+    upstream = active_upstream(game)
+    if upstream in NATIVE_VERSIONS:
+        path = (solo if solo else Path(game)) / MOD_FILE
+        if (upstream != TEST5 and not (upstream == ALPHA and solo)) or not _safe_entry(path):
+            return ""
+        mod = parse_mod_config(_game_document(path.read_bytes()))
+        if not mod["RespawnEnabled"] or not resolve_compatibility(game)["capabilities"]["test5_rules"]["available"]:
+            return ""
+        seconds = mod["RespawnSeconds"] if mod["RespawnSeconds"] is not None else 15
+    else:
+        path = Path(game) / TWEAK_FILE
+        text = _read_ini(path) if path.is_file() else ""
+        if _upstream_only(text):
+            return ""
+        settings = _read_numeric_section(text, "respawn", RESPAWN_PARAMETERS)
+        if not settings["enabled"] or not settings["apply_to_bots"]:
+            return ""
+        seconds = settings["seconds"]
     return (f"-Server.SoldierRespawnTimeScale {seconds / 15:.12g} "
             f"-SyncedGame.ManDownTimeModifier {min(1, seconds / 29):.12g}")
 
 
-def launch_selection(game, key):
-    status = launch_profile_status(game, key)
+def _launch_arguments(game, status, native, *, solo=None):
     if not status["ready"]:
         raise ConfigError(f"启动方案不可用：{status['reason']}")
-    args = respawn_launch_args(game)
+    args = respawn_launch_args(game, solo=solo)
+    if solo is not None and native and active_upstream(game) == ALPHA:
+        path = solo / MOD_FILE
+        if _safe_entry(path):
+            count = parse_mod_config(_game_document(path.read_bytes()))["EngineProcessors"]
+            if count:
+                jobs = (f"-Thread.ProcessorCount {count} -Thread.MaxProcessorCount {count} "
+                        "-Thread.MinFreeProcessorCount 0")
+                args = jobs + (" " + args if args else "")
     if status["profile"]:
-        path = status["path"] if key == "auto" else "ModData/" + status["profile"]
+        path = profile_data_path(Path(status["path"]), prepare=True)
         args = f'-dataPath "{path}"' + (" " + args if args else "")
     return status["profile"], args
+
+
+def launch_selection(game, key, *, native=None):
+    if native is None:
+        native = active_upstream(game) in NATIVE_VERSIONS
+    return _launch_arguments(game, launch_profile_status(game, key, native=native), native)
 
 
 def launch_args(game, frontline=False, profile=None):
@@ -1856,14 +2338,36 @@ def launch_args(game, frontline=False, profile=None):
     return launch_selection(game, key)[1]
 
 
-def load_game_config(game_dir):
+def load_game_config(game_dir, *, compatibility=None, solo=False):
     with diagnostics.Operation("game_load", "validate", game_dir="<GAME_DIR>") as op:
         game_dir = _game_path(game_dir)
         op.stage, op.category = "parse", "config_parse_error"
-        config, row_count = _parse_config_from_files(game_dir / PATCH_FILE, game_dir / SPOT_FILE,
-                                                      game_dir / MOD_FILE, game_dir / MAP_FILE)
+        compat = resolve_compatibility(game_dir) if compatibility is None else compatibility
+        if compat["upstream"] in NATIVE_VERSIONS:
+            source_dir = game_dir
+            if solo and compat["upstream"] == ALPHA and compat["capabilities"]["test5_ai"]["available"]:
+                folder = _solo_path(game_dir)
+                if _safe_entry(folder / MOD_FILE):
+                    source_dir = folder
+            mod, maps = source_dir / MOD_FILE, source_dir / MAP_FILE
+            text = _game_document(mod.read_bytes()) if _safe_entry(mod) else ""
+            config = default_config()
+            # Preserve dormant class selections for presets without activating proxy features.
+            tweaks = source_dir / TWEAK_FILE
+            if _safe_entry(tweaks):
+                config["elite_kits"] = _parse_elite_kits(_read_ini(tweaks))
+            if compat["capabilities"]["test5_priority"]["available"] and _safe_entry(source_dir / NAME_FILE):
+                config["bot_names"] = read_names(source_dir / NAME_FILE)
+            config.update(mod_config=parse_mod_config(text), operations=parse_operations(text),
+                          map_list=parse_map_list(_read_ini(maps)) if _safe_entry(maps) else {"mode": None})
+            if solo and compat["upstream"] == ALPHA and source_dir == game_dir:
+                config["mod_config"].update(_initial_solo_settings(text))
+            row_count = 0
+        else:
+            config, row_count = _parse_config_from_files(game_dir / PATCH_FILE, game_dir / SPOT_FILE,
+                                                          game_dir / MOD_FILE, game_dir / MAP_FILE)
         op.emit("Installed configuration loaded", row_count=row_count)
-        return dict(game_dir=str(game_dir), config=config)
+        return dict(game_dir=str(game_dir), config=config, compatibility=compat, capabilities=compat["capabilities"])
 
 
 def version_metadata():
@@ -1876,6 +2380,7 @@ def get_schema():
     return {
         "version": _baseline()["version"],  # Existing API clients read the patch baseline here.
         **version_metadata(),
+        "offline_hosts": HOSTS,
         "baseline_rows": len(_baseline()["patches"]),
         "default_patch_count": len(_baseline()["patches"]) + sum(len(e["patches"]) for e in extensions.values() if e["default"]),
         "modules": {
@@ -1886,14 +2391,18 @@ def get_schema():
         "spot": SPOT_PARAMETERS,
         "rules": RULE_PARAMETERS,
         "elite_kits": ELITE_PARAMETERS,
+        "elite_masks": ELITE_MASKS,
         "performance": PERFORMANCE_PARAMETERS,
         "aircraft": AIRCRAFT_PARAMETERS,
         "respawn": RESPAWN_PARAMETERS,
         "vehicle_claims": VEHICLE_CLAIM_PARAMETERS,
         "operations": OPERATIONS_PARAMETERS,
         "tweak_operations": TWEAK_OPERATIONS_PARAMETERS,
+        "conquest": CONQUEST_PARAMETERS,
         "mod_config": {
-            **MOD_FIELDS,
+            **ALL_MOD_FIELDS,
+            "match_mode": dict(type="string", default=None, choices=list(GAME_MODES),
+                               description="仅写入 config.txt 的 [Match] Mode，null 保留原值。"),
             "bots": integer(None, 0, 255, "写入 [Bots] Count 的初始人机数量。null 保留文件现有值。"),
             "bots_switches": {name: boolean(None, "null 保留文件现有值。") for name in BOT_SWITCHES},
         },
@@ -1909,12 +2418,15 @@ def get_schema():
     }
 
 
-def preview_config(config):
+def preview_config(config, *, upstream=V03):
     with diagnostics.Operation("config_preview", "validate") as op:
-        result = _preview_config(config, op)
+        result = _preview_config(config, op, upstream=upstream)
         if not result["valid"]:
             op.emit("Configuration preview failed", level="WARNING", valid=False, row_count=result["row_count"],
                     error_category="validation_error", root_cause=result["errors"][0], errors=result["errors"])
+            return result
+        if upstream in NATIVE_VERSIONS:
+            op.emit("Native configuration preview generated", valid=True, row_count=0)
             return result
         diff, cave = result["diff"], result["cave_map"]
         op.emit("Configuration preview compiled", valid=True, row_count=result["row_count"],
@@ -1923,12 +2435,19 @@ def preview_config(config):
         return result
 
 
-def _preview_config(config, op):
+def _preview_config(config, op, *, upstream=V03):
     try:
         extensions = _load_extensions()
         config = normalize_config(config, extensions)
     except ConfigError as exc:
         return dict(valid=False, errors=exc.errors, config=None, row_count=0, files=None, cave_map=None, diff=None)
+    if upstream in NATIVE_VERSIONS:
+        files = {MOD_FILE: update_game_config(OPERATIONS_PREVIEW, config, upstream=upstream)}
+        if upstream == TEST5 and config["bot_names"] is not None:
+            files[NAME_FILE] = "".join(name + "\n" for name in config["bot_names"])
+        if config["map_list"]["mode"] is not None:
+            files[MAP_FILE] = update_map_list(MAP_PREVIEW, config["map_list"])
+        return dict(valid=True, errors=[], config=config, row_count=0, files=files, diff=None, cave_map=None)
     op.stage = "compile"
     rows = _compile(config, extensions)
     op.stage = "validate"
@@ -2043,7 +2562,9 @@ def ensure_vanilla_backup(game_dir):
                     continue
                 _atomic_write(target, source.read_bytes())
             entries[name] = target.stat().st_size
-        payload = json_text({"created": datetime.now().isoformat(timespec="seconds"), "files": entries})
+        identities = [identify_upstream(dest / name) for name in (PROXY_FILE, "bf1bot.dll") if name in entries]
+        payload = json_text({"created": datetime.now().isoformat(timespec="seconds"), "files": entries,
+                             "identities": identities})
         _atomic_write(manifest, payload.encode("utf-8"))
         op.emit("Pristine backup created", target_files=sorted(entries))
         return {"created": True, "path": str(dest), "files": entries}
@@ -2060,7 +2581,7 @@ def vanilla_status(game_dir):
     except (OSError, ValueError):
         payload = {}
     return {"present": True, "path": str(dest), "created": payload.get("created"),
-            "files": payload.get("files", {})}
+            "files": payload.get("files", {}), "identities": payload.get("identities", [])}
 
 
 def _safe_member(name):
@@ -2082,12 +2603,14 @@ def _offline_mod_files(archive):
         if path in entries:
             raise ConfigError(f"压缩包中有重复文件：{path}")
         entries[path] = info
-    required = set(OFFLINE_MOD_REQUIRED)
-    roots = {path.parent for path in entries if path.name == OFFLINE_MOD_REQUIRED[0]
-             and all(path.parent / marker in entries for marker in required)}
+    roots = {(path.parent, version) for version, required in OFFLINE_MOD_REQUIRED.items()
+             for path in entries if path.name == required[0] and all(path.parent / name in entries for name in required)}
     if len(roots) != 1:
-        raise ConfigError("压缩包须在同一目录包含 BF1OFFLINE.exe、2042LSX.dll 与 dinput8.dll。")
-    root = roots.pop()
+        raise ConfigError("压缩包须包含唯一且完整的 v0.3 或 v0.4 测试4 / 测试5 / Alpha 离线模组目录。")
+    root, version = roots.pop()
+    allowed = set(OFFLINE_MOD_REQUIRED[version]) | {LSX_FILE}
+    if version == V03:
+        allowed.update((MOD_FILE, MAP_FILE, NAV_FILE, PATCH_FILE, TWEAK_FILE, SPOT_FILE))
     files = {}
     seen = set()
     for path, info in entries.items():
@@ -2096,10 +2619,10 @@ def _offline_mod_files(archive):
         rel = path.relative_to(root)
         if rel.parts[0].casefold() in (VANILLA_DIR.casefold(), BACKUP_ROOT.casefold()):
             raise ConfigError(f"压缩包不能包含配置台备份目录：{rel}")
-        if rel == PurePosixPath(PROXY_FILE):
-            if info.file_size < OFFLINE_MOD_MIN_BYTES:
-                raise ConfigError("压缩包内的 dinput8.dll 过小，不是原版离线模组。")
-            rel = PurePosixPath("bf1bot.dll")
+        if rel.as_posix() not in allowed:
+            if rel.suffix.lower() in (".dll", ".exe") or rel.as_posix().casefold() in {s.casefold() for s in allowed}:
+                raise ConfigError(f"压缩包中有冲突的文件：{rel}")
+            continue
         key = rel.as_posix().casefold()
         if key in seen:
             raise ConfigError(f"压缩包中有重复目标文件：{rel}")
@@ -2107,10 +2630,26 @@ def _offline_mod_files(archive):
         files[rel] = info
     if sum(info.file_size for info in files.values()) > OFFLINE_MOD_MAX_BYTES:
         raise ConfigError("压缩包解压后的体积超出上限。")
-    return files
+    return version, files
 
 
-def _install_import(game_dir, prepared, before, work):
+def _test5_defaults(data):
+    # The route flag belongs to MSK. Supply its package default once, never edit it in the console.
+    defaults = {"Player": ("UnlockAll", "1"), "Bots": ("ManualGroundRoute", "1"), "Network": ("Enable60Hz", "0")}
+    allowed = {s.lower(): {key.lower()} for s, (key, _) in defaults.items()}
+
+    def merge(text, values):
+        present = {s for s, match, _ in _ini_lines(text, allowed) if match}
+        for section, (key, value) in values.items():
+            if section.lower() not in present:
+                text = _update_ini_section(text, {}, section.lower(), {key.lower(): (key, value)},
+                                           header=section, allowed=allowed)
+        return text
+
+    return _game_document(data, defaults, merge, allowed=allowed)
+
+
+def _install_import(game_dir, prepared, before, work, version):
     # Keep original files on the same volume until all replacements succeed.
     restored = []
     saved = work / "original"
@@ -2126,7 +2665,20 @@ def _install_import(game_dir, prepared, before, work):
             if staged is not None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(staged, target)
-    except OSError as exc:
+        module = game_dir / ("bf1bot.dll" if version == V03 else PROXY_FILE)
+        if (identify_upstream(module)["kind"] != version or
+                identify_host(game_dir / HOSTS[host_family(version)])["kind"] != required_host(version) or
+                version in (TEST5, ALPHA) and identify_upstream(game_dir / LSX_FILE)["kind"] != "lsx"):
+            raise ConfigError("上游和宿主写入后身份复核失败。")
+        if version == ALPHA and resolve_compatibility(game_dir)["mode"] != "native":
+            raise ConfigError("导入后 Alpha 配套检查失败。")
+        if (version == ALPHA and any(saved.iterdir())) or (
+                version == TEST5 and ((saved / PROXY_FILE).exists() or (saved / MOD_FILE).exists())):
+            prefix = "bf1bot_before_alpha_" if version == ALPHA else "bf1bot_before_test5_"
+            recovery = game_dir / (prefix + uuid.uuid4().hex)
+            saved.rename(recovery)
+            return str(recovery)
+    except (OSError, ConfigError) as exc:
         failures = []
         for target, previous in reversed(restored):
             try:
@@ -2148,7 +2700,7 @@ def import_offline_mod(zip_path, game_dir):
     diagnostics.add_game_dir(game_dir)
     with WRITE_LOCK, diagnostics.Operation("game_import_mod", "validate", game_dir="<GAME_DIR>") as op:
         if not isinstance(zip_path, str) or not zip_path.strip():
-            raise ConfigError("请选择原版离线模组压缩包（BF1BOT_3779779_Pre-Alpha_v0.3.zip）。")
+            raise ConfigError("请选择 v0.3 或 v0.4 测试4 / 测试5 / Alpha 原版离线模组压缩包。")
         source = Path(zip_path.strip().strip('"')).expanduser().resolve()
         if not _safe_entry(source):
             raise ConfigError("找不到所选压缩包。", category="not_found")
@@ -2162,40 +2714,92 @@ def import_offline_mod(zip_path, game_dir):
             work = Path(temp)
             try:
                 with zipfile.ZipFile(source) as archive:
-                    files = _offline_mod_files(archive)
+                    family, files = _offline_mod_files(archive)
+                    host_name = HOSTS[family]
+                    entry = identify_upstream(game_dir / PROXY_FILE)
+                    bot = identify_upstream(game_dir / "bf1bot.dll")
+                    if family == V03:
+                        if entry["kind"] not in ("missing", "proxy", V03) or bot["kind"] not in ("missing", V03):
+                            raise ConfigError("存在不同版本或未认证 DLL，拒绝导入 v0.3。")
+                    elif entry["kind"] not in ("missing", V03, *NATIVE_VERSIONS) and entry["sha256"] not in PREVIOUS_PROXIES:
+                        raise ConfigError("现有 dinput8.dll 身份冲突，拒绝覆盖。")
+                    host = identify_host(game_dir / host_name)
+                    if host["kind"] not in ("missing", family) and not (family == V04 and host["kind"] == ALPHA):
+                        raise ConfigError("已有宿主 SHA-256 不符，拒绝覆盖。")
                     settings = {n.casefold() for n in (MOD_FILE, MAP_FILE, PATCH_FILE, SPOT_FILE, TWEAK_FILE)}
-                    for index, (rel, info) in enumerate(files.items()):
+                    # Verify the small binaries before extracting the multi-GB navigation pack.
+                    order = (PROXY_FILE, host_name, LSX_FILE, MOD_FILE, NAV_FILE)
+                    for rel in sorted(files, key=lambda p: order.index(p.name) if p.name in order else len(order)):
+                        info = files[rel]
                         parent = game_dir
                         for part in rel.parts[:-1]:
                             parent /= part
                             _safe_entry(parent, directory=True)
-                        target = game_dir / rel
+                        target = game_dir / ("bf1bot.dll" if rel.name == PROXY_FILE and family == V03 else rel.name)
                         exists = _safe_entry(target)
                         if exists and rel.as_posix().casefold() in settings:
+                            if rel.name == MOD_FILE and version in (TEST5, ALPHA):
+                                original = target.read_bytes()
+                                migrated = _test5_defaults(original)
+                                if migrated != original:
+                                    staged = work / MOD_FILE
+                                    staged.write_bytes(migrated)
+                                    prepared[target], before[target] = staged, True
+                                    continue
                             preserved.append(rel.as_posix())
                             continue
-                        staged = work / str(index)
+                        staged = work / rel.name
                         with archive.open(info) as handle, staged.open("xb") as out:
                             shutil.copyfileobj(handle, out, 1024 * 1024)
+                        if rel.name == PROXY_FILE:
+                            version = identify_upstream(staged)["kind"]
+                            if host_family(version) != family:
+                                raise ConfigError(f"压缩包 {rel.name} 的 SHA-256 与 {family} 不符。")
+                            if version in (TEST5, ALPHA) and PurePosixPath(LSX_FILE) not in files:
+                                raise ConfigError(f"{version} 压缩包缺少 {LSX_FILE}。")
+                            if family == V04 and exists and entry["kind"] != version:
+                                if version != ALPHA and (entry["kind"], version) != (TEST4, TEST5):
+                                    raise ConfigError("不允许用旧版压缩包覆盖当前上游。")
+                            elif exists:
+                                preserved.append(target.name)
+                                continue
+                        elif rel.name == host_name:
+                            if identify_host(staged)["kind"] != required_host(version):
+                                raise ConfigError(f"压缩包 {host_name} 的 SHA-256 与 {version} 不符。")
+                            if exists and host["kind"] != required_host(version):
+                                if version != ALPHA or host["kind"] != V04:
+                                    raise ConfigError("不能用旧版宿主覆盖当前 Alpha。")
+                            elif exists:
+                                preserved.append(target.name)
+                                continue
+                        elif rel.name == LSX_FILE and family == V04:
+                            if identify_upstream(staged)["kind"] != "lsx":
+                                raise ConfigError(f"压缩包 {LSX_FILE} 的 SHA-256 与 {family} 不符。")
+                            if exists:
+                                if identify_upstream(target)["kind"] != "lsx":
+                                    raise ConfigError(f"现有 {LSX_FILE} 与原包不匹配，拒绝覆盖。")
+                                preserved.append(target.name)
+                                continue
                         prepared[target], before[target] = staged, exists
             except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
                 raise ConfigError(f"无法解压原版离线模组：{exc}") from exc
+            problem = navigation_error(prepared.get(game_dir / NAV_FILE, game_dir / NAV_FILE), version)
+            if problem:
+                raise ConfigError(problem)
             proxy = game_dir / PROXY_FILE
-            module = prepared[game_dir / "bf1bot.dll"]
-            if _safe_entry(proxy) and proxy.stat().st_size == module.stat().st_size:
-                # Remove only a byte-identical, unrenamed copy of the upstream
-                # module. An installed proxy or unrelated DLL stays in place.
-                with proxy.open("rb") as existing, module.open("rb") as imported:
-                    if all(block == existing.read(len(block)) for block in iter(lambda: imported.read(1024 * 1024), b"")):
-                        prepared[proxy], before[proxy] = None, True
+            if version == V03 and entry["kind"] == V03:
+                prepared[proxy], before[proxy] = None, True
+            if version == ALPHA and bot["kind"] in (V03, TEST4, TEST5, ALPHA):
+                previous_bot = game_dir / "bf1bot.dll"
+                prepared[previous_bot], before[previous_bot] = None, True
             op.stage = "snapshot"
             backup = ensure_vanilla_backup(game_dir)
             op.stage = "write"
-            _install_import(game_dir, prepared, before, work)
+            previous_build = _install_import(game_dir, prepared, before, work, version)
         written = sorted(path.relative_to(game_dir).as_posix() for path in prepared)
-        op.emit("Offline mod imported", renamed=True, files=len(written))
-        return dict(game_dir=str(game_dir), files=written, renamed=True, preserved=sorted(preserved),
-                    vanilla_backup=backup["path"], created_backup=backup["created"])
+        op.emit("Offline mod imported", renamed=version == V03, files=len(written))
+        return dict(game_dir=str(game_dir), files=written, renamed=version == V03, upstream=version, preserved=sorted(preserved),
+                    vanilla_backup=backup["path"], created_backup=backup["created"], previous_build=previous_build)
 
 
 def _conquest_preference():
@@ -2203,7 +2807,11 @@ def _conquest_preference():
     return Path(local) / "BF1BotPatch" / "conquest-target.txt"
 
 
-def read_conquest_target():
+def read_conquest_target(game_dir=None):
+    if game_dir is not None:
+        path = _game_path(game_dir) / TWEAK_FILE
+        text = _read_ini(path) if _safe_entry(path) else ""
+        return {"target": _read_numeric_section(text, "conquest", CONQUEST_PARAMETERS)["target_score"]}
     try:
         with _conquest_preference().open("rb") as handle:
             raw = handle.read(65)
@@ -2215,7 +2823,21 @@ def read_conquest_target():
     raise ConfigError("已保存的征服分数无效，请输入 1 至 100000 的整数并重新保存")
 
 
-def save_conquest_target(target):
+def save_conquest_target(target, game_dir=None):
+    if game_dir is not None:
+        _check_field(target, CONQUEST_PARAMETERS["target_score"], "conquest.target_score")
+        with WRITE_LOCK:
+            path = _game_path(game_dir) / TWEAK_FILE
+            compat = resolve_compatibility(path.parent)
+            if not compat["capabilities"]["conquest"]["available"] and not _offline_workspace(path.parent, compat):
+                raise ConfigError(compat["capabilities"]["conquest"]["reason"])
+            before = path.read_bytes() if _safe_entry(path) else None
+            content = _ini_update_bytes(before, target, lambda text, value: _update_ini_section(
+                text, {}, "conquest", {"target_score": ("target_score", str(value))}))
+            if content != before:
+                _atomic_write(path, content)
+        return {"target": target}
+    # Older Frosty exporters use this machine-local preference, not the active game INI.
     if type(target) is not int or not 1 <= target <= 100000:
         raise ConfigError("征服基础目标分数须为 1 至 100000 之间的整数")
     with WRITE_LOCK:
@@ -2258,8 +2880,8 @@ def _commit(directory, desired, before, op):
     return changed
 
 
-def _checked_preview(config):
-    preview = preview_config(config)
+def _checked_preview(config, *, upstream=V03):
+    preview = preview_config(config, upstream=upstream)
     if not preview["valid"]:
         raise ConfigError(*preview["errors"])
     return preview
@@ -2274,11 +2896,17 @@ def save_repo(config):
         op.fields.update(row_count=preview["row_count"], target_files=list(names))
         with WRITE_LOCK:
             op.stage = "snapshot"
-            before = _snapshot(PATCHES, names)
+            folder = USER_DATA / "files" if PACKAGED else PATCHES
+            if PACKAGED:
+                folder.mkdir(parents=True, exist_ok=True)
+            before = _snapshot(folder, names)
             op.stage = "commit"
             desired = {name: preview["files"][name].encode("utf-8") for name in names if name != TWEAK_FILE}
-            desired[TWEAK_FILE] = _ini_update_bytes(before[TWEAK_FILE], preview["config"], update_tweaks)
-            changed = _commit(PATCHES, desired, before, op)
+            original = before[TWEAK_FILE]
+            if PACKAGED and original is None:
+                original = (PATCHES / TWEAK_FILE).read_bytes()
+            desired[TWEAK_FILE] = _ini_update_bytes(original, preview["config"], update_tweaks)
+            changed = _commit(folder, desired, before, op)
         op.emit("Repository configuration saved", saved=list(names), written=changed)
         return dict(saved=list(names), row_count=preview["row_count"])
 
@@ -2292,7 +2920,7 @@ def _ini_update_bytes(before, config, update):
     return update(before.decode("utf-8", errors="surrogateescape"), config).encode("utf-8", errors="surrogateescape")
 
 
-def _create_backup(game_dir, before, writes):
+def _create_backup(game_dir, before, writes, *, compat=None):
     backups = game_dir / BACKUP_ROOT
     if not _safe_entry(backups, directory=True):
         backups.mkdir(exist_ok=True)
@@ -2312,12 +2940,75 @@ def _create_backup(game_dir, before, writes):
     for name in files:
         dest = game_dir / f"{MOD_FILE}.{backup.name}.bak" if name == MOD_FILE else backup / name
         _atomic_write(dest, before[name])
-    _atomic_write(backup / "manifest.json", json_text(dict(files=files, absent=absent,
-                  config_bak=MOD_FILE in files)).encode("utf-8"))
+    compat = resolve_compatibility(game_dir) if compat is None else compat
+    manifest = dict(files=files, absent=absent, config_bak=MOD_FILE in files, upstream=compat["upstream"],
+                    identities=[compat["dinput8"], compat["bf1bot"]],
+                    sha256={name: hashlib.sha256(before[name]).hexdigest() for name in files})
+    _atomic_write(backup / "manifest.json", json_text(manifest).encode("utf-8"))
     return backup.name
 
 
-def _installed_semver(game_dir):
+def _proxy_product_version(path):
+    """Read the full SemVer from proxy/version.rc without loading the DLL."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    api = ctypes.WinDLL("version.dll", winmode=0x800)  # System32
+    size = api.GetFileVersionInfoSizeW(str(path), None)
+    if not size:
+        return None
+    block = ctypes.create_string_buffer(size)
+    if not api.GetFileVersionInfoW(str(path), 0, size, block):
+        raise ctypes.WinError()
+    value, length = ctypes.c_wchar_p(), ctypes.c_uint()
+    if not api.VerQueryValueW(block, r"\StringFileInfo\040904b0\ProductVersion",
+                              ctypes.byref(value), ctypes.byref(length)):
+        return None
+    version = value.value
+    try:
+        parse_version(version)
+    except ValueError:
+        return None
+    return version
+
+
+def _proxy_source():
+    dll = _proxy_dll_path()
+    identity = identify_upstream(dll)
+    actual = _proxy_product_version(dll) if identity["kind"] == "proxy" else None
+    expected, _ = read_version(REPO)
+    fix = "请重新解压完整补丁包。" if PACKAGED else "请运行 proxy/build.ps1 重新编译，再扫描目录。"
+    problem = None
+    if identity["kind"] == "missing":
+        problem = "缺少待部署的 dinput8.dll。" + fix
+    elif identity["kind"] != "proxy" or actual is None:
+        problem = "无法认证待部署的 dinput8.dll 或读取其 ProductVersion。" + fix
+    elif expected != RELEASE_VERSION.removeprefix("v"):
+        problem = "VERSION 已变化，请重启控制台。"
+    elif actual != expected:
+        problem = f"待部署的 dinput8.dll 版本为 {actual}，与 VERSION {expected} 不符。" + fix
+    elif PACKAGED:
+        manifest = read_json(REPO / "manifest.json")
+        if identity["sha256"] != manifest["files"]["files/dinput8.dll"].lower():
+            problem = "待部署的 dinput8.dll 与发行清单不符。" + fix
+    else:
+        inputs = [REPO / "VERSION", GUI / "upstreams.h", GUI / "test5_tuning.inc", REPO / "tools/component_version.ps1"]
+        inputs.extend(p for p in PROXY.iterdir() if p.suffix.lower() in {".c", ".inc", ".s", ".h", ".def", ".rc"}
+                      or p.name == "build.ps1")
+        built = dll.stat().st_mtime_ns
+        newer = next((p for p in inputs if p.stat().st_mtime_ns > built), None)
+        if newer:
+            problem = f"待部署的 dinput8.dll 早于 {newer.name}。" + fix
+    return dict(identity=identity, version=actual, problem=problem)
+
+
+def _installed_semver(game_dir, compat):
+    if compat["dinput8"]["kind"] != "proxy":
+        return None
+    # A previous console could change just the DLL and leave the installer marker behind.
+    actual = _proxy_product_version(game_dir / PROXY_FILE)
+    if actual is not None:
+        return actual
     try:
         marker = {m[2].lower(): _unquote(m[3]) for section, m, _ in
                   _ini_lines(_read_ini(game_dir / "bf1bot_patch_version.txt")) if not section and m}
@@ -2340,91 +3031,157 @@ PROXY_INSTALL_HINT = ("补丁代理需要游戏目录中有效的原版 bf1bot.d
 
 
 def _has_upstream_module(game_dir):
-    # Match Test-OriginalBf1BotDll in the installer. Existing files may be truncated or renamed proxies.
-    path = game_dir / "bf1bot.dll"
-    if not _safe_entry(path) or path.stat().st_size < OFFLINE_MOD_MIN_BYTES:
-        return False
-    with path.open("rb") as stream:
-        dos = stream.read(64)
-        if len(dos) != 64 or not dos.startswith(b"MZ"):
-            return False
-        pe_offset, = struct.unpack_from("<I", dos, 60)
-        if not 64 <= pe_offset <= 0x10000:
-            return False
-        stream.seek(pe_offset)
-        nt = stream.read(84)
-    return (len(nt) == 84 and nt[:6] == b"PE\0\0\x64\x86"
-            and struct.unpack_from("<H", nt, 22)[0] & 0x2000 != 0
-            and struct.unpack_from("<H", nt, 24)[0] == 0x20B
-            and struct.unpack_from("<I", nt, 80)[0] > 0xECA368)
+    return identify_upstream(Path(game_dir) / "bf1bot.dll")["kind"] == V03
 
 
-def _project_proxy_image(path):
-    if _safe_entry(path) and path.stat().st_size <= 2 * 1024 * 1024:
-        image = path.read_bytes()
-        if b"dinput8 proxy attach" in image:
-            return image
-    return None
-
-
-def _proxy_install_hint(game_dir):
-    if (game_dir / "BF1OFFLINE.exe").is_file() and not _has_upstream_module(game_dir):
+def _proxy_install_hint(game_dir, compat):
+    if compat["upstream"] in NATIVE_VERSIONS:
+        return None
+    if (game_dir / HOSTS[V03]).is_file() and compat["bf1bot"]["kind"] != V03:
         return PROXY_INSTALL_HINT
     return None
 
 
-def check_launch_proxy_layout(game_dir):
-    target = game_dir / PROXY_FILE
-    if not _safe_entry(target):
-        if _has_upstream_module(game_dir) or _installed_semver(game_dir):
-            raise ConfigError("此游戏目录缺少启动补丁所需的 dinput8.dll。请从完整补丁包运行「一键安装.bat」。")
-    elif _project_proxy_image(target) is not None and not _has_upstream_module(game_dir):
-        raise ConfigError(PROXY_INSTALL_HINT)
+def check_launch_proxy_layout(game_dir, compat=None):
+    compat = resolve_compatibility(game_dir) if compat is None else compat
+    if not compat["capabilities"]["launch"]["available"]:
+        raise ConfigError(compat["reason"])
+    return compat
 
 
-def _proxy_update_available(game_dir):
-    if _proxy_downgrade(_installed_semver(game_dir)):
-        return False
-    source, target = _proxy_dll_path(), game_dir / PROXY_FILE
-    if not _has_upstream_module(game_dir) or not source.is_file():
-        return False
-    if not _safe_entry(target):
-        return _project_proxy_image(source) is not None
-    if source.samefile(target):
-        return False
-    # When a DLL already exists, only preselect a replacement for our own proxy.
-    installed = _project_proxy_image(target)
-    if installed is None:
-        return False
-    supplied = _project_proxy_image(source)
-    return supplied is not None and supplied != installed
+def _proxy_deployment(game_dir, compat):
+    installed = _installed_semver(game_dir, compat)
+    downgrade = _proxy_downgrade(installed)
+    hint = _proxy_install_hint(game_dir, compat)
+    supplied, error = None, None
+    if compat["capabilities"]["copy_proxy_dll"]["available"] and not downgrade:
+        source = _proxy_source()
+        if source["identity"]["kind"] == "missing":
+            hint = source["problem"]
+        elif source["problem"]:
+            error = source["problem"]
+        else:
+            supplied = source["identity"]
+    update = supplied is not None and supplied["sha256"] != compat["dinput8"]["sha256"]
+    return supplied, dict(installed_version=installed, proxy_version=installed, proxy_downgrade_blocked=downgrade,
+                          proxy_install_hint=hint, proxy_source_error=error, proxy_update_available=update)
+
+
+def _offline_workspace(game, compat):
+    # The existing export/round-trip API can stage text files in an empty directory.
+    return not (game / "bf1.exe").exists() and all(item["kind"] == "missing" for item in
+               (compat["dinput8"], compat["bf1bot"], *compat["hosts"].values()))
+
+
+def _map_update(before, settings):
+    if not before:
+        raise ConfigError("未找到可编辑的 MapList.txt 地图轮换。")
+    def change(text, values):
+        current = parse_map_list(text)["mode"]
+        if current is None:
+            raise ConfigError("无法识别 MapList.txt 地图轮换，未写入。")
+        # A loaded first row must not flatten a rotation containing several modes.
+        return text if current == values["mode"] else update_map_list(text, values)
+    return _ini_update_bytes(before, settings, change)
+
+
+def _native_files(game, config, raw, write_config, upstream, names_text=None):
+    settings = dict(mod_config=config["mod_config"] if write_config else {},
+                    operations={k: config["operations"][k] for k in raw.get("operations", {})})
+    names = []
+    if write_config or settings["operations"]:
+        names.append(MOD_FILE)
+    if config["map_list"]["mode"] is not None:
+        names.append(MAP_FILE)
+    if names_text is not None:
+        names.append(NAME_FILE)
+    before = _snapshot(game, names)
+    desired = {}
+    if NAME_FILE in before:
+        desired[NAME_FILE] = names_text.encode("utf-8")
+    if MOD_FILE in before:
+        def update(text, values):
+            return update_game_config(text, values, upstream=upstream)
+        changed = _game_document(before[MOD_FILE], settings, update)
+        if changed or before[MOD_FILE] is not None:
+            desired[MOD_FILE] = changed
+    if MAP_FILE in before:
+        desired[MAP_FILE] = _map_update(before[MAP_FILE], config["map_list"])
+    return before, desired
 
 
 def deploy_to_game_dir(config, game_dir, options=None):
-    diagnostics.add_game_dir(game_dir)
+    with WRITE_LOCK:
+        return _deploy(config, _game_path(game_dir), options)
+
+
+def _deploy(config, game_dir, options, *, launch_profile=None, remember=None):
     with diagnostics.Operation("game_deploy", "validate", game_dir="<GAME_DIR>") as op:
-        preview = _checked_preview(config)
-        options = _object({} if options is None else options, {"write_mod_config", "copy_proxy_dll"}, "options")
+        options = _object({} if options is None else options, {"write_mod_config", "copy_proxy_dll", "restore_gameplay", "alpha_solo"}, "options")
         for name, value in options.items():
             _check_field(value, boolean(False, ""), name)
-        game_dir = _game_path(game_dir)
-        write_config = options.get("write_mod_config", False)
-        op.fields.update(write_mod_config=write_config, row_count=preview["row_count"])
-        with WRITE_LOCK:
-            if options.get("copy_proxy_dll"):
-                installed = _installed_semver(game_dir)
-                if _proxy_downgrade(installed):
-                    raise ConfigError(f"游戏目录已安装 v{installed}，不能用配置台 {RELEASE_VERSION} 覆盖 dinput8.dll。"
-                                      "请使用新版补丁包目录中的「参数控制台.bat」。")
-                if not _has_upstream_module(game_dir):
-                    raise ConfigError(PROXY_INSTALL_HINT)
-            copy_proxy = options["copy_proxy_dll"] if "copy_proxy_dll" in options else _proxy_update_available(game_dir)
-            install_hint = None if copy_proxy else _proxy_install_hint(game_dir)
-            op.fields["copy_proxy_dll"] = copy_proxy
-            op.emit("Deployment preflight passed")
-            # Keep one pristine snapshot of the files this console may overwrite.
-            ensure_vanilla_backup(game_dir)
-            op.stage = "snapshot"
+        compat = resolve_compatibility(game_dir)
+        native = compat["mode"] == "native"
+        if compat["state"] == "navigation_mismatch":
+            raise ConfigError(compat["reason"])
+        supplied, proxy = _proxy_deployment(game_dir, compat)
+        if options.get("copy_proxy_dll", True) and proxy["proxy_source_error"]:
+            raise ConfigError(proxy["proxy_source_error"])
+        copy_proxy = options.get("copy_proxy_dll", proxy["proxy_update_available"])
+        if copy_proxy:
+            if not compat["capabilities"]["copy_proxy_dll"]["available"]:
+                raise ConfigError(compat["capabilities"]["copy_proxy_dll"]["reason"] if native else PROXY_INSTALL_HINT)
+            if proxy["proxy_downgrade_blocked"]:
+                installed = proxy["installed_version"]
+                raise ConfigError(f"游戏目录已安装 v{installed}，请使用新版补丁包目录中的「参数控制台.bat」。")
+            if supplied is None:
+                raise ConfigError(proxy["proxy_install_hint"])
+        if compat["mode"] == "blocked" and not copy_proxy and not _offline_workspace(game_dir, compat):
+            raise ConfigError(compat["reason"])
+        if launch_profile is not None and not copy_proxy:
+            check_launch_proxy_layout(game_dir, compat)
+        solo = options.get("alpha_solo", False)
+        alpha = compat["upstream"] == ALPHA
+        if solo and not (alpha and native and compat["capabilities"]["test5_ai"]["available"]):
+            raise ConfigError("Alpha 单人优化组件未就绪，请重新扫描。")
+        # Both builds use the same OfflineAI settings, never the same binary.
+        config_version = TEST5 if solo else compat["upstream"]
+        preview = _checked_preview(config, upstream=config_version)
+        cfg = preview["config"]
+        if native:
+            for name in OFFLINE_FIELDS:
+                if (alpha and not solo) or not compat["capabilities"][name]["available"]:
+                    cfg["mod_config"][name] = None
+        write_config = options.get("write_mod_config", native or launch_profile is not None)
+        install_hint = None if copy_proxy else proxy["proxy_install_hint"]
+        op.fields.update(write_mod_config=write_config, row_count=preview["row_count"], copy_proxy_dll=copy_proxy)
+        if launch_profile is not None:
+            elite = cfg["elite_kits"]
+            expected = []
+            if not native and not cfg["rules"]["upstream_only"]:
+                if elite["enabled"] and elite["max_per_team"] and elite["classes"]:
+                    expected.append(ELITE_AI_MOD)
+                if elite["player_enabled"]:
+                    expected.append(ELITE_PLAYER_MOD)
+            selected = launch_profile_status(game_dir, launch_profile, native=native, expected=expected)
+            if not selected["ready"]:
+                raise ConfigError("启动方案不可用：" + selected["reason"])
+            if ((ELITE_AI_MOD in expected and not selected["ai_elite_ready"]) or
+                    (ELITE_PLAYER_MOD in expected and not selected["player_elite_ready"])):
+                raise ConfigError("所选资源方案不支持已启用的人机或玩家精英兵。")
+        op.emit("Deployment preflight passed")
+        op.stage = "snapshot"
+        target = _solo_settings(game_dir) if solo else game_dir
+        if native:
+            names = preview["files"].get(NAME_FILE) if compat["capabilities"]["test5_priority"]["available"] else None
+            before, desired = _native_files(target, cfg, config, write_config, config_version, names)
+            # Older packages copied v0.3's opt-out into the isolated Alpha folder.
+            if solo and _solo_disabled(target):
+                before.update(_snapshot(target, [TWEAK_FILE]))
+                desired[TWEAK_FILE] = _ini_update_bytes(
+                    before[TWEAK_FILE], {"upstream_only": ("upstream_only", "0")},
+                    lambda text, fields: _update_ini_section(text, {}, "rules", fields))
+        else:
             files = list(DEPLOY_FILES if copy_proxy else (PATCH_FILE, SPOT_FILE, MOD_FILE, TWEAK_FILE))
             if MOD_FILE in files and not write_config and not operations_active(preview["config"]["operations"]):
                 files.remove(MOD_FILE)
@@ -2442,18 +3199,31 @@ def deploy_to_game_dir(config, game_dir, options=None):
                 desired[NAME_FILE] = preview["files"][NAME_FILE].encode("utf-8")
             if preview["config"]["map_list"]["mode"] is not None:
                 op.stage = "parse"
-                desired[MAP_FILE] = _ini_update_bytes(before[MAP_FILE], preview["config"]["map_list"], update_map_list)
+                desired[MAP_FILE] = _map_update(before[MAP_FILE], cfg["map_list"])
             if write_config:
                 op.stage = "parse"
-                if preview["config"]["rules"]["upstream_only"]:
+                cfg = preview["config"]
+                if cfg["rules"]["upstream_only"] and options.get("restore_gameplay", True):
                     for prior in reversed(list_backups(game_dir)):
                         if MOD_FILE in prior["files"] or MOD_FILE in prior["absent"]:
                             backup = game_dir / BACKUP_ROOT / prior["id"]
+                            metadata = read_json(backup / "manifest.json")
+                            if metadata.get("upstream", compat["upstream"]) != compat["upstream"]:
+                                continue
                             existed = MOD_FILE in prior["files"]
                             original = _game_document(_backup_file(backup, MOD_FILE, prior["config_bak"]).read_bytes()) if existed else ""
                             merged = _game_document(before[MOD_FILE], original, restore_gameplay)
                             desired[MOD_FILE] = merged if merged or existed else None
                             break
+                    if options.get("restore_gameplay"):
+                        # The stock scene restores first, then applies explicit edits made on top of it.
+                        restored = desired.get(MOD_FILE, before[MOD_FILE])
+                        def overlay(text, config):
+                            return update_operations(update_mod_config(text, config["mod_config"]),
+                                                     config["operations"], reset_existing=False)
+                        merged = _game_document(restored, cfg, overlay)
+                        if merged or restored is not None:
+                            desired[MOD_FILE] = merged
                 else:
                     desired[MOD_FILE] = _game_document(before[MOD_FILE], preview["config"], update_game_config)
             elif operations_active(preview["config"]["operations"]):
@@ -2464,24 +3234,75 @@ def deploy_to_game_dir(config, game_dir, options=None):
                                                       update_operations)
             if copy_proxy:
                 op.stage = "snapshot"
-                source = _proxy_dll_path()
-                if not _safe_entry(source):
-                    raise ConfigError(f"compiled proxy not found: {source}", category="not_found")
-                desired[PROXY_FILE] = source.read_bytes()
-            op.stage = "backup"
-            backup_id = _create_backup(game_dir, before, desired)
-            op.fields["backup_id"] = backup_id
-            op.emit("Deployment backup created", target_files=list(desired))
-            op.stage = "commit"
-            try:
-                changed = _commit(game_dir, desired, before, op)
-            except ConfigError as exc:
-                op.fields["rollback_hint"] = f"Restore backup {backup_id} from the game directory panel"
-                raise ConfigError(*exc.errors, f"backup available: {backup_id}") from exc
-            elite_profile = elite_profile_status(game_dir)
+                desired[PROXY_FILE] = _proxy_dll_path().read_bytes()
+                if hashlib.sha256(desired[PROXY_FILE]).hexdigest() != supplied["sha256"]:
+                    raise ConfigError("待部署的代理已变化。")
+        op.stage = "backup"
+        if not solo:
+            ensure_vanilla_backup(game_dir)
+        backup_id = _create_backup(target, before, desired, compat=compat)
+        op.fields["backup_id"] = backup_id
+        op.emit("Deployment backup created", target_files=list(desired))
+        op.stage = "commit"
+        if _snapshot(target, before) != before:
+            raise ConfigError("部署前文件已变化，请重新读取。")
+        if resolve_compatibility(game_dir) != compat:
+            raise ConfigError("部署前上游或宿主已变化，请重新扫描。")
+        try:
+            changed = _commit(target, desired, before, op)
+        except ConfigError as exc:
+            op.fields["rollback_hint"] = f"Restore backup {backup_id} from the game directory panel"
+            raise ConfigError(*exc.errors, f"backup available: {backup_id}") from exc
+        op.stage = "verify"
+        try:
+            if _snapshot(target, desired) != desired:
+                raise ConfigError("部署文件复核失败。")
+            after = resolve_compatibility(game_dir)
+            if copy_proxy:
+                if (after["dinput8"] != supplied or after["bf1bot"] != compat["bf1bot"]
+                        or after["hosts"] != compat["hosts"] or after["mode"] != "legacy_v03"):
+                    raise ConfigError("代理部署后身份复核失败。")
+            elif after != compat:
+                raise ConfigError("部署期间上游或宿主已变化。")
+            elite_profile = elite_profile_status(game_dir, [] if native else None)
+            result = dict(game_dir=str(game_dir), backup_id=backup_id, written=changed, row_count=preview["row_count"],
+                          elite_profile=elite_profile, proxy_install_hint=install_hint, compatibility=after,
+                          capabilities=after["capabilities"])
+            if launch_profile is not None:
+                current = launch_profile_status(game_dir, launch_profile, native=native)
+                if current != selected:
+                    raise ConfigError("部署后资源方案与预检不一致。")
+                name, args = _launch_arguments(game_dir, current, native, solo=target if solo else None)
+                if remember is not None:
+                    remember(str(game_dir), "game", launch_profile=launch_profile)
+                op.stage = "launch"
+                if solo:
+                    exe = _prepare_solo(game_dir, target, after, current)
+                    subprocess.Popen(f'"{exe}" {args}', cwd=target, env={**os.environ, "BF1BOT_ALPHA_SOLO": "1"})
+                else:
+                    os.startfile(str(game_dir / after["host"]), arguments=args, cwd=str(game_dir))
+                if alpha:
+                    op.emit("Alpha launch submitted", launch_mode="solo" if solo else "host",
+                            executable=after["host"], game_build=after["game_build"], patch_version=RELEASE_VERSION)
+                result.update(launched=True, host=after["host"], profile=name, arguments=args)
+        except (OSError, ValueError) as exc:
+            # Never replace a DLL that another installer switched during this transaction.
+            op.stage = "rollback"
+            undo = {n: before[n] for n in changed if n != PROXY_FILE or identify_upstream(game_dir / n) == supplied}
+            _commit(target, undo, _snapshot(target, undo), op)
+            raise ConfigError(f"{exc} 备份编号 {backup_id}") from exc
+        op.stage = "commit"
         op.emit("Deployment committed", written=changed)
-        return dict(game_dir=str(game_dir), backup_id=backup_id, written=changed, row_count=preview["row_count"],
-                    elite_profile=elite_profile, proxy_install_hint=install_hint)
+        return result
+
+
+def deploy_and_launch(config, game_dir, options=None, *, profile="auto", remember=None):
+    from gui.server import _game_launch_guard
+    game = _game_path(game_dir)
+    if not is_valid_launch_profile_key(profile):
+        raise ConfigError("未知的启动方案。")
+    with WRITE_LOCK, _game_launch_guard(game, strict=True):
+        return _deploy(config, game, options, launch_profile=profile, remember=remember)
 
 
 def _backup_contents(path):
@@ -2499,7 +3320,8 @@ def _backup_contents(path):
     use_bak = manifest.get("config_bak") is True
     if any(not _safe_entry(_backup_file(path, name, use_bak)) for name in files):
         raise ConfigError(f"incomplete backup: {path.name}")
-    return dict(id=path.name, files=files, absent=absent, config_bak=use_bak)
+    return dict(id=path.name, files=files, absent=absent, config_bak=use_bak,
+                upstream=manifest.get("upstream"))
 
 
 def _backup_file(backup, name, config_bak):
@@ -2521,14 +3343,20 @@ def list_backups(game_dir):
     return results
 
 
-def rollback_backup(game_dir, backup_id):
+def rollback_backup(game_dir, backup_id, *, alpha_solo=False):
     with diagnostics.Operation("game_rollback", "validate", game_dir="<GAME_DIR>") as op:
         game_dir = _game_path(game_dir)
         if not isinstance(backup_id, str) or not BACKUP_ID.fullmatch(backup_id):
             raise ConfigError("invalid backup ID")
         op.fields["backup_id"] = backup_id
-        root = game_dir / BACKUP_ROOT
+        original = game_dir
         with WRITE_LOCK:
+            compat = resolve_compatibility(original)
+            if alpha_solo:
+                if alpha_solo is not True or not compat["capabilities"]["test5_ai"].get("solo_only"):
+                    raise ConfigError("请选择已验证的 Alpha 单人目录。")
+                game_dir = _solo_path(original)
+            root = game_dir / BACKUP_ROOT
             op.stage = "backup"
             if not _safe_entry(root, directory=True):
                 raise ConfigError("backup directory not found", category="not_found")
@@ -2538,19 +3366,40 @@ def rollback_backup(game_dir, backup_id):
             op.stage, op.category = "snapshot", None
             restore = {name: _backup_file(backup, name, manifest["config_bak"]).read_bytes()
                        for name in manifest["files"]} | dict.fromkeys(manifest["absent"])
+            if compat["mode"] == "blocked" and not _offline_workspace(game_dir, compat):
+                raise ConfigError(compat["reason"])
+            metadata = read_json(backup / "manifest.json")
+            if "sha256" in metadata:
+                if any(hashlib.sha256(restore[n]).hexdigest() != metadata["sha256"].get(n) for n in manifest["files"]):
+                    raise ConfigError("备份 SHA-256 不符，已停止回退。")
+            if metadata.get("upstream") != compat["upstream"] and ("upstream" in metadata or compat["upstream"] in NATIVE_VERSIONS):
+                raise ConfigError("备份上游身份与当前目录不符。")
+            allowed = {MOD_FILE, MAP_FILE}
+            if alpha_solo:
+                allowed.add(TWEAK_FILE)
+            if compat["capabilities"]["test5_priority"]["available"]:
+                allowed.add(NAME_FILE)
+            if compat["upstream"] in NATIVE_VERSIONS and set(restore) - allowed:
+                raise ConfigError("v0.4 仅允许回退原生配置。")
+            if PROXY_FILE in restore:
+                if (compat["mode"] != "legacy_v03" or compat["dinput8"]["kind"] != "proxy" or
+                        (restore[PROXY_FILE] is not None and identify_upstream(backup / PROXY_FILE)["kind"] != "proxy")):
+                    raise ConfigError("代理备份身份不匹配，拒绝覆盖 dinput8.dll。")
             before = _snapshot(game_dir, restore)
             if MOD_FILE in restore and before[MOD_FILE] is not None:
                 prior = _game_document(restore[MOD_FILE])
-                merged = _game_document(before[MOD_FILE], prior, restore_gameplay)
+                allowed = GAME_KEYS if alpha_solo else GAME_KEYS_BY_VERSION.get(compat["upstream"], LEGACY_KEYS)
+                merged = _game_document(before[MOD_FILE], prior, lambda text, old: restore_gameplay(text, old, allowed=allowed))
                 if merged or restore[MOD_FILE] is not None:
                     restore[MOD_FILE] = merged
                 if restore[MOD_FILE] != before[MOD_FILE]:
-                    _create_backup(game_dir, {MOD_FILE: before[MOD_FILE]}, {MOD_FILE: restore[MOD_FILE]})
+                    _create_backup(game_dir, {MOD_FILE: before[MOD_FILE]}, {MOD_FILE: restore[MOD_FILE]}, compat=compat)
             op.stage = "commit"
             _commit(game_dir, restore, before, op)
         op.stage = "rollback"
         op.emit("Deployment backup restored", restored=manifest["files"], removed=manifest["absent"])
-        return dict(game_dir=str(game_dir), backup_id=backup_id, restored=manifest["files"], removed=manifest["absent"])
+        return dict(game_dir=str(original), backup_id=backup_id, restored=manifest["files"],
+                    removed=manifest["absent"], upstream=compat["upstream"])
 
 
 def _runtime_logs(game_dir):
@@ -2562,6 +3411,205 @@ def _runtime_logs(game_dir):
 def _numbers(text, *fields):
     tokens = dict((k, int(v)) for k, v in re.findall(r"\b([a-z_]+)=(\d+)\b", text))
     return {key: tokens[key] for key in fields if key in tokens}
+
+
+def _solo_combat_report(last):
+    settings = re.findall(rb"solo tuning global=(\d+) dealt=(\d+) taken=(\d+) bots=(\d+) aim=(\d+) boost=([01])", last)
+    if not settings:
+        return {}
+    total, dealt, taken, bots, aim, boost = map(int, settings[-1])
+    damage = f"上次读取 · 输出 {total*dealt/100:g}% · 承伤 {total*taken/100:g}% · 人机互伤 {total*bots/100:g}%"
+    sight = f"上次读取 · 误差 {aim}% · 增强{'开' if boost else '关'}"
+    current = last.rsplit(b"solo tuning ", 1)[-1]
+    samples = re.findall(rb"solo applied outgoing=(\d+) incoming=(\d+) bots=(\d+) unmatched=(\d+) "
+                         rb"last=([\d.]+)/([\d.]+) aim_native=([\d.]+) aim_calls=(\d+) adjusted=(\d+)([^\r\n]*)", current)
+    if not samples:
+        return dict(aim_log=sight+" · 等待对局采样", damage_log=damage+" · 等待对局采样")
+    out, inc, ai, skipped, before, after, native, calls, changes, extra = (x.decode("ascii") for x in samples[-1])
+    proof = re.search(r" soldier=1 invalid=(\d+) ready=(\d+) firing=(\d+) spread=(\d+) "
+                      r"hp_samples=(\d+) hp_down=(\d+) hit=([\d.]+)/([\d.]+) hp=([\d.]+)/(-?[\d.]+) "
+                      r"taken_samples=(\d+) taken_down=(\d+) taken_hit=([\d.]+)/([\d.]+) taken_hp=([\d.]+)/(-?[\d.]+)", extra)
+    if not proof:
+        return dict(aim_log=sight+"。旧版只记录了瞄准计算，无法核实开火指令",
+                    damage_log=damage+"。旧版记录来自载具，无法核实步兵扣血")
+    invalid, ready, firing, spread, *pairs = proof.groups()
+    damage += f"。步兵结算前调整输出 {out} 次、承伤 {inc} 次、人机互伤 {ai} 次"
+    for label, multiplier, sample in (("玩家打人机", total*dealt, pairs[:6]), ("人机打玩家", total*taken, pairs[6:])):
+        observed, lowered, raw, scaled, hp0, hp1 = sample
+        if int(lowered):
+            damage += f"。{label}确认扣血 {lowered} 次，最近原值 {raw} → 送入 {scaled}，生命值 {hp0} → {hp1}"
+        elif multiplier != 10000:
+            damage += f"。{label}配对 {observed} 次，尚未确认实际扣血"
+    if int(skipped):
+        damage += f"。另有 {skipped} 次未确认目标，已跳过"
+    sight += (f"。MSK 误差系数 {native}，步兵开火指令 {firing} 次，其中额外偏移 {spread} 次。"
+              "一次指令不等于一发子弹，不能据此推算命中率")
+    return dict(aim_log=sight, damage_log=damage)
+
+
+def test5_last_run(game, *, diy=False, loadout=False, rules=False, report=None):
+    path = game / "bf1bot_test5.log"
+    if not _safe_entry(path):
+        return None
+    with path.open("rb") as stream:
+        size = path.stat().st_size
+        start = max(0, size - 524288)
+        stream.seek(start)
+        last = stream.read(size-start)
+        # A long Alpha match can fill the entire tail with periodic samples.
+        # Include its actual client start before filtering by PID.
+        if game.name == ALPHA_SOLO:
+            blocks = [last]
+            head = last
+            while start and not re.search(rb"pid=\d+\] Alpha solo v2 stage=(client|bootstrap|rejected)", head):
+                length = min(start, 524288)
+                start -= length
+                stream.seek(start)
+                blocks.append(stream.read(length))
+                head = blocks[-1] + head[:64]
+            last = b"".join(reversed(blocks))
+    if game.name == ALPHA_SOLO:
+        # A bootstrap process exits before MSK creates the actual game window.
+        stages = list(re.finditer(rb"pid=(\d+)\] Alpha solo v2 stage=(bootstrap|client|rejected)", last))
+        if stages:
+            stage = stages[-1]
+            if stage[2] == b"rejected":
+                return "单人启动参数未通过检查，请使用新版控制台。"
+            if stage[2] == b"bootstrap":
+                return "仅检测到引导进程，尚未确认游戏进程加载。"
+            prefix = b"pid=" + stage[1] + b"]"
+            last = b"\n".join(line for line in last[stage.start():].splitlines() if prefix in line)
+            if b"stage=module_loaded" not in last:
+                return "游戏进程尚未确认加载 MSK 模组，请查看单人日志。"
+        elif b"Alpha solo v1" in last:
+            return "旧版日志无法确认游戏进程，请用修订版重新启动单人。"
+    last = last.rsplit(b"test5 AI start ", 1)[-1]
+    if b"disabled: upstream_only" in last:
+        return "原生模式，旧设置启用了仅运行原版模组"
+    if rules and b"test5 rules v5:" not in last and b"test5 AI summary:" in last:
+        return "规则版已安装，等待本版首次加载"
+    if report is not None and b"test5 rules v5:" in last:
+        samples = re.findall(rb"test5 sample bots=(\d+) alive=(\d+) mounted=(\d+) moving=(\d+) still=(\d+) appeared=(\d+) disappeared=(\d+)", last)
+        if samples:
+            bots, alive, mounted, moving, still, entered, exited = map(int, samples[-1])
+            report["movement_log"] = (f"上次采样 · 人机 {bots}，有角色 {alive}，乘车 {mounted}，"
+                                      f"移动 {moving}，静止 {still}，角色出现 {entered}，离开 {exited}")
+        events = re.findall(rb"test5 combat outgoing=(\d+) incoming=(\d+) bots=(\d+) other=(\d+)", last)
+        if events:
+            outgoing, incoming, bots, other = map(int, events[-1])
+            report["combat_log"] = f"上次采样 · 玩家打出 {outgoing} 次，受到 {incoming} 次，人机互伤 {bots} 次，其他 {other} 次"
+        if b"test5 rules unavailable:" in last:
+            report["rules_log"] = "上次校验失败，载具、固定设施、伤害与人机等待规则未加载。"
+        elif b"test5 rules active " in last:
+            report["rules_log"] = "上次已读取规则" + ("，已为玩家保留载具" if b"stage=reserved " in last else "")
+            if game.name == ALPHA_SOLO:
+                report.update(_solo_combat_report(last))
+                report["cavalry_log"] = None
+                cavalry = last.rsplit(b"solo cavalry ", 1)
+                if len(cavalry) == 2:
+                    world = cavalry[1].rsplit(b"test5 elite stage=world_reset", 1)[-1]
+                    rider = re.findall(rb"solo rider peak=(\d+) redirected=(\d+) blocked=(\d+) fire=(\d+) lowered=(\d+) delayed=(\d+)", world)
+                    if rider:
+                        peak, redirected, blocked, fire, lowered, delayed = map(int, rider[-1])
+                        focus = "未限制同时追踪人数" if cavalry[1].startswith(b"limit=0 ") else f"同时追踪峰值 {peak} 人"
+                        report["cavalry_log"] = (
+                            f"你骑马时 · {focus}，跳过选你为目标 {redirected} 次，拦下额外开火指令 {blocked} 次。"
+                            f"剩余 {fire} 次开火指令中，{lowered} 次压低瞄点，{delayed} 次延迟跟枪。"
+                            if peak or redirected or blocked or fire else "本图暂未记录到你骑马时被步兵人机追踪。")
+    if report is not None and b"test5 priority v4:" in last:
+        status = []
+        if b"test5 priority unavailable" in last:
+            status.append("接入失败，保留 MSK 行为")
+        elif b"test5_priority installed=" in last:
+            status.append("已加载")
+            if b"test5 roster local=1" in last:
+                status.append("已识别本地玩家")
+            change = last.rsplit(b"test5 team from=", 1)
+            if len(change) == 2:
+                request = change[1]
+                checked = re.search(rb"test5 team check target=(\d+) actual=(\d+) teams=(\d+)/(\d+) confirmed=(\d)", request)
+                if checked:
+                    target, actual, a, b, ok = map(int, checked.groups())
+                    status.append(f"已确认换边至队伍 {actual}，双方 {a} 对 {b}" if ok else
+                                  f"换边未保持，目标队伍 {target}，现处队伍 {actual}")
+                elif b"confirmed=0" in request.splitlines()[0]:
+                    status.append("最近一次换边失败，仍在原队")
+                elif b"test5 team check unavailable" in request:
+                    status.append("换边后名单有变，未能复核")
+                else:
+                    status.append("已请求换边，待队伍名单确认")
+            if re.search(rb"test5 takeover [^\n]*confirmed=1", last):
+                status.append("已确认接替驾驶")
+            if b"confirmed=1 refill=1" in last:
+                status.append("已确认换座和补位")
+        else:
+            status.append("未启用")
+        report["priority_log"] = "上次启动 · " + " · ".join(status)
+    if report is not None and loadout and b"test5_loadout installed=3" in last:
+        recent = last.rsplit(b"test5 loadout v3:", 1)[-1]
+        loaded = re.search(rb"elite=(\d+) limit=(\d+) cooldown=(\d+) weapons=(\d+) gadgets=(\d+)", recent)
+        if loaded:
+            mask, limit, delay, weapons, gadgets = map(int, loaded.groups())
+            info = [f"精英每队 {limit} 人，冷却 {delay} 秒" if mask else "精英关闭",
+                    f"禁用武器 {weapons} 项、道具 {gadgets} 项"]
+            if (weapons or gadgets) and b"stage=filtered " in recent:
+                info.append("已筛除禁用候选")
+            if mask:
+                world = recent.rsplit(b"test5 elite stage=world_reset", 1)[-1]
+                modes = re.findall(rb"test5 elite mode=([A-Za-z0-9_]+)", last.rsplit(b"test5 elite stage=world_reset", 1)[-1])
+                requests = re.findall(rb"test5 elite team=\d+ bot=\d+ stage=submit result=(\d+)", world)
+                counts = re.findall(rb"test5 elite count active=(\d+)/(\d+) pending=(\d+) total=(\d+)/(\d+)(?: accepted=(\d+))?", world)
+                spawned = re.findall(rb"test5 elite team=(\d+) bot=\d+ kit=([A-Za-z]+) stage=spawned", world)
+                if not spawned and b"stage=selected" in world:
+                    verified = world.count(b"stage=primary_verified")
+                    info.append(f"配装通过 {verified} 次，部署获准 {requests.count(b'0')} 次")
+                stages = re.findall(rb"test5 elite [^\r\n]*?stage=(\w+)", world)
+                latest = stages[-1] if stages else None
+                if counts:
+                    a, b, pending, total_a, total_b = map(int, counts[-1][:5])
+                    info.insert(0, f"最近采样在场 · 队伍 1 有 {a} 人，队伍 2 有 {b} 人，待确认 {pending} 人")
+                    info.insert(1, f"本图累计确认出场 {total_a + total_b} 次（队伍 1 为 {total_a} 次，队伍 2 为 {total_b} 次）")
+                if spawned:
+                    team, name = spawned[-1]
+                    key = name.decode("ascii")
+                    title = "入侵者" if key == "Runner" else ELITE_CLASSES.get(key, "精英兵")
+                    info.insert(0, f"最近出场 · 队伍 {int(team)} {title}")
+                elif counts and counts[-1][5] and int(counts[-1][5]):
+                    info.append(f"游戏已接受 {int(counts[-1][5])} 次精英部署请求，等待确认角色出场")
+                elif b"stage=role_selector_unavailable" in last:
+                    info.append("当前客户端的职业切换功能未通过检查，已保留普通步兵")
+                elif latest in (b"build_rejected", b"loadout_rejected"):
+                    info.append("精英配装未通过检查，已改回普通步兵")
+                elif latest in (b"role_unavailable", b"role_restore_failed"):
+                    info.append("本队步兵出生职业未能确认，已取消这次精英部署")
+                elif requests and requests[-1] != b"0":
+                    info.append(f"最近一次精英部署未获通过（返回码 {int(requests[-1])}），已释放名额")
+                elif b"stage=spawn_unverified" in world:
+                    info.append("角色已出现，未核实精英外观与主装备，已释放名额")
+                elif b"stage=no_matching_kit" in world:
+                    info.append("有队伍暂未找到匹配职业，先部署普通步兵")
+                elif b"stage=not_deployed" in world or b"stage=loadout_rejected" in world:
+                    info.append("精英配装未能出场，已释放名额")
+                elif b"stage=primary_verified" in world:
+                    info.append("已核对配装表，尚未确认精英兵出场")
+                elif b"stage=selected" in world:
+                    info.append("已选职业，尚未核对主装备")
+                elif not counts:
+                    info.append("暂无精英配装记录")
+                if modes:
+                    mode = modes[-1].decode("ascii")
+                    info.insert(0, MODE_TITLES.get(mode, mode))
+            report["loadout_log"] = "上次游戏读取 · " + " · ".join(info)
+    match = re.search(rb"test5 AI summary: applied=(\d+)", last)
+    if loadout and b"test5 loadout unavailable" in last:
+        return "配装检查未通过，使用 MSK 配装"
+    if loadout and b"test5_loadout installed=3" not in last:
+        return "配装版已安装，等待首次启动" if match else "上次加载未通过，请查看 bf1bot_test5.log"
+    if match:
+        if diy and b"test5 AI controls v2" not in last:
+            return "调校版已安装，等待首次启动"
+        return f"上次加载 {int(match[1])} 处" + (" · 配装已加载" if loadout else "")
+    return "上次加载未通过，请查看 bf1bot_test5.log"
 
 
 def read_patch_log(path, pid=None):
@@ -2639,26 +3687,83 @@ def _file_info(path):
     return dict(exists=True, size=None if directory else info.st_size, mtime=info.st_mtime)
 
 
+def test5_legacy_rules(text):
+    """Only offer explicit, supported legacy keys. Keep all edits in the GUI draft."""
+    values = {}
+    for section, fields in (
+        ("rules", RULE_PARAMETERS), ("vehicle_claims", VEHICLE_CLAIM_PARAMETERS),
+        ("aircraft", AIRCRAFT_PARAMETERS | {"aa_acquisition_m": TEST5_RULES["aa_acquisition_m"]}), ("performance", PERFORMANCE_PARAMETERS),
+        ("operations", {"vehicle_spawn_grace_ms": TEST5_RULES["vehicle_spawn_grace_ms"]}),
+        ("mortar", {"aim_accuracy_pct": TEST5_RULES["aim_accuracy_pct"]}),
+        ("fixed_weapons", {"use_frequency_pct": TEST5_RULES["use_frequency_pct"]}),
+        ("vehicles", {"enable_bl9_howitzer": TEST5_RULES["enable_bl9_howitzer"]}),
+    ):
+        specs = {k: TEST5_RULES[k] for k in fields.keys() & TEST5_RULES.keys() if TEST5_RULES[k]["type"] != "enum"}
+        values.update(_read_numeric_section(text, section, specs, include_defaults=False))
+    for section, m, _ in _ini_lines(text):
+        if section != "rules" or not m:
+            continue
+        key = m[2].lower()
+        if key in ("team1_faction", "faction_weapons") and key not in values:
+            val = _unquote(m[3]).strip().lower()
+            if val in TEST5_RULES[key]["choices"]:
+                values[key] = val
+    for name, banned in _read_numeric_section(text, "rules", {k: RULE_PARAMETERS[k] for k in INFANTRY_BANS},
+                                              include_defaults=False).items():
+        if banned:
+            values["class_weight_" + name[4:]] = 0
+    respawn = _read_numeric_section(text, "respawn", RESPAWN_PARAMETERS, include_defaults=False)
+    if "enabled" in respawn:
+        values["RespawnEnabled"] = respawn["enabled"] and respawn.get("apply_to_bots", True)
+    if "seconds" in respawn:
+        values["RespawnSeconds"] = respawn["seconds"]
+    if "bot_extra_seconds" in respawn:
+        values["bot_extra_seconds"] = respawn["bot_extra_seconds"]
+    return {k: v for k, v in values.items() if v is not None}
+
+
 def inspect_game_dir(game_dir):
     with diagnostics.Operation("game_inspect", "validate", game_dir="<GAME_DIR>") as op:
         game_dir = _game_path(game_dir)
         op.stage = "inspect"
         with WRITE_LOCK:
-            installed = _installed_semver(game_dir)
-            downgrade = _proxy_downgrade(installed)
+            compat = resolve_compatibility(game_dir)
+            _, proxy = _proxy_deployment(game_dir, compat)
             result = dict(
                 game_dir=str(game_dir),
                 files={name: _file_info(game_dir / name) for name in GAME_FILES},
-                installed_version=installed,
-                proxy_downgrade_blocked=downgrade,
-                proxy_install_hint=_proxy_install_hint(game_dir),
-                proxy_update_available=not downgrade and _proxy_update_available(game_dir),
-                elite_profile=elite_profile_status(game_dir),
-                patch_log=read_patch_log(game_dir / LOG_FILE),
+                **proxy, upstream=compat["upstream"],
+                compatibility=compat, capabilities=compat["capabilities"],
+                elite_profile=elite_profile_status(game_dir, [] if compat["upstream"] in NATIVE_VERSIONS else None),
+                test5_last_run=None, loadout_log=None,
+                patch_log=None if compat["upstream"] in NATIVE_VERSIONS else read_patch_log(game_dir / LOG_FILE),
                 runtime_logs=[dict(name=path.name, path=str(path), pid=int(RUNTIME_NAME.fullmatch(path.name)[1]),
                                    **_file_info(path)) for path in _runtime_logs(game_dir)[:20]],
                 backups=list_backups(game_dir),
             )
+            if compat["capabilities"]["test5_ai"]["available"]:
+                run_dir = _solo_path(game_dir) if compat["upstream"] == ALPHA else game_dir
+                if compat["upstream"] == ALPHA:
+                    result["solo_backups"] = list_backups(run_dir) if run_dir.is_dir() else []
+                result["test5_last_run"] = test5_last_run(run_dir, diy=compat["capabilities"]["test5_diy"]["available"],
+                    loadout=compat["capabilities"]["test5_loadout"]["available"],
+                    rules=compat["capabilities"]["test5_rules"]["available"], report=result)
+            try:
+                mod_path = game_dir / MOD_FILE
+                if _safe_entry(mod_path):
+                    gameplay = _game_document(mod_path.read_bytes())
+                    result["native_config"] = parse_mod_config(gameplay)
+                    result["native_switches"] = result["native_config"]["bots_switches"]
+                    result["operations"] = parse_operations(gameplay)
+                tweaks = game_dir / TWEAK_FILE
+                text = _read_ini(tweaks) if _safe_entry(tweaks) else ""
+                if compat["capabilities"]["test5_rules"]["available"]:
+                    result["legacy_rules"] = test5_legacy_rules(text)
+                aa = next((_win32_uint(m[3]) for section, m, _ in _ini_lines(text)
+                           if section == "aircraft" and m and m[2].lower() == "aa_acquisition_m"), 800)
+                result["aa_acquisition_m"] = max(300, min(1500, aa))
+            except (ConfigError, OSError):
+                result["settings_warning"] = "无法读取目录中的部分玩法设置。「保留」项以游戏文件为准。"
         patch = result["patch_log"]
         summary = None
         if patch:
@@ -2766,19 +3871,42 @@ def _preset(path, preset_id, builtin):
     config = entry["config"]
     if not builtin and isinstance(config, dict):
         switches = config.get("mod_config", {}).get("bots_switches", {})
-        for retired in ("Loadout", "Spawn", "Simulate", "RandomClassRanks", "GeometryProbe", "VehicleProbe"):
+        for retired in ("Squad", "Loadout", "Spawn", "Simulate", "RandomClassRanks", "GeometryProbe", "VehicleProbe"):
             switches.pop(retired, None)
     if not builtin and isinstance(config, dict) and "weapon_extensions" not in config:
         # Earlier user presets without this field selected only the baseline.
         config = config | {"weapon_extensions": {}}
-    return dict(id=preset_id, builtin=builtin, name=entry["name"], description=entry["description"],
-                config=normalize_config(config))
+    normalized = normalize_config(config)
+    result = dict(id=preset_id, builtin=builtin, name=entry["name"], description=entry["description"], config=normalized)
+    if not builtin and not any(normalized["mod_config"][k] is not None for k in TEST5_RULES):
+        imported = {}
+        for group in ("rules", "aircraft", "vehicle_claims", "performance", "respawn"):
+            for k in config.get(group, {}):
+                if k in TEST5_RULES:
+                    imported[k] = normalized[group][k]
+        for k in INFANTRY_BANS:
+            if normalized["rules"][k]:
+                imported["class_weight_" + k[4:]] = 0
+        for _, group, k in WEAPON_INI_PARAMETERS:
+            if k in TEST5_RULES and k in config.get("modules", {}).get(group, {}):
+                imported[k] = normalized["modules"][group][k]
+        timing = config.get("respawn", {})
+        if "enabled" in timing:
+            imported["RespawnEnabled"] = timing["enabled"] and timing.get("apply_to_bots", True)
+        if "seconds" in timing:
+            imported["RespawnSeconds"] = timing["seconds"]
+        result["legacy_rules"] = imported
+    return result
+
+
+def _user_presets():
+    return USER_DATA / "gui/presets/user" if PACKAGED else PRESETS / "user"
 
 
 def list_presets():
     with WRITE_LOCK:
         entries = [_preset(PRESETS / f"{key}.json", key, True) for key in BUILTINS]
-        users = PRESETS / "user"
+        users = _user_presets()
         if _safe_entry(users, directory=True):
             entries.extend(_preset(path, path.stem, False) for path in sorted(users.glob("user-*.json"))
                            if ID.fullmatch(path.stem) and _safe_entry(path))
@@ -2793,18 +3921,18 @@ def _diagnostic_preset_id(preset_id):
     return f"user-<PRESET>-{match[1]}" if match else "<PRESET>"
 
 
-def save_preset(name, description, config):
+def save_preset(name, description, config, *, upstream=V03):
     with diagnostics.Operation("preset_save", "validate") as op:
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
             raise ConfigError("preset name must contain 1..100 characters")
         if not isinstance(description, str) or len(description) > 1000:
             raise ConfigError("preset description must contain at most 1000 characters")
-        preview = _checked_preview(config)
+        preview = _checked_preview(config, upstream=upstream)
         with WRITE_LOCK:
             op.stage = "commit"
-            users = PRESETS / "user"
+            users = _user_presets()
             if not _safe_entry(users, directory=True):
-                users.mkdir(exist_ok=True)
+                users.mkdir(parents=True, exist_ok=True)
             stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "preset"
             preset_id = f"user-{stem}-{uuid.uuid4().hex[:10]}"
             op.fields["preset_id"] = _diagnostic_preset_id(preset_id)
@@ -2822,7 +3950,7 @@ def delete_preset(preset_id):
             category = "security_guard" if isinstance(preset_id, str) and preset_id in BUILTINS else "validation_error"
             raise ConfigError("only user preset IDs can be deleted", category=category)
         with WRITE_LOCK:
-            users = PRESETS / "user"
+            users = _user_presets()
             path = users / f"{preset_id}.json"
             if not _safe_entry(users, directory=True) or not _safe_entry(path):
                 raise FileNotFoundError("user preset not found")
@@ -2848,14 +3976,13 @@ def _proxy_dll_path():
 
 def _proxy_status():
     dll = _proxy_dll_path()
+    candidate = _proxy_source()
     source = PROXY / "proxy.c"
     source_info, dll_info = _file_info(source), _file_info(dll)
     gcc = shutil.which("gcc") or next(
         (str(path) for location in (r"C:\msys64\ucrt64\bin", r"C:\msys64\mingw64\bin", r"C:\msys64\clang64\bin")
          if (path := Path(location) / "gcc.exe").is_file()), None,
     )
-    needs_recompile = not dll_info["exists"] or (
-        source_info["mtime"] is not None and source_info["mtime"] > dll_info["mtime"]
-    )
     return dict(dll=dict(path=str(dll), **dll_info), source=dict(path=str(source), **source_info),
-                gcc_available=gcc is not None, gcc_path=gcc, needs_recompile=needs_recompile)
+                gcc_available=gcc is not None, gcc_path=gcc, needs_recompile=bool(candidate["problem"]),
+                version=candidate["version"], problem=candidate["problem"])

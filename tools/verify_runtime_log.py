@@ -26,7 +26,8 @@ HEADER = re.compile(r"^ms=(\d+) thread=\d+ (\w+)")
 FIELDS = re.compile(r"(\w+)=([^\s]+)")
 MOVEMENT = set("""operations_retreat_phase_begin operations_retreat_phase_end navigation_goal
 frontline_task_invalidated navigation_stuck infantry_obstruction_probe vault_candidate vault_native_accepted vault_result
-route_local_recovery_begin route_local_recovery_result corridor_path_suspended alpha_infantry_spawn_actual""".split())
+route_local_recovery_begin route_local_recovery_result corridor_path_suspended alpha_infantry_spawn_actual
+door_route_registered door_route_rejected door_use door_transit_begin door_transit_result""".split())
 SWITCH_MS = 30000
 MORTAR_MODEL = "gameplay/gadgets/support/mortar/mortar_deployed_he"
 MORTAR_WINDOW_MS = 15000  # Stock Mortar_Projectile_Frag.TimeToLive is 15 seconds.
@@ -183,6 +184,22 @@ def read_log(lines, extra=None, movement=None, air_deployment=None):
             continue
         ms, event = int(h[1]), h[2]
         last = ms if last is None else max(last, ms)
+        if extra is not None and event in ("combat_capture", "combat_observation", "aircraft_native_discharge", "support_result"):
+            c = extra[0]
+            d = dict(FIELDS.findall(line))
+            if event == "combat_capture" and d.get("status") == "armed":
+                c["capture_armed"] += 1
+            elif event == "combat_observation" and "category" in d and "event" in d:
+                c["capture_rows"] += 1
+                c["capture_" + d["category"]] += 1
+                c["capture_" + d["category"] + "_" + d["event"]] += 1
+                if d["event"] == "hud_hp" and d.get("indicator_appended") == "1":
+                    c["capture_indicator"] += 1
+            elif event == "aircraft_native_discharge" and d.get("kind") == "bomb":
+                c["aircraft_bomb_discharges"] += 1
+            elif event == "support_result" and d.get("kind") in ("revive", "heal", "ammo") and d.get("observed_recipient_change") == "1":
+                c["support_changed_" + d["kind"]] += 1
+            continue
         if movement is not None and (event in MOVEMENT or event == "sparta_level_unload_cleanup"):
             movement.append((ms, event, dict(FIELDS.findall(line))))
         if event == "sparta_level_unload_cleanup":
@@ -293,10 +310,12 @@ def read_log(lines, extra=None, movement=None, air_deployment=None):
 def movement_stats(records):
     counts = Counter()
     stalls, phases, goals, repeated = [], [], {}, {}
+    rejected_doors = set()
     phase = None
     for ms, event, data in records:
         counts[event] += 1
         if event == "sparta_level_unload_cleanup":
+            rejected_doors.clear()
             goals.clear()
             repeated.clear()
             phase = None
@@ -324,6 +343,19 @@ def movement_stats(records):
             counts["vault_crossed"] += data["crossed"] == "1"
         elif event == "route_local_recovery_result":
             counts["recovery_moved"] += data["moved"] == "1"
+        elif event == "door_route_rejected":
+            entity = entity_id(data.get("entity"))
+            if entity and entity not in rejected_doors:
+                counts["door_rejected_entities"] += 1
+                rejected_doors.add(entity)
+            if data.get("failure") in ("1", "2"):
+                counts["door_failure_" + data["failure"]] += 1
+        elif event == "door_use" and data.get("before") == "1" and data.get("after") in ("2", "3"):
+            counts["door_opened"] += 1
+            counts["door_mate_opened"] += data.get("source") == "paired_leaf"
+        elif event == "door_transit_result" and data.get("crossed") in ("0", "1"):
+            counts["door_finished"] += 1
+            counts["door_crossed"] += data["crossed"] == "1"
     return counts, stalls, phases
 
 def vault_delays(records):
@@ -360,6 +392,38 @@ def print_vault(records, counts):
         print(f"  {label}：{duration}（同局同 bot，≤{seconds:g}s，n={len(samples)}）")
     print("  卡死日志晚于实际碰墙；该项不是首触墙延迟。")
 
+def shared_door_crossings(records):
+    """Count completed transits overlapping another bot on the same leaf."""
+    pending, doors, level = {}, {}, 0
+    for ms, event, data in records:
+        if event == "sparta_level_unload_cleanup":
+            level += 1
+            pending.clear()
+        if event not in ("door_transit_begin", "door_transit_result"):
+            continue
+        key = data.get("index"), entity_id(data.get("entity")), entity_id(data.get("life"))
+        if None in key:
+            continue
+        if event == "door_transit_begin":
+            pending[key] = ms
+        else:
+            start = pending.pop(key, None)
+            if start is not None and start < ms and data.get("crossed") in ("0", "1"):
+                doors.setdefault((level, key[1]), []).append((start, ms, key[0], data["crossed"] == "1"))
+    crossed = total = 0
+    for spans in doors.values():
+        spans.sort()
+        shared, active = set(), []
+        for i, (start, end, bot, _) in enumerate(spans):
+            active = [j for j in active if spans[j][1] > start]
+            for j in active:
+                if spans[j][2] != bot:
+                    shared.update((i, j))
+            active.append(i)
+        crossed += sum(spans[j][3] for j in shared)
+        total += len(shared)
+    return crossed, total
+
 
 def print_movement(records):
     counts, stalls, phases = movement_stats(records)
@@ -381,6 +445,37 @@ def print_movement(records):
           f"侧移触发 {counts['route_local_recovery_begin']}，位移成功 {counts['recovery_moved']}/{counts['route_local_recovery_result']}；"
           f"共享路径暂避 {counts['corridor_path_suspended']}")
     print_vault(records, counts)
+    if any(counts[key] for key in ("door_route_registered", "door_route_rejected", "door_use", "door_transit_begin", "door_transit_result")):
+        print(f"  门路线登记 {counts['door_route_registered']} 次；拒绝 {counts['door_route_rejected']} 次 / {counts['door_rejected_entities']} 扇"
+              f"（末次地面探测失败 {counts['door_failure_1']}、门间净空失败 {counts['door_failure_2']}）")
+        print(f"  开门命令 {counts['door_use']} 次，转为开启 {counts['door_opened']} 次（相邻门扇 {counts['door_mate_opened']}）；"
+              f"开始通行 {counts['door_transit_begin']} 次，有结果的通行中穿过 {counts['door_crossed']}/{counts['door_finished']}")
+        crossed, total = shared_door_crossings(records)
+        if total:
+            print(f"  与另一名人机同时以同一扇门为目标的完整记录中，穿过 {crossed}/{total}")
+
+def ai_tick_report(lines):
+    samples = over = 0
+    peak = -1
+    spot = None
+    for line in lines:
+        if "] perf_cpu " in line:
+            spot = None
+        elif "] perf_stats " in line:
+            spot = re.search(r"\bspot_calls=(\d+) spot_native=(\d+)\b.*?\bspot_us=(\d+)\b", line)
+        elif m := re.search(r"\] ai_tick_interval samples=(\d+) mean_ms=[\d.]+ max_ms=(\d+\.\d+) over_50ms=(\d+)\b", line):
+            samples += int(m[1])
+            over += int(m[3])
+            if float(m[2]) > peak:
+                peak = float(m[2])
+                detail = (f"；同窗口标记检查 {spot[1]} 次，原生标记 {spot[2]} 次，"
+                          f"标记钩子累计 {int(spot[3])/1000:.2f} ms") if spot else ""
+                if end := re.search(r"\bpeak_end_runtime_ms=(\d+)", line):
+                    detail += f"；峰值结束于运行日志 ms={end[1]}"
+            spot = None
+    if samples:
+        return f"AI tick 间隔：{samples} 次中 {over} 次超过 50 ms；最大 {peak:.2f} ms{detail}"
+
 
 def main(path):
     count, detail, objectives, points, ranges = Counter(), [], Counter(), Counter(), []
@@ -452,6 +547,17 @@ def main(path):
             print(f"    局 {game} objective={obj}：{n}")
     print(f"  主动标记相关遥测：{sum(count[e] for e in SPOT_EVENTS)} 条（v3 未注入标记）")
     print_movement(movement)
+    if count["capture_armed"] or count["capture_rows"]:
+        print(f"\n战斗观测：受击 {count['capture_hit']}，爆点 {count['capture_fx']}，L30 重弹 {count['capture_bomb']} 条。")
+        print(f"  玩家受击：服务端 {count['capture_hit_server_damage']}，客户端包 {count['capture_hit_client_packet']}，"
+              f"HUD {count['capture_hit_hud_hp']}（加入指示 {count['capture_indicator']}）。")
+        print(f"  爆点：迫击炮发射 {count['capture_fx_mortar_shot']}，服务端创建 {count['capture_fx_server_created']}，"
+              f"引爆 {count['capture_fx_server_detonated']}；客户端创建 {count['capture_fx_client_created']}，"
+              f"触发 {count['capture_fx_client_trigger']}，碰撞消息 {count['capture_fx_client_collision_sent']}，"
+              f"效果分支 {count['capture_fx_client_effect']}。")
+        print(f"  飞机投弹扣弹 {count['aircraft_bomb_discharges']} 次，与 L30 重弹探针分开计数。")
+        print(f"  支援任务观察到接收者变化：救起 {count['support_changed_revive']}，"
+              f"治疗 {count['support_changed_heal']}，补弹 {count['support_changed_ammo']}。")
     if air_deployment:
         print("\n空中突击部署（按服务端地图加载）")
         for i, air in enumerate(air_deployment, 1):
@@ -468,6 +574,8 @@ def main(path):
         starts = [i for i,line in enumerate(own) if "proxy attach" in line]
         own = own[starts[-1]:] if starts else []
         if own:
+            if report := ai_tick_report(own):
+                print(report)
             info = proxy_build_info(own[0])
             hooks = next((m[1] for line in own if (m := re.search(r"\bv35_hooks installed=(\d+)", line))), None)
             print(f"同 PID 代理版本 {info['version'] or '未记录'}，修订 {info['revision'] or '未记录'}，"

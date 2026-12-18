@@ -84,6 +84,11 @@ class VersionSelectionTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             game = Path(temp)
             marker = game / "bf1bot_patch_version.txt"
+            marker.write_text("version=9.9.9\nversion_scheme=semver\n", encoding="ascii")
+            self.assertEqual(updater.installed_version(game), (None, False))
+            (game / "dinput8.dll").write_bytes(b"MZ unrelated")
+            self.assertEqual(updater.installed_version(game), (None, False))
+            (game / "dinput8.dll").write_bytes(b"MZ dinput8 proxy attach patch summary:")
             for old in ("v3.5-r2-preview3", "3.5-r11", "3.6.14", "v12.4.7"):
                 marker.write_text("version=" + old, encoding="utf-8")
                 self.assertEqual(updater.installed_version(game), (old, True))
@@ -234,8 +239,8 @@ class PersistentUpdateTests(unittest.TestCase):
         self.args = Namespace(command="local", zip=self.path, desktop=self.root, channel="beta",
                               dry_run=False, non_interactive=True)
         self.enterContext(patch.object(updater, "PACKAGE_ROOT", self.old))
-        self.enterContext(patch.dict(os.environ, {"SystemRoot": str(self.root / "Windows"),
-                                                "LOCALAPPDATA": str(self.root / "AppData")}))
+        self.enterContext(patch.object(os, "environ", os.environ | {
+            "SystemRoot": str(self.root / "Windows"), "LOCALAPPDATA": str(self.root / "AppData")}))
         self.out, self.err = io.StringIO(), io.StringIO()
         self.enterContext(redirect_stdout(self.out))
         self.enterContext(redirect_stderr(self.err))
@@ -253,8 +258,9 @@ class PersistentUpdateTests(unittest.TestCase):
             self.assertIn(str(cwd / updater.INSTALLER), command)
             self.assertIn("-NonInteractive", command)
             self.assertEqual((cwd / updater.INSTALLER).read_bytes(), self.files[updater.INSTALLER])
-            self.assertEqual((cwd / "gui/presets/user/custom.json").read_bytes(), b"preserved")
-            self.assertEqual(json.loads((cwd / "gui/.gui_state.json").read_text("utf-8")), {"launch_profile": "frontline"})
+            self.assertFalse((cwd / "gui/presets/user/custom.json").exists())
+            self.assertFalse((cwd / "gui/.gui_state.json").exists())
+            self.assertEqual((self.old / "gui/presets/user/custom.json").read_bytes(), b"preserved")
             return subprocess.CompletedProcess(command, 0)
 
         with patch.object(updater.subprocess, "run", side_effect=install) as run:

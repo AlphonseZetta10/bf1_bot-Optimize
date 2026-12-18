@@ -14,7 +14,7 @@ import venv
 ROOT = Path(__file__).resolve().parents[1]
 PS_RELATIVE = "System32/WindowsPowerShell/v1.0/powershell.exe"
 RECORDER = r'''
-import json, sys, time
+import json, os, sys, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
@@ -24,10 +24,12 @@ if args == ["--detect-game"]:
 (root / "observed.json").write_text(json.dumps(args), encoding="utf-8")
 print("fixture progress", flush=True)
 time.sleep(0.55)
-output = Path(args[args.index("--output-dir") + 1]) if "--output-dir" in args else root
+output = (Path(args[args.index("--output-dir") + 1]) if "--output-dir" in args
+          else Path(os.environ["LOCALAPPDATA"]) / "BF1BOT-AI-Patch/exports")
 if output.name == "unwritable":
     print("fixture destination refused", file=sys.stderr, flush=True)
     raise SystemExit(1)
+output.mkdir(parents=True, exist_ok=True)
 result = output / "诊断包 (1).zip"
 result.write_bytes(b"fixture")
 print(f"诊断包已保存到 {result}", flush=True)
@@ -37,6 +39,8 @@ print("请手工提供诊断包。", flush=True)
 DRIVER = r'''
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+$env:LOCALAPPDATA = Join-Path $root 'test-account'
+$exports = Join-Path $env:LOCALAPPDATA 'BF1BOT-AI-Patch\exports'
 try {
     . (Join-Path $root 'scripts/collect_logs_ui.ps1')
     Add-Type -AssemblyName System.Windows.Forms
@@ -70,7 +74,7 @@ public static class DesktopKey {
     Until { $null -eq $state.Detector }
     Check ($state.Mode.SelectedIndex -eq 0) 'default mode is not full'
     Check ($state.Game.Text -eq (Join-Path $root '探测 & (游戏)')) 'detected game missing'
-    Check ($state.Output.Text -eq $root) 'default output'
+    Check ($state.Output.Text -eq $exports) 'default output'
     $h = $state.Mode.Handle
     [void][DesktopKey]::SendMessage($h, 0x100, [IntPtr]40, [IntPtr]0)
     Check ($state.Mode.SelectedIndex -eq 1) 'Down did not select compact'
@@ -111,13 +115,13 @@ public static class DesktopKey {
     $stage = 'reported failure'
     Until { $null -eq $state.Worker }
     Check ($state.ExitCode -eq 1 -and $state.Result.Text -eq 'fixture destination refused') 'explicit destination failure'
-    $state.Output.Text = $root
+    $state.Output.Text = $exports
     $form.AcceptButton.PerformClick()
     $stage = 'default destination'
     Until { $null -eq $state.Worker }
     [string[]]$record = Get-Content -LiteralPath (Join-Path $root 'observed.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     Check ($record.Count -eq 1 -and $record[0] -eq '--full') 'default did not preserve CLI fallback'
-    Check ($state.Result.Text -eq (Join-Path $root '诊断包 (1).zip')) 'default ZIP path'
+    Check ($state.Result.Text -eq (Join-Path $exports '诊断包 (1).zip')) 'default ZIP path'
     DialogKey $form Escape
     $form.Dispose()
     [IO.File]::WriteAllText((Join-Path $root 'disposition.txt'), 'passed')
@@ -224,7 +228,8 @@ class LogCollectorUITests(unittest.TestCase):
                                 ["--compact", "--game-dir", str(self.game), "--output-dir", str(self.output)])):
             with self.subTest(args=args):
                 proc = subprocess.run([os.environ["COMSPEC"], "/d", "/c", Path(self.bat).name, *args], cwd=self.package,
-                                      input=b"", capture_output=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+                                      input=b"", capture_output=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW,
+                                      env=os.environ | {"LOCALAPPDATA": str(self.package / "test-account")})
                 self.assertEqual(proc.returncode, 0, (proc.stdout + proc.stderr).decode("utf-8", "replace"))
                 self.assertIn("诊断包已保存到 ", proc.stdout.decode("utf-8"))
                 self.assertEqual(json.loads((self.package / "observed.json").read_bytes()), expected)

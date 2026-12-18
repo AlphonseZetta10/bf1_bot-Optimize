@@ -1,10 +1,7 @@
 /* gcc -O2 -Wall -Wextra proxy/tests/respawn_engine.c -o respawn_engine.exe
    respawn_engine.exe path/to/BF1OFFLINE-runtime.pe (decrypted research image) */
-#include <windows.h>
-#include <assert.h>
+#include "engine_fixture.h"
 #include <stddef.h>
-#include <stdio.h>
-#include <string.h>
 
 typedef struct { void **player_ref; float remaining; } Timer;
 typedef struct {
@@ -45,12 +42,7 @@ static void man_down(BYTE *game) {
 
 int main(int argc, char **argv) {
     assert(argc==2);
-    HANDLE file=CreateFileA(argv[1],GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
-    assert(file!=INVALID_HANDLE_VALUE);
-    HANDLE mapping=CreateFileMappingW(file,NULL,PAGE_READONLY|SEC_IMAGE,0,0,NULL);
-    assert(mapping);
-    BYTE *game=MapViewOfFile(mapping,FILE_MAP_READ,0,0,0);
-    assert(game);
+    BYTE *game=map_engine(argv[1]);
     /* Map, don't start the executable. The disk image has different bytes here. */
     assert(!memcmp(game+0x63d8500,"\x48\x89\x6c\x24\x18\x56\x48\x83\xec\x20",10));
     assert(!memcmp(game+0xd88cd5,"\x0f\x28\xc6\xe8\x53\x48\xc0\xff\x0f\x28\xf0",11));
@@ -81,8 +73,6 @@ int main(int argc, char **argv) {
     assert(permission(&c,player));
     man_down(game);
     UnmapViewOfFile(game);
-    CloseHandle(mapping);
-    CloseHandle(file);
     puts("PASS native death rounding, permission timer lists and vetoes, server/client ManDown readers");
     return 0;
 }

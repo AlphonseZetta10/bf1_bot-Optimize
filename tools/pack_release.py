@@ -21,6 +21,7 @@ if not __package__:
 
 from gui.release_version import CONFIG_SCHEMA_VERSION, FULL_SHA, UPSTREAM_COMPATIBILITY, build_info, manifest_build_info
 from tools.elite_deploy.verify_package import MOD_TITLES, VERDUN_FILENAME, verify_pair, verify_verdun
+from release.scripts.elite_profile import RECIPE as ELITE_RECIPE
 
 PROJECT = "BF1BOT AI Patch"
 CHECKSUM_NAME = "SHA256SUMS.txt"
@@ -28,7 +29,8 @@ DEFAULT_OBJDUMP = Path(r"C:\msys64\ucrt64\bin\objdump.exe")
 BASELINE = "gui/baseline_v35.json"
 EQUIPMENT_CATALOG = "gui/data/class_equipment.json"
 GUI_FILES = (
-    "gui/engine.py", "gui/server.py", "gui/logging_sys.py", "gui/frosty_layout.py", BASELINE, EQUIPMENT_CATALOG,
+    "gui/engine.py", "gui/server.py", "gui/compatibility.py", "gui/upstreams.h", "gui/test5_tuning.inc",
+    "gui/logging_sys.py", "gui/frosty_layout.py", BASELINE, EQUIPMENT_CATALOG,
     "gui/release_version.py", "gui/elite_resources.py", "gui/launch_gui.bat", "gui/launch_gui.ps1",
     "gui/static/index.html", "gui/static/app.js", "gui/static/styles.css", "gui/presets/v34_default.json",
     "gui/presets/no_mortar_infantry.json", "gui/presets/vanilla_conservative.json",
@@ -251,7 +253,7 @@ def checksum_line(archive: Path) -> str:
 
 
 def package_inputs(staging, info, proxy_dll, objdump_path, conquest_plugin, elite_plugin,
-                   elite_prepare, elite_mods, development, verdun_mod=None):
+                   elite_prepare, elite_mods, development, verdun_mod=None, elite_profile=None):
     if not development and (conquest_plugin is None or elite_plugin is None):
         raise ValueError("Release packages require both --conquest-plugin and --elite-plugin, and the elite helper")
     if elite_prepare is not None and elite_plugin is None:
@@ -285,6 +287,15 @@ def package_inputs(staging, info, proxy_dll, objdump_path, conquest_plugin, elit
             verify_pair(mods_dir)
         else:
             verify_pair(mods_dir, expected_release=info["version"])
+
+    if elite_profile is not None:
+        if elite_mods is None:
+            raise ValueError("--elite-profile requires --elite-mods")
+        from tools.elite_deploy.profile_recipe import build
+        dest = staging / "elite-profile.zip"
+        build(elite_profile, mods_dir, dest, info["version"])
+        entries[ELITE_RECIPE] = dest
+        entries["scripts/elite_profile.py"] = REPO / "release/scripts/elite_profile.py"
 
     if verdun_mod is not None:
         if verdun_mod.name != VERDUN_FILENAME:
@@ -347,6 +358,8 @@ def verified_manifest(archive: ZipFile, folder: str) -> dict:
     if contents & elite_mods:
         required.update(elite_mods)
     mods = elite_mods | {VERDUN_MOD}
+    if contents & {ELITE_RECIPE, "scripts/elite_profile.py"}:
+        required.update({ELITE_RECIPE, "scripts/elite_profile.py"} | elite_mods)
     optional = {CONQUEST_PLUGIN, VERDUN_MOD}
     for path in contents:
         runtime = path.startswith("gui/runtime/")
@@ -356,7 +369,7 @@ def verified_manifest(archive: ZipFile, folder: str) -> dict:
             continue
         if path not in required | optional:
             raise ValueError(f"Unexpected archive member: {path}")
-        if path not in mods and archive.getinfo(prefix + path).file_size > MAX_PAYLOAD_SIZE:
+        if path not in mods | {ELITE_RECIPE} and archive.getinfo(prefix + path).file_size > MAX_PAYLOAD_SIZE:
             raise ValueError(f"Oversized archive member: {path}")
     if not required <= contents:
         raise ValueError(f"Missing archive members: {sorted(required - contents)}")
@@ -460,7 +473,7 @@ def staging_parent(out_path: Path) -> Path:
 def build_zip(out_path: Path, objdump_path: Path, proxy_dll: Path, conquest_plugin: Path | None = None,
               elite_plugin: Path | None = None, elite_mods: Path | None = None, gui_runtime: Path | None = None,
               elite_prepare: Path | None = None, *, tag: str | None = None, development: bool = False,
-              verdun_mod: Path | None = None) -> None:
+              verdun_mod: Path | None = None, elite_profile: Path | None = None) -> None:
     if development and tag is not None:
         raise ValueError("--development and --tag cannot be combined")
     info = source_info(REPO, tag, require_tag=not development)
@@ -484,7 +497,7 @@ def build_zip(out_path: Path, objdump_path: Path, proxy_dll: Path, conquest_plug
         staged_pair.mkdir()
         staged_zip = staged_pair / out_path.name
         entries = package_inputs(staging, info, proxy_dll, objdump_path, conquest_plugin, elite_plugin,
-                                 elite_prepare, elite_mods, development, verdun_mod)
+                                 elite_prepare, elite_mods, development, verdun_mod, elite_profile)
         runtime = gui_runtime_files(gui_runtime)
         with ZipFile(staged_zip, "w", compression=ZIP_DEFLATED, compresslevel=9) as archive:
             for path, source in sorted(entries.items()):
@@ -521,6 +534,7 @@ def main(argv=None) -> int:
     parser.add_argument("--elite-plugin", type=Path, help="Compiled BF1EliteDeploy.dll")
     parser.add_argument("--elite-prepare", type=Path, help="Compiled BF1ElitePrepare.exe (defaults to the elite plugin directory)")
     parser.add_argument("--elite-mods", type=Path, help="Optional directory containing both exported elite .fbmod files")
+    parser.add_argument("--elite-profile", type=Path, help="Tested game/ModData profile with just the two matching elite mods; enables one-click install")
     parser.add_argument("--verdun-mod", type=Path, help=f"Optional standalone {VERDUN_FILENAME} export")
     parser.add_argument("--gui-runtime", type=Path, help="Local official Windows x64 embeddable ZIP for offline packaging")
     args = parser.parse_args(argv)
@@ -541,7 +555,7 @@ def main(argv=None) -> int:
                 parser.error("building requires --out with the versioned ZIP filename")
             build_zip(args.out, args.objdump, args.proxy, args.conquest_plugin, args.elite_plugin,
                       args.elite_mods, args.gui_runtime, args.elite_prepare, tag=args.tag,
-                      development=args.development, verdun_mod=args.verdun_mod)
+                      development=args.development, verdun_mod=args.verdun_mod, elite_profile=args.elite_profile)
     except (OSError, ValueError, KeyError, BadZipFile, subprocess.SubprocessError, AssertionError) as exc:
         parser.exit(1, f"{exc}\n")
     return 0

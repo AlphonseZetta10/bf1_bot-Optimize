@@ -5,6 +5,9 @@
     "rules": {
       "upstream_only": true
     },
+    "conquest": {
+      "target_score": 0
+    },
     "modules": {
       "dense_contact": {
         "enabled": false

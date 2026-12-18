@@ -23,6 +23,7 @@ if SOURCE_LAYOUT:
     ROOT = ROOT.parent
 sys.path[:0] = [str(ROOT), str(SCRIPT_DIR)]  # The embedded runtime runs in isolated mode.
 from gui import logging_sys
+from gui.release_version import user_data_root
 
 REPORT = re.compile(r"(startup|runtime)_([0-9]{1,10})\.log", re.I | re.ASCII)
 BOT_SNAPSHOT = re.compile(r"bots_([0-9]{1,10})\.json", re.I | re.ASCII)
@@ -81,7 +82,7 @@ def game_location(root, supplied):
     if supplied is not None:
         return Path(supplied).expanduser().resolve(), "命令行指定"
     try:
-        state = root / "gui/.gui_state.json"
+        state = user_data_root(root) / "gui/.gui_state.json"
         if state.stat().st_size <= 64 * 1024:
             saved = json.loads(state.read_text(encoding="utf-8-sig")).get("game_dir")
             if isinstance(saved, str) and Path(saved).is_absolute() and Path(saved).is_dir():
@@ -140,7 +141,10 @@ def _sources(game, gui_dir, package_logs, temp_dir, notes):
             notes.append(f"{prefix}/ 未找到符合名称的诊断日志")
 
     if game is not None:
+        scan(game / "BF1BOT_Alpha_Solo", "game/solo", [(re.compile(r"bf1bot_test5\.log", re.I), "patch")], optional=True)
         scan(game / "reports", "reports", [(REPORT, ""), (BOT_SNAPSHOT, "bots_snapshot")])
+        if (game / "bf1bot_test5.log").exists():
+            add(game / "bf1bot_test5.log", "game/bf1bot_test5.log", "patch")
         add(game / "bf1bot_patch.log", "game/bf1bot_patch.log", "patch")
         scan(game, "game/history", [(HISTORIC, "historical_patch_copy")], optional=True)
     else:
@@ -408,9 +412,10 @@ def _export(source, out, row, compact, privacy, tell):
 def collect(root, game, output_dir, *, compact=False, temp_dir=None, gui_dir=None, tell=print, location="命令行指定"):
     root, output_dir = Path(root), Path(output_dir)
     temp_dir = Path(temp_dir) if temp_dir else Path(tempfile.gettempdir())
-    gui_dir = Path(gui_dir or os.environ.get("BF1BOT_LOG_DIR") or root / "bf1bot_logs")
+    local_logs = user_data_root(root) / "bf1bot_logs"
+    gui_dir = Path(gui_dir or os.environ.get("BF1BOT_LOG_DIR") or local_logs)
     notes = []
-    sources = _sources(game, gui_dir, root / "bf1bot_logs", temp_dir, notes)
+    sources = _sources(game, gui_dir, local_logs, temp_dir, notes)
     now = datetime.now(timezone.utc)
     destination = output_dir / f"BF1BOT-logs-{now.astimezone():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.zip"
     privacy = Privacy(root, game)
@@ -515,7 +520,7 @@ def collect(root, game, output_dir, *, compact=False, temp_dir=None, gui_dir=Non
 def main(argv=None):
     parser = argparse.ArgumentParser(description="收集本机 BF1BOT 脱敏诊断日志，生成可手工提供给开发者的 ZIP。")
     parser.add_argument("--game-dir", type=Path, help="指定游戏安装目录")
-    parser.add_argument("--output-dir", type=Path, help="保存 ZIP 的目录（默认补丁包根目录，不可写时用系统临时目录）")
+    parser.add_argument("--output-dir", type=Path, help="保存 ZIP 的目录（默认当前账户的诊断目录，不可写时用系统临时目录）")
     parser.add_argument("--detect-game", action="store_true", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--compact", action="store_true", help="大文件只取首尾，每文件最多读取 512 KiB")
@@ -526,7 +531,7 @@ def main(argv=None):
         print(str(game) if game else "")
         return 0
     temp_dir = Path(tempfile.gettempdir())
-    output = args.output_dir or (temp_dir if SOURCE_LAYOUT else ROOT)
+    output = args.output_dir or (temp_dir if SOURCE_LAYOUT else user_data_root(ROOT) / "exports")
     print("正在整理本机日志，大文件将显示读取进度。", flush=True)
     try:
         options = dict(compact=args.compact, location=source, tell=lambda msg: print(msg, flush=True))
@@ -535,7 +540,7 @@ def main(argv=None):
         except DestinationUnavailable:
             if args.output_dir is not None or output == temp_dir:
                 raise
-            print("补丁包目录无法创建诊断包，改存到系统临时目录。", flush=True)
+            print("当前账户目录无法创建诊断包，改存到系统临时目录。", flush=True)
             result = collect(ROOT, game, temp_dir, **options)
     except (OSError, ValueError) as exc:
         print("诊断包生成失败。", exc, file=sys.stderr)

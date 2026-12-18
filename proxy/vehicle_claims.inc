@@ -59,7 +59,7 @@ static enum ClaimKind claim_deploy_kind(const char *name) {
 /* BF1BOT's vehicle classification and mapping tables contain these blueprint
    families. Test the actual vehicle path, so equipment and wrecks cannot match.
    Keep coastal Astra-Torres separate from the Zeppelin behemoth. */
-static enum ClaimKind claim_hull_kind(const char *model) {
+static enum ClaimKind classify_hull(const char *model,Addr classifier) {
   char lower[sizeof(((CrewSnapshot *)0)->model)];
   size_t n=strnlen(model,sizeof(lower));
   if (!n || n==sizeof(lower)) return CLAIM_UNKNOWN;
@@ -92,15 +92,19 @@ static enum ClaimKind claim_hull_kind(const char *model) {
   };
   for (unsigned i=0;i<sizeof(hulls)/sizeof(*hulls);++i) if (strstr(path,hulls[i].part)) return hulls[i].kind;
   if (is_bl9(model)) return CLAIM_GUN;
-  unsigned fixed=((unsigned (*)(const char *))(repair_mod+MOD_FIXED_KIND))(model);
+  unsigned fixed=((unsigned (*)(const char *))classifier)(model);
   return fixed==1 ? CLAIM_AA : fixed==2 ? CLAIM_GUN : fixed==3 ? CLAIM_MG : CLAIM_UNKNOWN;
+}
+
+static enum ClaimKind claim_hull_kind(const char *model) {
+  return classify_hull(model,repair_mod+MOD_FIXED_KIND);
 }
 
 /* One hundred successive opportunities use each rank exactly once. Adjacent
    resources at 50% alternate near the start, including a reserved first one.
    Share a point's rank between all its armor/air options, even across bot deaths. */
 enum { CLAIM_CAPACITY=1024 };
-typedef struct { Addr entity, seats; unsigned team, pool, rank; bool watch; } ClaimResource;
+typedef struct { Addr entity, seats; unsigned team, pool, rank; bool watch; ULONGLONG since; } ClaimResource;
 static struct {
   Addr world;
   unsigned generation, next[3][CLAIM_POOLS][2],cursor,used;
@@ -109,7 +113,7 @@ static struct {
 } claim_round;
 static SRWLOCK claim_lock=SRWLOCK_INIT;
 
-static unsigned claim_rank(Addr world,unsigned generation,unsigned team,unsigned pool,Addr entity,Addr seats) {
+static unsigned claim_vacancy(Addr world,unsigned generation,unsigned team,unsigned pool,Addr entity,Addr seats,ULONGLONG *since) {
   Addr hash=(entity>>4)^(entity>>17)^(seats>>6)^(seats>>23)^team;
   unsigned rank=100-(unsigned)(hash%100);
   AcquireSRWLockExclusive(&claim_lock);
@@ -127,10 +131,12 @@ static unsigned claim_rank(Addr world,unsigned generation,unsigned team,unsigned
     if (r->entity!=entity || r->seats!=seats || r->team!=team || r->pool!=pool) continue;
     if (!r->rank) {
       unsigned *next=&claim_round.next[team][pool][seats!=0];
+      r->since=GetTickCount64();
       r->rank=100-(*next*61)%100;
       *next=(*next+1)%100;
     }
     r->watch=true;
+    if (since) *since=r->since;
     rank=r->rank;
     break;
   }
@@ -140,10 +146,14 @@ static unsigned claim_rank(Addr world,unsigned generation,unsigned team,unsigned
   return rank;
 }
 
+static unsigned claim_rank(Addr world,unsigned generation,unsigned team,unsigned pool,Addr entity,Addr seats) {
+  return claim_vacancy(world,generation,team,pool,entity,seats,NULL);
+}
+
 /* Check only previously ranked vacancies and only a few at a time. Read the
    live seat object / deployment reservation, including human acquisitions.
    A failed read stops polling a stale pointer; it cannot reroll a vacancy. */
-static void observe_vehicle_claims(ULONGLONG now) {
+static void observe_claim_world(ULONGLONG now,Addr current,unsigned version) {
   if (!claim_active) return;
   ClaimResource samples[16];
   unsigned slots[16],n=0;
@@ -163,7 +173,7 @@ static void observe_vehicle_claims(ULONGLONG now) {
     }
   }
   ReleaseSRWLockExclusive(&claim_lock);
-  if (!n || generation!=spot_int(repair_mod+MOD_GENERATION) || world!=spot_ptr(repair_mod+0xbadbe8)) return;
+  if (!n || generation!=version || world!=current) return;
   for (unsigned i=0;i<n;++i) {
     const ClaimResource *s=&samples[i];
     Addr field=0,occupant=0;
@@ -194,6 +204,10 @@ static void observe_vehicle_claims(ULONGLONG now) {
     }
     ReleaseSRWLockExclusive(&claim_lock);
   }
+}
+
+static void observe_vehicle_claims(ULONGLONG now) {
+  if (claim_active) observe_claim_world(now,spot_ptr(repair_mod+0xbadbe8),spot_int(repair_mod+MOD_GENERATION));
 }
 
 static bool claim_allowed(enum ClaimKind kind,unsigned team,Addr entity,Addr seats) {

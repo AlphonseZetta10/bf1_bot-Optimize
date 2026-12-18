@@ -115,6 +115,7 @@ static void configure(Addr mod,unsigned enabled) {
 
   wcscpy(g_tweakpath,source);
   wcscpy(g_patchpath,L"patches/bf1bot_patches.txt");
+  g_certified_mod = (HMODULE)mod; /* Synthetic v0.3 image supplied by this fixture. */
   assert(apply_patches_and_spot((HMODULE)mod,0xf00000));
   assert(names_active==(enabled!=0) && !wcscmp(g_tweakpath,source));
   for (unsigned i=0;i<sizeof(name_hooks)/sizeof(*name_hooks);++i) {

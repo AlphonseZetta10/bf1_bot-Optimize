@@ -1,17 +1,38 @@
 /* A real ordinary selection goes through f63c0. Only a registered bot may then
    select the companion's SoldierBlueprint. Its OnPlayerSet field-kit grant is
    observed on a newly spawned server soldier. */
-static const char *const elite_names[] = {"Sentry", "Flamethrower", "AntiTank", "Raider", "Runner"};
-static const char *const elite_primary_paths[] = {
+#define ELITE_KIND_COUNT 6u
+#define ELITE_KIND_SENTRY 0u
+#define ELITE_KIND_FLAMETHROWER 1u
+#define ELITE_KIND_ANTITANK 2u
+#define ELITE_KIND_RAIDER 3u
+#define ELITE_KIND_RUNNER 4u
+#define ELITE_KIND_SENTRY_SMG 5u
+#define ELITE_FLAMER_MAX_RANGE_M 22.0f
+
+static const char *const elite_names[ELITE_KIND_COUNT] = {
+  "Sentry", "Flamethrower", "AntiTank", "Raider", "Runner", "SentrySMG"
+};
+static const char *const elite_ai_paths[ELITE_KIND_COUNT] = {
+  "Gameplay/Weapons/FieldKits/ArmoredLMG/U_MaximMG0815",
+  "BF1Bot/EliteDeploy/U_FlameThrower_AI",
+  "BF1Bot/EliteDeploy/U_TankGewehr_AI",
+  "Gameplay/Weapons/SideArms/SmithWesson/U_SmithWesson",
+  "Xpack3/Gameplay/Weapons/MartiniGrenadeLauncher/U_MartiniGrenadeLauncher",
+  "Gameplay/Weapons/FieldKits/VillarPerosa/U_VillarPerosa"
+};
+static const char *const elite_primary_paths[ELITE_KIND_COUNT] = {
   "Gameplay/Weapons/FieldKits/ArmoredLMG/U_MaximMG0815",
   "Gameplay/Weapons/FieldKits/FlameThrower/U_FlameThrower",
   "Gameplay/Weapons/FieldKits/TankGewehr/U_TankGewehr",
   "Xpack1/Gameplay/Weapons/Gadgets/Melee/SteelClub/U_RoyalClub",
-  "Xpack3/Gameplay/Weapons/MartiniGrenadeLauncher/U_MartiniGrenadeLauncher"
+  "Xpack3/Gameplay/Weapons/MartiniGrenadeLauncher/U_MartiniGrenadeLauncher",
+  "Gameplay/Weapons/FieldKits/VillarPerosa/U_VillarPerosa"
 };
-static const unsigned elite_fields[] = { /* BF1BotEliteSpawn + class, Frostbite string hash */
-  0x19a45024, 0x9b760fc1, 0x9f95e0c1, 0x174eed0a, 0x1672d733
+static const unsigned elite_fields[ELITE_KIND_COUNT] = { /* BF1BotEliteSpawn + class, Frostbite string hash */
+  0x19a45024u, 0x9b760fc1u, 0x9f95e0c1u, 0x174eed0au, 0x1672d733u, 0x9317669du
 };
+static const unsigned elite_field_sentry_smg_op6 = 0x87fca134u; /* BF1BotEliteSpawnSentrySMGOp6 */
 static unsigned elite_mask, elite_limit;
 static ULONGLONG elite_cooldown;
 static SRWLOCK elite_lock = SRWLOCK_INIT;
@@ -24,7 +45,7 @@ struct EliteSeat {
 static struct EliteSeat elite_seats[2][256];
 static unsigned elite_cursor[2], elite_generation;
 static Addr elite_world;
-static ULONGLONG elite_refused[2][5];
+static ULONGLONG elite_refused[2][ELITE_KIND_COUNT];
 
 typedef struct {
   Addr blueprint, body_data, weapon_asset, weapon_blueprint, weapon_data;
@@ -36,10 +57,11 @@ typedef struct {
   Addr base;
   ULONGLONG refresh;
   bool checked;
-  EliteResourceStatus status;
-  EliteResource types[5];
+  EliteResourceStatus status, operation;
+  EliteResource types[ELITE_KIND_COUNT], sentry_smg_op6;
 } EliteResources;
 static EliteResources elite_resources[2];
+static Addr elite_flamer_weapon_data[2];
 
 typedef struct {
   Addr player, world, base, ordinary, kit, body;
@@ -90,7 +112,7 @@ static bool elite_data_path_arg(const WCHAR *line) {
 }
 
 static unsigned elite_config(bool enabled) {
-  WCHAR list[160];
+  WCHAR list[256];
   elite_mask = 0;
   if (!enabled) return 0;
   elite_limit = GetPrivateProfileIntW(L"elite_kits", L"max_per_team", 1, g_tweakpath);
@@ -98,10 +120,10 @@ static unsigned elite_config(bool enabled) {
     return 0;
   elite_cooldown =
       1000ULL * GetPrivateProfileIntW(L"elite_kits", L"respawn_cooldown_s", 120, g_tweakpath);
-  DWORD len = GetPrivateProfileStringW(L"elite_kits", L"classes", L"Sentry,Flamethrower", list, 160,
+  DWORD len = GetPrivateProfileStringW(L"elite_kits", L"classes", L"Sentry,Flamethrower", list, 256,
                                        g_tweakpath);
   WCHAR *comment = wcspbrk(list, L";#");
-  if (len >= 159 && !comment)
+  if (len >= 255 && !comment)
     return 0;
   if (comment)
     *comment = 0;
@@ -112,10 +134,14 @@ static unsigned elite_config(bool enabled) {
     size_t n = wcslen(tok);
     while (n && (tok[n - 1] == L' ' || tok[n - 1] == L'\t'))
       tok[--n] = 0;
-    const WCHAR *const names[] = {L"Sentry", L"Flamethrower", L"AntiTank", L"Raider", L"Runner"};
-    for (unsigned i = 0; i < 5; i++)
+    const WCHAR *const names[ELITE_KIND_COUNT] = {
+      L"Sentry", L"Flamethrower", L"AntiTank", L"Raider", L"Runner", L"SentrySMG"
+    };
+    for (unsigned i = 0; i < ELITE_KIND_COUNT; i++)
       if (!_wcsicmp(names[i], tok))
         elite_mask |= 1u << i;
+    if (!_wcsicmp(L"VillarPerosa", tok))
+      elite_mask |= 1u << ELITE_KIND_SENTRY_SMG;
   }
   return elite_mask ? 4u : 0u;
 }
@@ -124,22 +150,40 @@ static bool elite_read_name(Addr asset, char *path, size_t capacity) {
   return read_game_string(spot_ptr(asset + 0x10), path, capacity);
 }
 
-static unsigned elite_type(Addr kit) {
-  static const char *const teams[] = {"AHU", "UK",  "GER", "USA", "OTM", "ITA",
+/* Accept only declared short suffixes and canonical Operation IDs. */
+#define OP_SUFFIX(number, name) "_" #name, "_Operation" #number "_" #name
+static const char *const elite_suffixes[] = {
+  OP_SUFFIX(1, ConquerHell), OP_SUFFIX(2, Kaiserschlacht), OP_SUFFIX(3, VittorioVeneto),
+  OP_SUFFIX(4, OilOfEmpires), OP_SUFFIX(6, Verdun), OP_SUFFIX(7, Marne),
+  OP_SUFFIX(8, Brusilov), OP_SUFFIX(9, RussianCivilWar), OP_SUFFIX(10, SandCastle)
+};
+#undef OP_SUFFIX
+
+static unsigned elite_type(Addr kit, bool *suffixed) {
+  static const char *const teams[] = {"AHU", "UK", "GER", "USA", "OTM", "ITA",
                                       "FRA", "RUS", "BOL", "UKG", "OTT", "UKM"};
-  char path[48];
+  char path[96];
   if (!elite_read_name(kit, path, sizeof path) || _strnicmp(path, "Gameplay/Kits/", 14))
-    return 5;
-  const char *leaf = path + 14;
-  for (unsigned f = 0; f < sizeof(teams) / sizeof(*teams); f++) {
-    size_t n = strlen(teams[f]);
-    if (_strnicmp(leaf, teams[f], n))
-      continue;
-    for (unsigned i = 0; i < 5; i++)
-      if (!_stricmp(leaf + n, elite_names[i]))
-        return i;
+    return ELITE_KIND_COUNT;
+  char *leaf = path + 14;
+  char *suffix = strchr(leaf, '_');
+  if (suffix) {
+    /* An unknown variant cannot certify an ordinary map for appearance fallback. */
+    *suffixed = true;
+    size_t i = 0;
+    while (i < ARRAYSIZE(elite_suffixes) && _stricmp(suffix, elite_suffixes[i])) ++i;
+    if (i == ARRAYSIZE(elite_suffixes)) return ELITE_KIND_COUNT;
+    *suffix = 0;
   }
-  return 5;
+  for (size_t f = 0; f < ARRAYSIZE(teams); f++) {
+    size_t n = strlen(teams[f]);
+    if (_strnicmp(leaf, teams[f], n)) continue;
+    const char *kind = leaf + n;
+    if (!_stricmp(kind, "VillarPerosa")) return ELITE_KIND_SENTRY_SMG;
+    for (unsigned i = 0; i < ELITE_KIND_COUNT; i++)
+      if (!_stricmp(kind, elite_names[i])) return i;
+  }
+  return ELITE_KIND_COUNT;
 }
 
 static Addr elite_choices(Addr kit, unsigned field) {
@@ -189,25 +233,27 @@ static bool elite_primary_asset(Addr asset, unsigned kind) {
   return elite_read_name(asset, path, sizeof path) && !_stricmp(path, elite_primary_paths[kind]);
 }
 
-static EliteResource elite_resource(Addr base, unsigned kind, EliteResourceStatus *status) {
+static EliteResource elite_resource(Addr base, unsigned kind, EliteResourceStatus *status, bool operation) {
   EliteResource r = {0};
   unsigned bit = 1u << kind;
   bool declared = false;
-  Addr clone = elite_reference(base, elite_fields[kind], &declared);
+  Addr clone = elite_reference(base, operation ? elite_field_sentry_smg_op6 : elite_fields[kind], &declared);
   if (declared) status->ports |= bit;
   if (!clone) return r;
   status->linked |= bit;
   char name[64];
-  snprintf(name, sizeof name, "BF1Bot/EliteDeploy/%s", elite_names[kind]);
+  snprintf(name, sizeof name, "BF1Bot/EliteDeploy/%s%s", elite_names[kind], operation ? "_Op6" : "");
   if (clone == base || !spot_ptr(base) || spot_ptr(clone) != spot_ptr(base) ||
       !elite_asset_name(clone, name)) return r;
   Addr body = spot_ptr(clone + 0x40);
   if (!body || body == spot_ptr(base + 0x40)) return r;
   status->blueprints |= bit;
   Addr primary = elite_reference(clone, 0x12c41e34, NULL); /* BF1BotElitePrimary */
-  if (!primary || !elite_primary_asset(primary, kind)) return r;
+  char path[160];
+  if (!primary || !elite_read_name(primary, path, sizeof path) ||
+      (_stricmp(path, elite_primary_paths[kind]) && _stricmp(path, elite_ai_paths[kind]))) return r;
   status->primaries |= bit;
-  if (weapon_is_banned(elite_primary_paths[kind])) {
+  if (weapon_is_banned(elite_primary_paths[kind]) || weapon_is_banned(path)) {
     status->rule_blocked |= bit;
     return r;
   }
@@ -225,19 +271,29 @@ static EliteResource elite_resource(Addr base, unsigned kind, EliteResourceStatu
    references as assets stream in; report the observed stages when they change. */
 static void elite_resolve(EliteResources *resources, unsigned team, Addr base, ULONGLONG now) {
   if (base != resources->base) *resources = (EliteResources){.base=base};
-  if (now < resources->refresh || resources->status.available == elite_mask) return;
+  unsigned special = elite_mask & (1u << ELITE_KIND_SENTRY_SMG);
+  if (now < resources->refresh || (resources->checked && resources->status.available == elite_mask &&
+                                 resources->operation.available == special)) return;
   resources->refresh = now + 30000;
-  EliteResourceStatus status = {0};
+  EliteResourceStatus status = {0}, operation = {0};
+  memset(resources->types, 0, sizeof resources->types);
+  resources->sentry_smg_op6 = (EliteResource){0};
   char name[64];
   status.carrier_match = elite_read_name(base, name, sizeof name) &&
                          !_stricmp(name, "Gameplay/Characters/Soldiers/MpSoldier");
   if (status.carrier_match) {
-    for (unsigned k = 0; k < 5; k++) {
-      if (!(elite_mask & (1u << k))) continue;
-      resources->types[k] = elite_resource(base, k, &status);
+    for (unsigned k = 0; k < ELITE_KIND_COUNT; k++) {
+      if (elite_mask & (1u << k)) resources->types[k] = elite_resource(base, k, &status, false);
     }
+    if (special)
+      resources->sentry_smg_op6 = elite_resource(base, ELITE_KIND_SENTRY_SMG, &operation, true);
   }
-  if (!resources->checked || memcmp(&status, &resources->status, sizeof status)) {
+  EliteResource *flamer = &resources->types[ELITE_KIND_FLAMETHROWER];
+  Addr assist = flamer->weapon_data && elite_asset_name(flamer->weapon_asset, elite_ai_paths[ELITE_KIND_FLAMETHROWER])
+                ? flamer->weapon_data : 0;
+  __atomic_store_n(&elite_flamer_weapon_data[team-1], assist, __ATOMIC_RELEASE);
+  if (!resources->checked || memcmp(&status, &resources->status, sizeof status) ||
+      memcmp(&operation, &resources->operation, sizeof operation)) {
     unsigned missing = elite_mask & ~status.available;
     if (missing)
       plog("elite_deployment companion_missing_mask=%u ordinary_deployment=1 team=%u carrier_match=%u "
@@ -245,6 +301,8 @@ static void elite_resolve(EliteResources *resources, unsigned team, Addr base, U
            missing, team, status.carrier_match, status.ports, status.linked, status.blueprints,
            status.primaries, status.rule_blocked, status.available);
     else plog("elite_deployment companion_ready_mask=%u team=%u", status.available, team);
+    if (special) plog("elite_deployment team=%u sentry_smg_op6=%u", team, !!operation.available);
+    resources->operation = operation;
     resources->status = status;
     resources->checked = true;
   }
@@ -294,6 +352,53 @@ static bool elite_current(const EliteAttempt *a) {
          elite_identity(a->player, a->bot, a->team);
 }
 
+static void elite_enter_map(Addr world, unsigned generation) {
+  if (world == elite_world && generation == elite_generation) return;
+  memset(elite_seats, 0, sizeof elite_seats);
+  memset(elite_cursor, 0, sizeof elite_cursor);
+  memset(elite_refused, 0, sizeof elite_refused);
+  memset(elite_resources, 0, sizeof elite_resources);
+  for (unsigned t = 0; t < 2; ++t)
+    __atomic_store_n(&elite_flamer_weapon_data[t], 0, __ATOMIC_RELEASE);
+  elite_world = world;
+  elite_generation = generation;
+}
+
+/* Slot numbers vary by operation. Keep the split SMG kit and its port paired.
+   Only ordinary maps may use the original Sentry appearance for the SMG grant. */
+static bool elite_select_kit(EliteAttempt *a, EliteResources *resources, Addr rows, unsigned count,
+                             unsigned team, ULONGLONG now) {
+  Addr ordinary[ELITE_KIND_COUNT] = {0}, action[ELITE_KIND_COUNT] = {0};
+  bool operation = false;
+  for (unsigned i = 0; i < count; i++) {
+    Addr kit = spot_ptr(rows + 8 * i);
+    if (!kit) continue;
+    bool suffixed = false;
+    unsigned k = elite_type(kit, &suffixed);
+    operation |= suffixed;
+    if (k < ELITE_KIND_COUNT) (suffixed ? action : ordinary)[k] = kit;
+  }
+  for (unsigned j = 0; j < ELITE_KIND_COUNT; j++) {
+    unsigned k = (elite_cursor[team-1] + j) % ELITE_KIND_COUNT;
+    if (!(elite_mask & (1u << k)) || now < elite_refused[team-1][k]) continue;
+    Addr kit = action[k] ? action[k] : ordinary[k];
+    EliteResource *resource = &resources->types[k];
+    if (k == ELITE_KIND_SENTRY_SMG) {
+      if (operation) {
+        kit = action[k];
+        resource = &resources->sentry_smg_op6;
+      } else if (!kit) kit = ordinary[ELITE_KIND_SENTRY];
+    }
+    if (!kit || !resource->blueprint) continue;
+    elite_cursor[team-1] = (k + 1) % ELITE_KIND_COUNT;
+    a->kit = kit;
+    a->kind = k;
+    a->resource = *resource;
+    return true;
+  }
+  return false;
+}
+
 static unsigned elite_choose(Addr p, unsigned bot, Addr kits, unsigned ordinary, unsigned skip) {
   EliteAttempt *a = elite_attempt;
   if (!a || a->player != p || a->bot != bot || a->seat || ordinary >= 4) return ordinary;
@@ -322,19 +427,12 @@ static unsigned elite_choose(Addr p, unsigned bot, Addr kits, unsigned ordinary,
   a->ordinary_index = ordinary;
   a->ordinary = spot_ptr(rows + 8 * ordinary);
   AcquireSRWLockExclusive(&elite_lock);
-  if (world != elite_world || generation != elite_generation) {
-    memset(elite_seats, 0, sizeof elite_seats);
-    memset(elite_cursor, 0, sizeof elite_cursor);
-    memset(elite_refused, 0, sizeof elite_refused);
-    memset(elite_resources, 0, sizeof elite_resources);
-    elite_world = world;
-    elite_generation = generation;
-  }
+  elite_enter_map(world, generation);
   ULONGLONG now = GetTickCount64();
   EliteResources *resources = &elite_resources[team - 1];
   elite_resolve(resources, team, base, now);
   struct EliteSeat *open = NULL;
-  for (unsigned t = 0; resources->status.available && t < 2; t++) {
+  for (unsigned t = 0; (resources->status.available || resources->operation.available) && t < 2; t++) {
     for (unsigned j = 0; j < elite_limit; j++) {
       struct EliteSeat *s = &elite_seats[t][j];
       if (s->player && !elite_identity(s->player, s->bot, t + 1))
@@ -342,24 +440,9 @@ static unsigned elite_choose(Addr p, unsigned bot, Addr kits, unsigned ordinary,
       if (t + 1 == team && !open && !s->player && now >= s->after) open = s;
     }
   }
-  if (open) {
-    Addr kits_by_kind[5] = {0};
-    for (unsigned i = 4; i < count; i++) {
-      Addr kit = spot_ptr(rows + 8 * i);
-      unsigned k = kit ? elite_type(kit) : 5;
-      if (k < 5) kits_by_kind[k] = kit;
-    }
-    for (unsigned j = 0; j < 5; j++) {
-      unsigned k = (elite_cursor[team - 1] + j) % 5;
-      if (!kits_by_kind[k] || !(resources->status.available & (1u << k)) || now < elite_refused[team-1][k]) continue;
-      elite_cursor[team - 1] = (k + 1) % 5;
-      a->kit = kits_by_kind[k];
-      a->kind = k;
-      a->seat = open;
-      a->resource = resources->types[k];
-      *open = (struct EliteSeat){.player=p, .bot=bot};
-      break;
-    }
+  if (open && elite_select_kit(a, resources, rows, count, team, now)) {
+    a->seat = open;
+    *open = (struct EliteSeat){.player=p, .bot=bot};
   }
   ReleaseSRWLockExclusive(&elite_lock);
   return ordinary;

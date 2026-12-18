@@ -22,7 +22,10 @@ try {
 
 $writer = $null
 $fileName = "operation-$OperationName-$([Guid]::NewGuid().ToString('N')).jsonl"
-foreach ($directory in @((Join-Path $BundleRoot "bf1bot_logs"), (Join-Path ([IO.Path]::GetTempPath()) "BF1BOT-OperationLogs"))) {
+$logRoot = if ([IO.File]::Exists((Join-Path $BundleRoot 'files\bf1bot_patches.txt'))) {
+    Join-Path $env:LOCALAPPDATA 'BF1BOT-AI-Patch'
+} else { $BundleRoot }
+foreach ($directory in @((Join-Path $logRoot "bf1bot_logs"), (Join-Path ([IO.Path]::GetTempPath()) "BF1BOT-OperationLogs"))) {
     $stream = $null
     try {
         $folder = [IO.Directory]::CreateDirectory($directory)

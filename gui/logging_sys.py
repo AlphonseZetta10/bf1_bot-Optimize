@@ -22,7 +22,7 @@ import traceback
 from urllib.parse import unquote
 import uuid
 
-from gui.release_version import FULL_SHA
+from gui.release_version import FULL_SHA, user_data_root
 
 _REPO_ABSOLUTE = Path(__file__).absolute().parent.parent
 REPO = Path(__file__).resolve().parent.parent
@@ -342,7 +342,7 @@ class DiagnosticLog:
 
     def __init__(self, log_dir=None, *, repo=REPO, max_bytes=5 * 1024 * 1024, backup_count=5):
         self.repo = Path(repo)
-        directory = log_dir if log_dir is not None else os.environ.get("BF1BOT_LOG_DIR") or self.repo / "bf1bot_logs"
+        directory = log_dir if log_dir is not None else os.environ.get("BF1BOT_LOG_DIR") or user_data_root(self.repo) / "bf1bot_logs"
         self.directory = Path(directory).absolute()
         self.session_id = SESSION_ID
         self.sanitizer = Sanitizer(self.repo)

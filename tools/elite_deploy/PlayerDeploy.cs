@@ -16,7 +16,7 @@ internal static partial class Deploy {
         internal EbxAssetEntry Entry;
         internal EbxAsset Asset;
         internal Guid RootId;
-        internal bool ClientAuthority;
+        internal bool StockClientAuthority;
         internal byte[] Original;
     }
 
@@ -76,6 +76,11 @@ internal static partial class Deploy {
             "精英职业的原版装备栏或可选主武器与持有人配装判定不符："+kit.Name);
     }
 
+    static void EnablePlayerSelection(VeniceSoldierCustomizationAsset kit) {
+        kit.Category=PlayerKitCategory.PlayerKitCategory_Default;
+        kit.AllowedAsClientAuthorative=true;
+    }
+
     static List<PlayerClass> PlayerClasses(AssetManager am,Action<string,double> progress) {
         var soldier=Read(am,Entry(am,Soldier));
         var empty=Read(am,Entry(am,"Gameplay/Weapons/Common/NoPrimaryWeapon"));
@@ -101,10 +106,9 @@ internal static partial class Deploy {
                 CheckNativeClass(kit,Kinds[index],roles[index],placeholder);
                 Need(cards.All(c=>c.Entry.Guid!=entry.Guid),"阵营重复授权同一个精英职业："+entry.Name);
                 var card=new PlayerClass {Entry=entry,Asset=asset,RootId=asset.RootInstanceGuid,
-                    ClientAuthority=kit.AllowedAsClientAuthorative,Original=RoundTripBaseline(asset)};
-                // Category controls the deploy class group. Keep the original server kit
-                // identity, permission and every selectable item, including alternate weapons.
-                kit.Category=PlayerKitCategory.PlayerKitCategory_Default;
+                    StockClientAuthority=kit.AllowedAsClientAuthorative,Original=RoundTripBaseline(asset)};
+                // The menu reads Category; the server reads this kit's permission before accepting the selection.
+                EnablePlayerSelection(kit);
                 cards.Add(card);
             }
             Need(cards.Count(c=>expected.ContainsKey(c.Entry.Name))==Kinds.Length,"阵营缺少原版精英职业："+faction);
@@ -121,12 +125,13 @@ internal static partial class Deploy {
         var kit=(VeniceSoldierCustomizationAsset)edited.RootObject;
         Need(edited.FileGuid==original.Entry.Guid && edited.RootInstanceGuid==original.RootId &&
             Names.Equals(kit.Name.ToString(),original.Entry.Name) && kit.Category==PlayerKitCategory.PlayerKitCategory_Default &&
-            kit.AllowedAsClientAuthorative==original.ClientAuthority,"玩家职业的原版身份、菜单分组或客户端权限回读失败："+original.Entry.Name);
+            kit.AllowedAsClientAuthorative,"玩家职业的原版身份、菜单分组或部署选择权限回读失败："+original.Entry.Name);
         kit.Category=PlayerKitCategory.PlayerKitCategory_Hero;
+        kit.AllowedAsClientAuthorative=original.StockClientAuthority;
         try {
             Need(original.Original.SequenceEqual(Canonical(edited)),
-                "还原菜单分组后，职业图标、配装、外观或其他原版字段发生改变："+original.Entry.Name);
-        } finally { kit.Category=PlayerKitCategory.PlayerKitCategory_Default; }
+                "还原菜单分组和部署选择权限后，职业图标、配装、外观或其他原版字段发生改变："+original.Entry.Name);
+        } finally { EnablePlayerSelection(kit); }
     }
 
     static void ExportPlayer(string path,Action<string,double> progress) {

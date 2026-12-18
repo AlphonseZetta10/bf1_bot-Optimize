@@ -16,10 +16,10 @@ import sys
 from xml.etree import ElementTree
 
 try:
-    from gui.release_version import CONFIG_SCHEMA_VERSION, UPSTREAM_COMPATIBILITY, manifest_build_info, parse_version
+    from gui.release_version import CONFIG_SCHEMA_VERSION, UPSTREAM_COMPATIBILITY, manifest_build_info, parse_version, user_data_root
 except (ImportError, SyntaxError):
     # A damaged GUI installation must still be diagnosable.
-    CONFIG_SCHEMA_VERSION = UPSTREAM_COMPATIBILITY = manifest_build_info = parse_version = None
+    CONFIG_SCHEMA_VERSION = UPSTREAM_COMPATIBILITY = manifest_build_info = parse_version = user_data_root = None
 
 
 TEXT_LIMIT = 512 * 1024
@@ -37,7 +37,8 @@ PACKAGE_COMPONENTS = (
     "Frosty/Mods/BF1-Verdun-Frontline.fbmod",
 )
 GAME_COMPONENTS = (
-    "BF1OFFLINE.exe", "bf1.exe", "dinput8.dll", "bf1bot.dll", "2042LSX.dll", "navigation.bf1pack",
+    "BF1OFFLINE.exe", "bf1.exe", "bf1_no_drm.exe", "dinput8.dll", "bf1bot.dll", "2042LSX.dll", "navigation.bf1pack",
+    "BF1BOT_Alpha_Solo/bf1_no_drm.exe", "BF1BOT_Alpha_Solo/dinput8.dll", "BF1BOT_Alpha_Solo/bf1bot.dll",
     "bf1bot_patches.txt", "bf1bot_spot.ini", "bf1bot_tweaks.ini", "MapList.txt",
     "bf1bot_patch_version.txt", "Patch/layout.toc", "Data/layout.toc", "Patch/initfs_win32",
 )
@@ -269,7 +270,7 @@ def _package(root):
         if recorded and "sha256" in item:
             item["matches_manifest_sha256"] = item["sha256"] == recorded.lower()
         components[name] = item
-    gst, gui_state = _json_object(root, "gui/.gui_state.json")
+    gst, gui_state = _json_object(user_data_root(root), "gui/.gui_state.json") if user_data_root else ("unavailable", {})
     selection = gui_state.get("launch_profile")
     if isinstance(selection, str) and selection.startswith("custom:"):
         selection = "custom"
@@ -324,7 +325,7 @@ def _dump_files(root, relative="", *, system_directory=False):
     for name in names:
         if not name.lower().endswith((".dmp", ".mdmp")):
             continue
-        if system_directory and not re.fullmatch(r"bf1(?:offline)?\.exe(?:\.[0-9]+)?\.dmp", name, re.I):
+        if system_directory and not re.fullmatch(r"bf1(?:offline|_no_drm)?\.exe(?:\.[0-9]+)?\.dmp", name, re.I):
             continue
         status, info = _entry(root, Path(relative) / name)
         if status == "file":
@@ -380,10 +381,10 @@ def _event_rows(data):
         else:
             continue
         app = ntpath.basename(app).lower()
-        if app not in ("bf1offline.exe", "bf1.exe"):
+        if app not in ("bf1offline.exe", "bf1.exe", "bf1_no_drm.exe"):
             continue
         module = ntpath.basename(module).lower()
-        safe_module = _matched(module, r"(?:bf1(?:offline)?\.exe|(?:bf1bot|2042lsx|dinput8|kernelbase|kernel32|ntdll|ucrtbase|dxgi|d3d(?:11|12)|vcruntime[0-9_]+|msvcp[0-9_]+|nvwgf2umx|atidxx64)\.dll)")
+        safe_module = _matched(module, r"(?:bf1(?:offline|_no_drm)?\.exe|(?:bf1bot|2042lsx|dinput8|kernelbase|kernel32|ntdll|ucrtbase|dxgi|d3d(?:11|12)|vcruntime[0-9_]+|msvcp[0-9_]+|nvwgf2umx|atidxx64)\.dll)")
         clock = system.find("{*}TimeCreated")
         normalized = _matched(code.lower().removeprefix("0x"), r"[a-f0-9]{8}")
         rows.append({"event_id": int(eid), "process": app, "time_utc": _matched(clock.get("SystemTime"), DATE_TIME) if clock is not None else None,
@@ -395,8 +396,9 @@ def _events():
     result = {"status": "unavailable", "lookback_days": 7, "max_events": 12, "events": []}
     if os.name != "nt":
         return result
-    # Limit the log query to these two games, then verify the provider's application field in each match.
-    names = ("BF1OFFLINE.exe", "BF1Offline.exe", "bf1offline.exe", "BF1OFFLINE.EXE", "bf1.exe", "BF1.exe", "BF1.EXE")
+    # Limit the log query to these game executables, then verify the provider's application field in each match.
+    names = ("BF1OFFLINE.exe", "BF1Offline.exe", "bf1offline.exe", "BF1OFFLINE.EXE", "bf1.exe", "BF1.exe", "BF1.EXE",
+             "bf1_no_drm.exe", "BF1_NO_DRM.EXE")
     targets = " or ".join(f"Data='{name}'" for name in names)
     system = "(Provider[@Name='Application Error'] or Provider[@Name='Windows Error Reporting']) and (EventID=1000 or EventID=1001) and TimeCreated[timediff(@SystemTime) <= 604800000]"
     query = f"*[System[{system}] and EventData[{targets}]]"
@@ -418,16 +420,21 @@ def collect_context(game_dir: Path | None, package_dir: Path) -> dict:
         result["windows_local_crash_dumps"] = _dump_files(Path(os.environ["LOCALAPPDATA"]), "CrashDumps", system_directory=True)
     if game_dir is not None:
         root = Path(game_dir)
-        components = {name: _file(root, name, digest=name in ("dinput8.dll", "bf1bot.dll", "2042LSX.dll"),
-                                  executable_version=name in ("BF1OFFLINE.exe", "bf1.exe"))
+        components = {name: _file(root, name, digest=name.endswith(".dll"), executable_version=name.endswith(".exe"))
                       for name in GAME_COMPONENTS}
         actual = components["dinput8.dll"].get("sha256")
         adjacent = components["bf1bot.dll"].get("sha256")
         supplied = package["components"]["files/dinput8.dll"].get("sha256")
+        solo_entry = components["BF1BOT_Alpha_Solo/dinput8.dll"].get("sha256")
+        solo_upstream = components["BF1BOT_Alpha_Solo/bf1bot.dll"].get("sha256")
+        version_state, version = _json_object(root, "version.json")
         marker = _install_marker(root)
         table = _patch_rows(root, "bf1bot_patches.txt")
         result["game"] = {
             "directory_status": _entry(root)[0], "components": components, "installation_marker": marker,
+            "version_status": version_state, "base_build": _matched(str(version.get("build")), r"[0-9]{1,10}"),
+            "solo_proxy_matches_package": solo_entry == supplied if solo_entry and supplied else None,
+            "solo_upstream_matches_root": solo_upstream == actual if solo_upstream and actual else None,
             "patch_table": table, "installed_proxy_matches_package": actual == supplied if actual and supplied else None,
             "adjacent_dlls_identical": actual == adjacent if actual and adjacent else None,
             "marker_rows_match_table": marker["patches"] == table["rows"] if marker["patches"] is not None and table["rows"] is not None else None,

@@ -12,6 +12,7 @@ if ([Console]::IsOutputRedirected) {
 }
 
 $PackageRoot = Split-Path -Parent $PSScriptRoot
+$python = Join-Path $PackageRoot "gui\runtime\python.exe"
 $operationLog = try { & (Join-Path $PSScriptRoot "operation_log.ps1") $PackageRoot "uninstall" } catch {}
 if ($operationLog -isnot [scriptblock]) { $operationLog = {} }
 & $operationLog "started"
@@ -22,36 +23,24 @@ function Write-Ok([string]$Msg)   { Write-Host $Msg -ForegroundColor Green }
 function Write-Warn([string]$Msg) { Write-Host $Msg -ForegroundColor Yellow }
 function Write-Err([string]$Msg)  { Write-Host $Msg -ForegroundColor Red }
 
-function Test-OriginalBf1BotDll {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+# Keep each entry point usable before the bundled runtime has been verified.
+function Get-PatchFileSha256([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        $item = Get-Item -LiteralPath $Path -ErrorAction Stop
-        if ($item.Length -lt 1000000) { return $false }
-        $fs = [System.IO.File]::OpenRead($Path)
-        try {
-            $br = New-Object System.IO.BinaryReader($fs)
-            if ($fs.Length -lt 0x40) { return $false }
-            if ($br.ReadUInt16() -ne 0x5A4D) { return $false }
-            $fs.Position = 0x3C
-            $lfanew = $br.ReadInt32()
-            if ($lfanew -lt 0x40 -or $lfanew -gt 0x10000) { return $false }
-            if ($fs.Length -lt ($lfanew + 24 + 60)) { return $false }
-            $fs.Position = $lfanew
-            if ($br.ReadUInt32() -ne 0x00004550) { return $false }
-            if ($br.ReadUInt16() -ne 0x8664) { return $false }
-            $fs.Position = $lfanew + 22
-            if (($br.ReadUInt16() -band 0x2000) -eq 0) { return $false }
-            if ($br.ReadUInt16() -ne 0x020B) { return $false }
-            $fs.Position = $lfanew + 24 + 56
-            if ($br.ReadUInt32() -le 0xECA368) { return $false }
-            return $true
-        } finally {
-            $fs.Dispose()
-        }
-    } catch {
-        return $false
-    }
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "") }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
+function Test-OfflineHost([string]$Dir) {
+    return [IO.File]::Exists((Join-Path $Dir 'BF1OFFLINE.exe')) -or [IO.File]::Exists((Join-Path $Dir 'bf1_no_drm.exe'))
+}
+
+function Get-OfflineCompatibility([string]$Dir) {
+    $identity = & $python -I -B -X utf8 (Join-Path $PackageRoot "gui\compatibility.py") $Dir
+    if ($LASTEXITCODE -ne 0) { throw "上游和宿主身份检查失败。" }
+    return ($identity | ConvertFrom-Json)
 }
 
 function Add-CandidateDir([System.Collections.Generic.List[string]]$List, [string]$Candidate) {
@@ -125,7 +114,7 @@ function Find-BF1GameDir {
     }
 
     foreach ($dir in $candidates) {
-        if (Test-Path -LiteralPath (Join-Path $dir "BF1OFFLINE.exe") -PathType Leaf) {
+        if (Test-OfflineHost $dir) {
             return $dir
         }
     }
@@ -137,8 +126,8 @@ function Select-GameDirManually {
     try {
         Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
         $dlg = New-Object System.Windows.Forms.OpenFileDialog
-        $dlg.Title = "请选择战地1游戏目录中的 BF1OFFLINE.exe"
-        $dlg.Filter = "BF1OFFLINE.exe|BF1OFFLINE.exe|可执行文件 (*.exe)|*.exe"
+        $dlg.Title = "请选择战地1游戏目录中的 BF1OFFLINE.exe 或 bf1_no_drm.exe"
+        $dlg.Filter = "离线宿主|BF1OFFLINE.exe;bf1_no_drm.exe"
         $dlg.CheckFileExists = $true
         $dlg.Multiselect = $false
         $owner = New-Object System.Windows.Forms.Form
@@ -194,7 +183,7 @@ if (-not [string]::IsNullOrWhiteSpace($GameDir)) {
             & $operationLog "target_manual" -Target $targetDir
         }
     } else {
-        Write-Warn "未自动检测到战地1游戏目录，请在弹出窗口中选择 BF1OFFLINE.exe..."
+        Write-Warn "未自动检测到战地1游戏目录，请在弹出窗口中选择 BF1OFFLINE.exe 或 bf1_no_drm.exe..."
         $targetDir = Select-GameDirManually
         & $operationLog "target_manual" -Target $targetDir
     }
@@ -206,15 +195,15 @@ if ([string]::IsNullOrWhiteSpace($targetDir) -or -not (Test-Path -LiteralPath $t
     exit 1
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $targetDir "BF1OFFLINE.exe") -PathType Leaf)) {
+if (-not (Test-OfflineHost $targetDir)) {
     & $operationLog "executable_missing" 1
-    Write-Err "[错误] 所选目录中未找到 BF1OFFLINE.exe：$targetDir"
+    Write-Err "[错误] 所选目录中未找到 BF1OFFLINE.exe 或 bf1_no_drm.exe：$targetDir"
     exit 1
 }
 
-if (Get-Process -Name "BF1OFFLINE" -ErrorAction SilentlyContinue) {
+if (Get-Process -Name "BF1OFFLINE","bf1_no_drm" -ErrorAction SilentlyContinue) {
     & $operationLog "game_running" 1
-    Write-Err "[错误] 检测到 BF1OFFLINE.exe 正在运行，请先完全退出游戏后再执行还原。"
+    Write-Err "[错误] 检测到 BF1OFFLINE.exe 或 bf1_no_drm.exe 正在运行，请先完全退出游戏后再执行还原。"
     exit 1
 }
 
@@ -239,33 +228,73 @@ try {
     $dstBot = Join-Path $targetDir "bf1bot.dll"
     $dstProxy = Join-Path $targetDir "dinput8.dll"
     $marker = Join-Path $targetDir "bf1bot_patch_version.txt"
-    if ([IO.File]::Exists($marker)) {
+    $compat = Get-OfflineCompatibility $targetDir
+    if ($compat.capabilities.test5_ai.available) {
+        $backup = Join-Path $targetDir ("bf1bot_test5_backup_" + [Guid]::NewGuid().ToString('N'))
+        [IO.Directory]::CreateDirectory($backup) | Out-Null
+        if ((Get-PatchFileSha256 $dstBot) -ne $compat.bf1bot.sha256 -or
+            (Get-PatchFileSha256 $dstProxy) -ne $compat.dinput8.sha256) {
+            throw "测试5 入口或上游已改变。"
+        }
+        [IO.File]::Replace($dstBot, $dstProxy, (Join-Path $backup 'dinput8.dll'))
+        if ((Get-PatchFileSha256 $dstProxy) -ne $compat.bf1bot.sha256) { throw "还原校验失败。" }
+        Write-Ok "已恢复 v0.4-test5 原生入口，优化入口保存在 $backup。"
+        & $operationLog "completed" 0
+        exit 0
+    }
+    if ($compat.dinput8.kind -in @('v0.4-test4','v0.4-test5','v0.4-alpha')) {
+        Write-Ok "当前已是 $($compat.dinput8.kind) 原生入口（$($compat.state)），保留两侧原件和本地配置。"
+        & $operationLog "completed" 0
+        exit 0
+    }
+    if ($compat.hosts.'v0.3'.kind -ne 'v0.3' -or
+        $compat.dinput8.kind -notin @('proxy','missing','v0.3') -or
+        $compat.bf1bot.kind -notin @('v0.3','missing')) {
+        throw "宿主或上游身份冲突，已停止还原。"
+    }
+    if ($compat.dinput8.kind -eq 'proxy' -and [IO.File]::Exists($marker)) {
         foreach ($line in Get-Content -LiteralPath $marker -Encoding UTF8) {
             if ($line -match '^\s*version\s*=\s*(\S+)') { Write-Info "[卸载] 当前安装版本：$($Matches[1])" }
         }
     }
     & $operationLog "checking_upstream"
-    if (Test-OriginalBf1BotDll -Path $dstBot) {
+    if ($compat.dinput8.kind -ne 'v0.3') {
+        if ($compat.bf1bot.kind -ne 'v0.3') { throw "没有可安全还原的 v0.3 bf1bot.dll。" }
         & $operationLog "restoring_upstream"
-        if ([IO.File]::Exists($dstProxy)) {
-            # Replace atomically so a locked destination cannot lose the current DLL.
-            if (Test-OriginalBf1BotDll -Path $dstProxy) {
-                $duplicate = $dstProxy + ".before_restore_" + [Guid]::NewGuid().ToString("N")
-                [IO.File]::Replace($dstBot, $dstProxy, $duplicate)
-                Write-Warn "已保留原目录中的重复原版 DLL：$duplicate"
-            } else {
-                [IO.File]::Replace($dstBot, $dstProxy, [NullString]::Value)
-            }
+        $backup = Join-Path $targetDir ("bf1bot_patch_backup_" + (Get-Date -Format "yyyyMMdd-HHmmss") + "_" + [Guid]::NewGuid().ToString("N"))
+        [IO.Directory]::CreateDirectory($backup) | Out-Null
+        $snapshot = @{ upstream = 'v0.3'; identities = @($compat.dinput8, $compat.bf1bot); host = $compat.hosts.'v0.3' }
+        [IO.File]::WriteAllText((Join-Path $backup 'manifest.json'), (ConvertTo-Json $snapshot -Depth 4))
+        [IO.File]::Copy($dstBot, (Join-Path $backup 'bf1bot.dll'))
+        if ((Get-PatchFileSha256 $dstBot) -ne $compat.legacy_hash) { throw "上游已改变。" }
+        if ($compat.dinput8.kind -eq 'proxy') {
+            if ((Get-PatchFileSha256 $dstProxy) -ne $compat.dinput8.sha256) { throw "入口已改变。" }
+            [IO.File]::Replace($dstBot, $dstProxy, (Join-Path $backup 'dinput8.dll'))
         } else {
             [IO.File]::Move($dstBot, $dstProxy)
         }
-    } elseif ([IO.File]::Exists($dstBot) -or -not (Test-OriginalBf1BotDll -Path $dstProxy)) {
-        & $operationLog "upstream_missing"
-        throw "无法识别原版模组的位置，请核对 bf1bot.dll 和 dinput8.dll：$targetDir"
     }
     & $operationLog "verifying_restoration"
-    if (-not (Test-OriginalBf1BotDll -Path $dstProxy)) { throw "还原后 dinput8.dll 校验失败。" }
+    if ((Get-PatchFileSha256 $dstProxy) -ne $compat.legacy_hash) { throw "还原后 dinput8.dll 校验失败。" }
     & $operationLog "removing_patch_files"
+    $modsRoot = Join-Path $targetDir "ModData"
+    foreach ($link in (Get-ChildItem -LiteralPath $targetDir -Directory -Force -Filter ".bf1bot-profile-*")) {
+        if ($link.Name -cmatch '^\.bf1bot-profile-[0-9a-f]{32}$' -and $link.LinkType -eq 'Junction' -and
+            [IO.Path]::GetDirectoryName([string]($link.Target | Select-Object -First 1)) -eq $modsRoot) {
+            [IO.Directory]::Delete($link.FullName, $false)
+        }
+    }
+    $managed = Join-Path $modsRoot "BF1Bot-Elite-Both-OneClick"
+    $owned = Join-Path $managed ".bf1bot-oneclick"
+    $mods = Join-Path $managed "Patch\mods.json"
+    if ([IO.File]::Exists($owned) -and [IO.File]::Exists($mods) -and
+        (@(Get-Content -LiteralPath $mods -Raw -Encoding UTF8 | ConvertFrom-Json).name -join '|') -ceq 'BF1 Bot Elite Deployment|BF1 Player Elite Menu' -and
+        -not (([IO.File]::GetAttributes($modsRoot) -bor [IO.File]::GetAttributes($managed)) -band [IO.FileAttributes]::ReparsePoint) -and
+        [IO.File]::ReadAllText($owned) -ceq "BF1Bot-Elite-Both-OneClick") {
+        $archive = Join-Path $targetDir ("bf1bot_elite_backup_" + [Guid]::NewGuid().ToString("N"))
+        [IO.Directory]::Move($managed, $archive)
+        Write-Info "已停用一键精英兵，保留备份：$archive"
+    }
     foreach ($name in @("bf1bot_patches.txt", "bf1bot_spot.ini", "bf1bot_tweaks.ini", "bf1bot_patch.log", "bf1bot_patch_version.txt")) {
         [IO.File]::Delete((Join-Path $targetDir $name))
     }

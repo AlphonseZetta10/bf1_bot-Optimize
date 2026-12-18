@@ -1,615 +1,260 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>BF1BOT AI 配置台</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpolygon points='14,2 25,8.5 25,19.5 14,26 3,19.5 3,8.5' stroke='%23ebb656' stroke-width='2' fill='%2311161c'/%3E%3Ccircle cx='14' cy='14' r='4.5' stroke='%23ebb656' stroke-width='1.8' fill='none'/%3E%3C/svg%3E">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BF1BOT AI 控制台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23007665'/%3E%3Cpath d='M7 14l9-6 9 6M7 22l9-6 9 6' fill='none' stroke='white' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Command Bar -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-emblem" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
-            <polygon points="14,2 25,8.5 25,19.5 14,26 3,19.5 3,8.5" stroke="currentColor" stroke-width="1.8" fill="rgba(212,155,59,0.14)"/>
-            <circle cx="14" cy="14" r="4.5" stroke="currentColor" stroke-width="1.6"/>
-            <line x1="14" y1="5" x2="14" y2="9.5" stroke="currentColor" stroke-width="1.5"/>
-            <line x1="14" y1="18.5" x2="14" y2="23" stroke="currentColor" stroke-width="1.5"/>
-            <line x1="5.5" y1="14" x2="9.5" y2="14" stroke="currentColor" stroke-width="1.5"/>
-            <line x1="18.5" y1="14" x2="22.5" y2="14" stroke="currentColor" stroke-width="1.5"/>
-          </svg>
-        </div>
-        <div class="brand-text">
-          <div class="brand-title">BF1BOT AI 战术配置台</div>
-          <div class="brand-sub" id="brandSub">正在读取配置台版本…</div>
-        </div>
-      </div>
+  <aside>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m6 14 10-7 10 7M6 23l10-7 10 7"/></svg>
+      <div>BF1BOT <b>AI</b><small id="build">本地控制台</small></div>
+    </div>
+    <div class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+      <input id="settingsSearch" type="search" placeholder="搜索设置" autocomplete="off" aria-label="全局搜索设置" aria-controls="searchResults">
+      <div id="searchResults" hidden></div>
+    </div>
+    <nav aria-label="控制台">
+      <button data-tab="quick" aria-controls="tab-quick" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4 12 8-12 8z"/></svg>快速开局
+      </button>
+      <button data-tab="combat" aria-controls="tab-combat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></svg>战斗与人机
+      </button>
+      <button data-tab="rules" aria-controls="tab-rules">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>规则与载具
+      </button>
+      <button data-tab="advanced" aria-controls="tab-advanced">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>高级与日志
+      </button>
+    </nav>
+    <div class="connection"><i class="lamp" id="serviceLight"></i><span id="service">连接本机服务中</span></div>
+  </aside>
 
-      <div class="topbar-presets">
-        <label class="sr-only" for="quickPresetSelect">快速预设</label>
-        <select id="quickPresetSelect" class="select-compact" title="选择预设配置"></select>
-        <button id="btnApplyPreset" class="btn btn-ghost btn-sm" type="button">套用预设</button>
-        <button id="btnResetDefault" class="btn btn-ghost btn-sm" type="button" title="载入当前版本的默认配置">恢复默认</button>
-      </div>
-
-      <div class="topbar-actions">
-        <span id="targetHint" class="target-hint">正在识别游戏目录…</span><div class="status-cluster">
-          <span class="pill pill-neutral" id="pillValidation">校验中…</span>
-          <span class="pill pill-mono" id="pillPatchCount" title="当前生成的补丁条数">-- 条</span>
-        </div>
-        <button disabled id="btnSaveRepo" class="btn btn-secondary" type="button">保存到补丁包</button>
-        <button disabled id="btnQuickDeploy" class="btn btn-primary" type="button">一键部署</button>
-        <button id="btnLaunchGame" class="btn btn-secondary" type="button">启动游戏</button>
+  <div class="workspace">
+    <header>
+      <h1 id="pageTitle">快速开局</h1>
+      <div class="row">
+        <span id="configSourceBadge">正在读取配置</span>
+        <span id="dirtyIndicator" class="tag" role="status" hidden></span>
       </div>
     </header>
-
-    <!-- Validation Error Banner -->
-    <div id="globalBanner" class="global-banner hidden" role="alert">
-      <div id="bannerMessages"></div>
-      <button id="btnRetryConnection" class="btn btn-secondary btn-sm hidden" type="button">重试连接</button>
+    <div id="globalBanner" class="notice error split" role="alert" hidden>
+      <span id="bannerMessages"></span><button id="btnRetryConnection" hidden>重试连接</button>
     </div>
-
-    <!-- Main Layout -->
-    <div class="workspace">
-      <!-- Left Navigation Rail -->
-      <aside class="sidebar" aria-label="功能导航">
-        <div class="side-search">
-          <input id="settingsSearch" type="search" placeholder="搜索设置…（如：防空炮 / 兵力 / 部署）" autocomplete="off" spellcheck="false">
-          <button id="btnClearSearch" class="btn btn-ghost btn-sm" type="button" title="清除搜索">×</button>
+    <div id="stockBanner" class="notice split" hidden>
+      <span>仅运行原版模组，补丁设置暂停生效。</span><button id="exitStock">恢复补丁模式</button>
+    </div>
+    <main id="mainContent" inert>
+      <section id="tab-quick" aria-label="快速开局">
+        <div class="overview">
+          <article data-search="上游版本 兼容性"><span>上游版本</span><strong id="upstream">未检测</strong><small id="upstreamInfo"></small></article>
+          <article data-search="游戏宿主"><span>游戏宿主</span><strong id="host">未检测</strong><small id="hostInfo"></small></article>
+          <article data-search="资源方案 本机模组"><span>资源方案</span><strong id="resource">未选择</strong><small id="resourceInfo"></small></article>
+          <article data-search="补丁能力"><span>补丁能力</span><strong><i class="lamp" id="patchLight"></i><span id="patchState">未启用</span></strong><small id="patchInfo"></small></article>
         </div>
-        <div id="searchSummary" class="search-summary hidden"></div>
-        <nav class="nav-list">
-          <button class="nav-item active" data-tab="home" type="button">
-            <span class="nav-icon" aria-hidden="true">⌂</span>
-            <span class="nav-label"><strong>开局设置</strong><small>选场景 · 定服规</small></span>
-          </button>
-          <button class="nav-item" data-tab="weapons" type="button">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
-                <circle cx="10" cy="10" r="6.5"/>
-                <circle cx="10" cy="10" r="2"/>
-                <path d="M10 1.5v3M10 15.5v3M1.5 10h3M15.5 10h3"/>
-              </svg>
-            </span>
-            <span class="nav-label">
-              <strong>武器与装备</strong>
-              <small>手雷 · 迫击炮 · 定点 · 反AA</small>
-            </span>
-            <span class="nav-badge" id="navBadgeWeapons">4/4</span>
-          </button>
-
-          <button class="nav-item" data-tab="support_vehicles" type="button">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
-                <rect x="2.5" y="4.5" width="15" height="11" rx="2"/>
-                <path d="M10 7.5v5M7.5 10h5"/>
-              </svg>
-            </span>
-            <span class="nav-label">
-              <strong>支援与载具</strong>
-              <small>医疗弹药 · 席位 · 自动上车</small>
-            </span>
-            <span class="nav-badge" id="navBadgeSupport">3/3</span>
-          </button>
-
-          <button class="nav-item" data-tab="tactics" type="button">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
-                <path d="M3 15l4.5-4.5 3 3L17 6"/>
-                <path d="M13 6h4v4"/>
-              </svg>
-            </span>
-            <span class="nav-label">
-              <strong>移动与战术</strong>
-              <small>动态部署 · 推进 · 绕障 · 翻越</small>
-            </span>
-            <span class="nav-badge" id="navBadgeTactics">4/4</span>
-          </button>
-
-          <button class="nav-item" data-tab="spot_mod" type="button">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
-                <path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5z"/>
-                <circle cx="10" cy="10" r="2.2"/>
-              </svg>
-            </span>
-            <span class="nav-label">
-              <strong>对局设置</strong>
-              <small>开火 · 烟雾 · 精英兵 · 实验</small>
-            </span>
-            <span class="nav-badge" id="navBadgeSpot">ON</span>
-          </button>
-
-          <div class="nav-divider"></div>
-
-          <button class="nav-item" data-tab="preview" type="button">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
-                <rect x="3" y="3" width="14" height="14" rx="2"/>
-                <path d="M6.5 7.5h7M6.5 10.5h7M6.5 13.5h4.5"/>
-              </svg>
-            </span>
-            <span class="nav-label">
-              <strong>预设与预览</strong>
-              <small>代码洞穴 · 差异 · 导出文本</small>
-            </span>
-            <span class="nav-badge" id="navBadgeDiff">0 改</span>
-          </button>
-
-          <button class="nav-item" data-tab="deploy" type="button">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
-                <path d="M10 3v9M6.5 8.5L10 12l3.5-3.5"/>
-                <path d="M3.5 14.5v1.5a1 1 0 001 1h11a1 1 0 001-1v-1.5"/>
-              </svg>
-            </span>
-            <span class="nav-label">
-              <strong>部署与备份</strong>
-              <small>自动备份 · 回滚 · 遥测分析</small>
-            </span>
-          </button>
-
-          <button class="nav-item" data-tab="applogs" type="button">
-            <span class="nav-icon" aria-hidden="true">
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
-                <path d="M4 4h12v12H4z"/>
-                <path d="M7 8h6M7 11h6M7 14h3.5"/>
-              </svg>
-            </span>
-            <span class="nav-label">
-              <strong>诊断日志</strong>
-              <small>bf1bot_logs · 追踪号 · 脱敏</small>
-            </span>
-            <span class="nav-badge" id="navBadgeLogs">0 错</span>
-          </button>
-        </nav>
-
-        <div class="sidebar-footer">
-          <div class="sidebar-meta">
-            <span id="configSourceBadge">正在读取配置</span>
-            <span id="dirtyIndicator" class="dirty-dot hidden">未保存修改</span>
+        <div id="compatNotice" class="notice split" hidden>
+          <span id="compatMessage"></span><button id="goDirectory">检查目录</button>
+        </div>
+        <div class="notice split" id="noBots" hidden>
+          <span>当前人机数量为 0，开局可能只有你。可先填入 63 名人机，再点「一键部署并启动」。</span>
+          <button id="addBots">填入 63 人</button>
+        </div>
+        <div class="card tuning-shortcut" id="tuningShortcut" hidden>
+          <div><div class="row"><h2>人机调校</h2><small id="tuningBrief"></small></div>
+            <p>想让医疗兵更主动？在「医疗与补弹」调大搜索半径。输入后点「部署配置」，下次启动生效。</p></div>
+          <button id="goTuning">调整人机 →</button>
+        </div>
+        <div id="friendCard" class="card" hidden data-search="好友联机 局域网 直连 房主 加入 IP 地址 端口">
+          <div class="split">
+            <div class="row"><h2>开局方式</h2><small class="highlight">MSK Alpha</small></div>
+            <div class="segments friendModes" role="group" aria-label="开局方式">
+              <button id="playSolo" aria-pressed="true">单人离线</button>
+              <button id="playHost" aria-pressed="false">我当房主</button>
+              <button id="playJoin" aria-pressed="false">加入好友</button>
+            </div>
+          </div>
+          <details data-search="发行平台 distribution platform 启动失败 修复">
+            <summary>提示从发行平台启动？查看排查步骤</summary>
+            <p id="platformBuild"></p>
+            <ol>
+              <li>退出游戏，先从购买游戏的 Steam 或 EA app 游戏库确认原版能进主菜单。原版也报错时，先备份模组和设置，再通过平台验证或修复游戏。</li>
+              <li>原版正常时，退出原版，确认控制台选中安装了完整 MSK Alpha 的游戏根目录。选「原游戏资源」重试，别直接双击单人子目录里的程序。</li>
+              <li>如果仅补丁启动时出现弹窗，先不要切换模式重试。运行包内「一键打包日志.bat」，附上弹窗截图、启动时间和所选模式。</li>
+            </ol>
+          </details>
+          <p id="soloGuide">按本机设置开局，不连接好友。每次打开控制台默认选中此项。</p>
+          <div id="hostGuide" hidden>
+            <p>先设好人机数量和模式，点下方「部署并启动房主端」，在游戏里开局进图。再把双方能互通的局域网或组网地址发给好友。</p>
+            <div class="row">
+              <button id="listAddresses">查看本机地址</button>
+              <select id="localAddress" aria-label="选择发给好友的本机地址" hidden></select>
+              <button id="copyAddress" hidden>复制联机地址</button>
+            </div>
+            <p id="addressNote" role="status">端口沿用原包示例 25200。控制台不检测端口是否可达。</p>
+          </div>
+          <div id="joinGuide" hidden>
+            <p>等房主进图，确认双方使用相同的 Alpha 版本和资源方案。粘贴房主地址后，点下方「启动并加入好友」。</p>
+            <div class="row">
+              <label for="friendAddress">房主地址</label>
+              <input id="friendAddress" type="text" maxlength="40" autocomplete="off" spellcheck="false"
+                     placeholder="例如 192.168.1.20:25200" aria-describedby="friendHint">
+            </div>
+            <p id="friendHint" role="status">也可以只填 IPv4，默认端口 25200。加入时不部署本机对局设置。</p>
           </div>
         </div>
-      </aside>
-
-      <!-- Main Content Stage -->
-      <main class="content" id="mainContent">
-        <div id="sectionNav" class="section-nav hidden" aria-label="页内快捷跳转"></div>
-        <!-- TAB 1: Weapons & Equipment -->
-        <section class="tab-panel active" id="tab-home">
-          <div class="panel-header"><div><h1>开局设置</h1><p>选场景，定服规。点「一键部署」后，重启离线游戏生效。</p></div></div>
-          <div class="card mb-16"><div class="card-head"><h3>这局想怎么玩？</h3></div><div id="homeScenarios" class="scenario-grid"></div></div>
-          <div class="card mb-16"><div class="card-head"><h3>一键服规卡片</h3><span class="pill pill-neutral">仅限 AI</span></div>
-            <div id="quickRules" class="quick-rules"></div><p id="quickRulesHint" class="muted"></p>
+        <div class="card" data-search="启动方案 Frosty ModData 资源方案 启动参数">
+          <div class="split"><h2>启动方案</h2><small id="profileStatus"></small></div>
+          <div class="launch">
+            <select id="selLaunchProfile" aria-label="资源方案" disabled></select>
+            <code id="launchCommand" aria-label="启动参数预览"></code>
           </div>
-          <div class="card mb-16"><div class="card-head"><h3><label for="homeAim">人机瞄准误差</label></h3><output for="homeAim" id="homeAimValue"></output></div>
-            <input class="aim-scale" id="homeAim" type="range" min="0" max="400" step="1" value="100">
-            <div class="aim-ticks"><span>0 稳准</span><span>100 原版</span><span>400 描边</span></div>
-          </div>
-          <details class="fold"><summary>人机名字</summary>
-            <label class="check-label"><input id="homeNamesEnabled" type="checkbox"> 使用随机人机名</label>
-            <label for="homeNames">每行一个名字，最多 23 个 UTF-8 字节</label>
-            <textarea id="homeNames" rows="7" spellcheck="false" placeholder="粘贴名字，或选用内置名单"></textarea>
-            <div class="name-actions"><button id="useBuiltinNames" type="button" class="btn btn-secondary btn-sm">使用内置名单</button>
-              <label>导入 TXT（UTF-8 / GBK）<input id="importNames" type="file" accept=".txt,text/plain"></label>
-              <span id="nameCount" class="muted" role="status"></span></div>
+          <p class="warning" id="profileWarning" hidden></p>
+          <details id="mods" hidden><summary id="modSummary">查看模组顺序与版本</summary><ol id="modDetails"></ol></details>
+        </div>
+        <div class="card" id="matchCard">
+          <div class="split"><h2>对局参数</h2><button id="eliteBrief" class="link"></button></div>
+          <div class="fields" id="matchFields"></div>
+          <p id="networkHint" hidden>测试5 和 Alpha 默认使用 30 Hz。60 Hz 会增加 CPU 负载。关闭全解后按等级解锁装备。</p>
+          <button class="jump" id="goTickets" hidden>设置行动模式兵力票数 →</button>
+          <details id="rotation"><summary>地图轮换 <small>MapList.txt</small></summary>
+            <div id="mapFields" class="fields"></div>
+            <p>上方游戏模式仅修改 config.txt 的 [Match] Mode。这里显示首张地图的模式，改动后会统一可识别的轮换条目，保留地图和重复次数。</p>
           </details>
-        </section>
-        <section class="tab-panel" id="tab-weapons">
-          <div class="panel-header"><div><h1>武器禁用</h1><p>选择兵种，再勾选不允许 AI 使用的武器。副武器按型号统一禁用。</p></div></div>
-          <div class="card mb-16">
-            <div class="card-head"><h3>禁用清单</h3><span id="weaponCount" class="pill pill-mono"></span></div>
-            <div id="weaponGroups" class="weapon-groups" aria-label="武器分类"></div>
-            <div id="weaponChoices" class="weapon-choices"></div>
-          </div>
+        </div>
+        <div class="card" id="sceneCard">
+          <div class="split"><h2>场景预设</h2><small id="sceneHint"></small></div>
+          <div class="scenes" id="scenarios"></div>
+          <div id="shortcuts"><h3>快捷规则</h3><div id="quickRules" class="row"></div><p id="ruleHint" hidden></p></div>
+        </div>
+      </section>
 
-          <div class="card mb-16">
-            <div class="card-head"><h3>禁用 AI 道具</h3><span id="gadgetCount" class="pill pill-mono"></span></div>
-            <p class="muted">逐项勾选不允许普通 AI 步兵携带的道具。未列出的道具可用下方「自定义道具 ID」自行填写型号目录名或资源名。玩家与载具专用兵种不受影响。</p>
-            <div id="gadgetGroups" class="weapon-groups" aria-label="道具分类"></div>
-            <div id="gadgetChoices" class="weapon-choices"></div>
+      <section id="tab-combat" aria-label="战斗与人机" hidden>
+        <div class="card" id="eliteCard" data-search="精英兵 职业 每队上限 重生冷却">
+          <div class="split"><h2 id="eliteTitle">精英兵</h2><small id="eliteProfile"></small></div>
+          <div class="pair" id="eliteSides"></div>
+          <p id="eliteWarning" class="warning" hidden></p>
+          <div class="fields" id="eliteLimits"></div>
+          <div class="kits" id="eliteClasses"></div>
+          <div class="split" id="loadoutReport" hidden>
+            <small id="loadoutStatus" role="status"></small>
+            <button class="link" id="loadoutRefresh">刷新游戏记录</button>
           </div>
-          <details class="fold"><summary>阵营、兵种比例与配装偏好</summary><div id="poolRules" class="param-list"></div></details>
-          <details class="fold"><summary>兵种禁用与自定义武器 ID</summary><div id="infantryLoadout" class="param-list"></div></details>
-          <details class="fold"><summary>装备与定点武器设置</summary>
-            <div class="panel-header-tools"><button id="btnToggleBanMortar" class="btn btn-secondary"></button><button id="btnToggleHeavyMg" class="btn btn-secondary"></button></div>
-            <div class="weapon-matrix" id="weaponMatrix"></div>
-          <!-- Weapon Module Cards -->
-          <div class="card-grid" id="weaponsModuleGrid"></div>
+        </div>
+        <details class="card" id="equipment">
+          <summary>武器与道具禁用清单 <small id="banCount"></small></summary>
+          <div id="equipIntro" hidden>
+            <p>勾选即禁用。仅限制普通人机新配装，玩家装备不受影响。请给每个兵种留至少一款主武器。</p>
+            <div class="row" id="banChips"></div>
+          </div>
+          <input id="equipmentSearch" type="search" placeholder="搜索名称、兵种或资源 ID" aria-label="搜索装备" autocomplete="off">
+          <p id="catalogError" class="warning" hidden></p>
+          <div id="equipmentList"></div>
+          <details><summary>自定义禁用 ID</summary><div id="banFields" class="pair"></div><p>用英文逗号分隔，最多 256 项武器、64 项道具。仅限制普通人机步兵。</p></details>
+        </details>
+        <div id="combatSettings" class="stack"></div>
+        <details class="card" id="names">
+          <summary>随机人机名称 <small id="nameCount"></small></summary>
+          <div id="nameSwitch"></div>
+          <textarea id="botNames" aria-label="人机名单" rows="5" placeholder="每行一个名字，最多 23 个 UTF-8 字节，去重后最多 255 个"></textarea>
+          <div class="row"><button id="useBuiltinNames">使用内置名单</button>
+            <label class="file">导入 TXT<input id="importNames" type="file" accept=".txt,text/plain"></label>
+            <small>支持 UTF-8 和 GBK</small></div>
+        </details>
+        <details class="card" id="combatUnavailable"><summary>v0.3 战斗与人机设置</summary><p id="combatReason"></p></details>
+      </section>
 
-          <!-- Weapon Extensions Reserved / Available Slots -->
-          <div class="section-block">
-            <div class="section-title-row">
-              <div>
-                <h2>附加规则包</h2>
-                <p>从 <code id="extensionsPath">extensions/</code> 读取规则。勾选的规则随补丁表部署，可在预览中查看新增条目。</p>
-              </div>
-            </div>
-            <div class="ext-grid" id="weaponExtensionsGrid"></div>
-          </div>
+      <section id="tab-rules" aria-label="规则与载具" hidden>
+        <div class="card" id="tickets" data-search="行动模式 兵力 票数 Operations">
+          <div class="split"><h2>行动模式兵力</h2><button id="resetTickets">一键恢复原版值</button></div>
+          <div class="tickets" id="ticketFields"></div>
+          <p>原版值为 -1。自定义时，四个营的兵力至少为 1，最低兵力和返票可填 0，上限均为 65535。</p>
+        </div>
+        <div class="stack" id="ruleSettings"></div>
+        <details class="card" id="rulesUnavailable"><summary>v0.3 规则与载具设置</summary><p id="rulesReason"></p></details>
+      </section>
+
+      <section id="tab-advanced" aria-label="高级与日志" hidden>
+        <div class="card" id="directory" data-search="游戏目录 扫描 读取配置">
+          <div class="split"><h2>游戏目录</h2><small>启动时自动扫描</small></div>
+          <div class="row"><input id="gameDirInput" type="text" aria-label="游戏目录" placeholder="粘贴游戏根目录的完整路径" spellcheck="false">
+            <button id="btnInspectDir">扫描目录</button><button id="btnLoadFromGame">从游戏读取配置</button></div>
+          <p id="directoryInfo"></p>
+          <details><summary>原版离线模组 ZIP 导入</summary>
+            <p>请先退出游戏。支持 v0.3 和 v0.4 测试4、测试5、Alpha。可直接选择完整的 Alpha 原版 ZIP。导入时备份已识别的旧入口并保留个人设置。</p>
+            <div class="row"><input id="modZipInput" type="text" aria-label="原版模组 ZIP 路径" placeholder="粘贴 ZIP 完整路径"><button id="btnImportMod">导入模组</button></div>
+            <p id="importStatus" role="status" hidden></p>
           </details>
-        </section>
+          <details><summary>备份与安全回退</summary><p id="vanillaStatus"></p><div id="backupsList"></div></details>
+          <details><summary>目录文件与代理状态</summary><p id="proxyStatus"></p><div id="fileList" class="fields"></div><p id="patchLog"></p></details>
+        </div>
 
-        <!-- TAB 2: Support & Vehicles -->
-        <section class="tab-panel" id="tab-support_vehicles">
-          <div class="panel-header">
-            <div>
-              <h1>支援与载具</h1>
-              <p>用开关控制补给和上车行为，展开模块可调整具体数值。</p>
-            </div>
-          </div>
-          <div class="card-grid" id="supportVehiclesGrid"></div>
-          <div class="card" id="vehicleClaimsCard">
-            <div class="card-head"><h3>人机占用载具</h3></div>
-            <p class="muted">按车型设置人机可以占用多少新的驾驶机会。0% 为玩家保留，100% 沿用原有行为。已有的乘员补位和武器禁用设置继续生效。</p>
-            <div id="vehicleClaimSettings"></div>
-          </div>
-          <details class="fold"><summary>定点防空炮射击节奏</summary>
-            <div class="card"><div class="param-list" id="aircraftSettings"></div></div>
+        <details class="card">
+          <summary>预设管理</summary>
+          <div class="row"><select id="presetSelect" aria-label="选择预设"></select><button id="loadPreset">加载</button>
+            <button id="deletePreset">删除</button><button id="resetDefault">恢复默认</button></div>
+          <p id="presetInfo"></p>
+          <h3>新建预设</h3>
+          <div class="row"><input id="presetName" type="text" maxlength="100" placeholder="名称" aria-label="预设名称">
+            <input id="presetDesc" type="text" maxlength="1000" placeholder="简短说明（选填）" aria-label="预设说明"><button id="savePreset">保存预设</button></div>
+        </details>
+        <div class="card" data-search="待写入变更摘要 部署文件">
+          <div class="split"><h2>待写入变更</h2><small id="patchCount"></small></div>
+          <p id="pendingFiles"></p><ul id="changeList"></ul>
+          <details><summary>纯文本配置预览</summary>
+            <div class="row"><select id="previewFile" aria-label="预览文件"></select><button disabled id="btnCopyPreview">复制文本</button></div>
+            <p>仅显示生成的配置样例。部署时按实际文件合并，保留账号、注释和未展示的键。</p>
+            <pre id="codePreview"></pre>
           </details>
-        </section>
+        </div>
+        <div class="stack" id="advancedSettings"></div>
+        <details class="card"><summary>版本与更新检查</summary>
+          <p id="buildInfo"></p><p>退出游戏，在发行包顶层运行「一键检查更新.bat」。已有更新 ZIP 时运行「一键更新-本地包.bat」。</p>
+          <div class="row"><code id="checkCommand">.\一键检查更新.bat -CheckOnly</code><button id="copyUpdate">复制仅检查命令</button></div>
+        </details>
 
-        <!-- TAB 3: Tactics & Movement -->
-        <section class="tab-panel" id="tab-tactics">
-          <div class="panel-header">
-            <div>
-              <h1>移动与战术</h1>
-              <p>分别设置 AI 如何选择出生点、跟进目标和通过障碍。</p>
-            </div>
+        <div class="card" data-search="运行日志 脱敏诊断报告">
+          <div class="split"><h2>运行日志</h2><div class="row">
+            <button id="refreshLogs">刷新</button><button id="copyReport">复制脱敏报告</button><button id="downloadReport">下载脱敏报告</button>
+          </div></div>
+          <details><summary>对局日志验证</summary>
+            <div class="row"><select id="runtimeLog" aria-label="对局日志"></select>
+              <input id="manualLog" type="text" placeholder="或粘贴 runtime_*.log 路径" aria-label="手动指定对局日志"><button id="verifyLog">验证日志</button></div>
+            <p id="verifyInfo" role="status"></p><pre id="verifyReport" hidden></pre>
+          </details>
+          <p id="logSession"></p>
+          <div class="row">
+            <select id="logLevel" aria-label="日志级别"><option value="ALL">全部级别</option><option>ERROR</option><option>WARNING</option><option>INFO</option><option>DEBUG</option></select>
+            <input id="logQuery" type="search" maxlength="200" placeholder="搜索事件、消息或原因" aria-label="日志关键词">
+            <button id="clearLogs">重置筛选</button>
           </div>
-          <div class="card-grid" id="tacticsGrid"></div>
-        </section>
-
-        <!-- TAB 4: AutoSpot & Mod Config -->
-        <section class="tab-panel" id="tab-spot_mod">
-          <div class="panel-header">
-            <div>
-              <h1>对局设置</h1>
-              <p>选择要调整的项目。部署后重启离线游戏，使配置生效。</p>
-            </div>
-          </div>
-
-          <div class="card" id="respawnCard">
-            <div class="card-head"><h3>重生时间</h3></div>
-            <div class="param-list" id="respawnSettings"></div>
-          </div>
-<div class="card" id="combatSightCard">
-  <div class="card-head">
-    <div>
-      <h3>人机开火与烟雾</h3>
-      <p class="muted">改完点顶部「一键部署」，重启游戏生效。</p>
-    </div>
-    <button class="btn btn-secondary" type="button" id="combatSightRecommended">应用推荐</button>
+          <details><summary>高级筛选</summary>
+            <div class="row"><select id="logCategory" aria-label="错误分类">
+              <option value="">所有分类</option><option value="validation_error">参数校验</option><option value="config_parse_error">配置解析</option>
+              <option value="io_error">文件读写</option><option value="security_guard">安全拦截</option><option value="subprocess_error">子进程失败</option>
+              <option value="client_error">前端异常</option><option value="internal_error">内部错误</option>
+            </select><input id="logRequest" type="search" placeholder="请求 ID" maxlength="200" aria-label="请求 ID"></div>
+          </details>
+          <div id="logEvents"></div>
+          <details><summary>日志文件列表</summary><div id="logFiles"></div></details>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div id="actionHint" role="status">读取本地设置中…</div>
+      <div class="actions">
+        <button id="reviewChanges" class="link" hidden></button>
+        <button id="btnSaveRepo" disabled>仅保存配置</button>
+        <button id="btnDeployGame" disabled>部署配置</button>
+        <button id="btnDeployLaunch" class="primary" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14l12-7z"/></svg><span id="launchLabel">一键部署并启动</span></button>
+      </div>
+    </footer>
   </div>
-  <div class="param-list" id="combatSightControls"></div>
-</div>
-<div class="card" id="experimentalCard">
-  <div class="card-head">
-    <div>
-      <h3>实验功能</h3>
-      <p class="muted">精英兵默认关闭，行动模式防守增援默认开启。更改后点「一键部署」，再启动游戏。</p>
-    </div>
-  </div>
-  <label class="check-label">
-    <input type="checkbox" id="chkEliteAiCard">
-    <span><strong>人机精英兵</strong>　按职业名单和每队名额发放装备</span>
-  </label>
-  <p class="muted" id="eliteAiCardHint">人机与玩家可分别启用。部署前请按下方说明准备相应的 Frosty 资源。</p>
-  <details class="fold"><summary>玩家精英兵、人机名额与资源设置</summary>
-    <div id="eliteCard"></div>
-  </details>
-  <hr class="soft-rule">
-  <label class="check-label">
-    <input type="checkbox" id="chkDefenderRelief">
-    <span><strong>防守方增援</strong>　把部分防守方借调去受威胁的友方据点</span>
-  </label>
-  <p class="muted">实验行为：防守方会离开原始防守点。若出现据点真空或集体移动异常，取消勾选并重新部署即可恢复。</p>
-</div>
-<details class="fold" name="matchSection" open><summary>常用规则</summary>
-<div class="card" id="rulesCard"></div>
-</details>
-<details class="fold" name="matchSection"><summary>行动模式兵力</summary>
-<div class="card" id="operationsCard"></div>
-</details>
-<details class="fold" name="matchSection"><summary>人机数量与模式</summary>
-<div class="card" id="modConfigCard"></div>
-</details>
-<details class="fold" name="matchSection"><summary>自动标记</summary>
-<div class="card" id="spotConfigCard"></div>
-</details>
-<details class="fold" name="matchSection"><summary>征服目标分数</summary>
-<form class="card" id="conquestForm">
-                <div class="card-head"><h3>征服胜利条件</h3></div>
-                <label for="conquestTarget">基础目标分数</label>
-                <div class="dir-bar">
-                  <input id="conquestTarget" type="number" min="1" max="100000" step="1" required>
-                  <button class="btn btn-primary" type="submit">保存导出分数</button>
-                </div>
-                <p class="muted">保存后，在 Frosty Editor 的 Tools → Export BF1 conquest score... 导出 .fbmod，再用 Frosty Mod Manager 启用。地图的原有分数倍率仍生效。</p>
-                <output id="conquestStatus" role="status"></output>
-              </form>
-</details>
-<details class="fold" name="matchSection"><summary>性能设置</summary>
-<div class="card"><div class="param-list" id="performanceSettings"></div></div>
-</details>
-<details class="fold" name="matchSection"><summary>代理文件状态</summary>
-<div class="card" id="proxyStatusCard"></div>
-</details>
-        </section>
-
-        <!-- TAB 5: Presets, Cave Map & Preview -->
-        <section class="tab-panel" id="tab-preview">
-          <div class="panel-header">
-            <div>
-              <h1>预设与预览</h1>
-              <p>套用一组设置，或将当前配置存为个人预设。</p>
-            </div>
-          </div>
-
-          <!-- Presets Section -->
-          <div class="card mb-16">
-            <div class="card-head">
-              <div>
-                <h3>战术预设方案</h3>
-                <p class="muted">加载后可继续调整；点击「一键部署」才会写入游戏。</p>
-              </div>
-              <button id="btnOpenSavePreset" class="btn btn-secondary btn-sm" type="button">+ 保存当前为预设</button>
-            </div>
-            <div id="savePresetForm" class="inline-form hidden">
-              <input id="presetNameInput" type="text" placeholder="预设名称（例如：纯步兵高强度）" maxlength="100">
-              <input id="presetDescInput" type="text" placeholder="简短说明（可选）" maxlength="200">
-              <button id="btnConfirmSavePreset" class="btn btn-primary btn-sm" type="button">保存预设</button>
-              <button id="btnCancelSavePreset" class="btn btn-ghost btn-sm" type="button">取消</button>
-            </div>
-            <div class="preset-grid" id="presetGrid"></div>
-          </div>
-
-<details class="fold"><summary>高级诊断：RVA、.text 占用与配置差异</summary>
-          <span class="pill pill-mono" id="pillCaveUsage"></span>
-          <div class="mini-meter"><span id="sidebarCaveText"></span><div class="mini-meter-track"><div class="mini-meter-fill" id="sidebarCaveFill"></div></div></div>
-<!-- Code Cave Memory Map -->
-          <div class="card mb-16">
-            <div class="card-head">
-              <div>
-                <h3>.text 尾部代码洞穴占用图（0x22725C – 0x227FFF）</h3>
-                <p class="muted" id="previewPatchCounts"></p>
-                <p class="muted" id="caveSummaryLine">加载中…</p>
-              </div>
-              <div class="diff-pills" id="diffSummaryPills"></div>
-            </div>
-            <div class="cave-bar" id="caveBar"></div>
-            <div class="cave-legend" id="caveLegend"></div>
-            <div class="diff-detail" id="diffDetail"></div>
-          </div>
-</details>
-<details class="fold" ><summary>生成文件预览</summary>
-<!-- File Output Preview -->
-          <div class="card">
-            <div class="card-head">
-              <div class="code-tabs" id="previewFileTabs">
-                <button class="code-tab active" data-file="bf1bot_patches.txt" type="button">bf1bot_patches.txt</button>
-                <button class="code-tab" data-file="bf1bot_spot.ini" type="button">bf1bot_spot.ini</button>
-                <button class="code-tab" data-file="bf1bot_tweaks.ini" type="button">bf1bot_tweaks.ini（局部更新）</button>
-                <button class="code-tab" data-file="config.txt" type="button">config.txt</button>
-                <button class="code-tab" data-file="all.json" type="button">all.json</button>
-              </div>
-              <button disabled id="btnCopyPreview" class="btn btn-ghost btn-sm" type="button">复制当前文件</button>
-            </div>
-            <pre class="code-preview" id="codePreview">加载中…</pre>
-          </div>
-</details>
-        </section>
-
-        <!-- TAB 6: Deploy, Backup & Log Verification -->
-        <section class="tab-panel" id="tab-deploy">
-          <div class="panel-header">
-            <div>
-              <h1>部署与备份</h1>
-              <p>部署前会自动备份。需要撤销时，可在下方恢复。</p>
-            </div>
-          </div>
-
-          <!-- Game Dir Selector -->
-          <div class="card mb-16">
-            <div class="card-head">
-              <div>
-                <h3>游戏目录</h3>
-                <p class="muted">已自动检索；也可手动填写游戏目录（含 <code>BF1OFFLINE.exe</code> 与 <code>bf1bot.dll</code>）。</p>
-              </div>
-            </div>
-            <div class="dir-bar">
-              <input id="gameDirInput" type="text" placeholder="例如：D:\Games\Battlefield 1">
-              <button id="btnInspectDir" class="btn btn-secondary" type="button">扫描目录</button>
-              <button id="btnLoadFromGame" class="btn btn-ghost" type="button">从游戏读取配置</button>
-            </div>
-            <div id="configReadWarning" class="module-callout callout-warn hidden" role="status"></div>
-            <div id="proxyDeployWarning" class="module-callout callout-warn hidden" role="status"></div>
-
-<details class="fold" ><summary>部署选项</summary>
-<div class="deploy-options">
-              <label class="check-label">
-                <input type="checkbox" id="chkWriteModConfig">
-                <span>同步更新 <code>config.txt</code>（仅修改非空项，保留原有注释与未知键）</span>
-              </label>
-              <label class="check-label">
-                <input type="checkbox" id="chkCopyProxyDll">
-                <span>同步复制已编译的 <code>dinput8.dll</code></span>
-                <small id="copyProxyHint" class="muted"></small>
-              </label>
-            </div>
-</details>
-            <div class="deploy-actions">
-              <button disabled id="btnDeployGame" class="btn btn-primary" type="button">一键部署</button>
-              <button id="btnLaunchOriginal" class="btn btn-secondary" type="button" title="本次直接启动 BF1OFFLINE.exe，保留已部署的精英兵设置">按原方式启动本次游戏</button>
-              <button disabled id="btnSaveRepoSecondary" class="btn btn-secondary" type="button">仅保存到补丁包</button>
-            </div>
-            <div id="eliteProfileStatus" class="module-callout hidden" role="status" tabindex="-1"></div>
-          </div>
-
-          <details class="fold" id="packageUpdates" hidden><summary>更新补丁包</summary>
-            <p>在解压后的补丁包顶层运行「一键检查更新.bat」检查发行版。有本地 ZIP 时可运行「一键更新-本地包.bat」。</p>
-          </details>
-
-          <!-- Offline mod import -->
-          <div class="card mb-16">
-            <div class="card-head">
-              <div>
-                <h3>原版离线模组导入</h3>
-                <p class="muted">还没装原版模组时，选择 <code>BF1BOT_3779779_Pre-Alpha_v0.3.zip</code> 直接导入；包内 <code>dinput8.dll</code> 会自动改名为 <code>bf1bot.dll</code>。首次写入前会先保存一份纯净备份。</p>
-              </div>
-              <span class="pill pill-mono" id="vanillaPill">纯净备份：未知</span>
-            </div>
-            <div class="dir-bar">
-              <input id="modZipInput" type="text" placeholder="例如：D:\Downloads\BF1BOT_3779779_Pre-Alpha_v0.3.zip">
-              <button id="btnImportMod" class="btn btn-secondary" type="button">导入原版模组</button>
-            </div>
-            <p class="muted" id="importModStatus"></p>
-          </div>
-
-          <!-- Launch options -->
-          <div class="card mb-16">
-            <div class="card-head">
-              <div>
-                <h3>启动选项</h3>
-                <p class="muted">可按已部署的精英兵开关匹配，也可指定内置方案或自动发现的第三方 Frosty ModData 方案。独立启动器沿用此选择。</p>
-              </div>
-              <span class="pill pill-mono" id="frontlinePill">方案：未检测</span>
-            </div>
-            <div class="dir-bar">
-              <select id="selLaunchProfile" class="select-compact" aria-label="启动方案"></select>
-              <button id="btnSaveLaunchOptions" class="btn btn-secondary" type="button">保存启动方案</button>
-            </div>
-            <p class="muted" id="frontlineHint"></p>
-            <hr class="soft-rule">
-            <label class="check-label">
-              <input type="checkbox" id="chkEliteAI">
-              <span><strong>人机精英兵（实验）</strong>　部署时保存到 <code>[elite_kits] enabled</code></span>
-            </label>
-            <p class="muted">PostSpawn 人机方案使用 <code>BF1Bot-Elite-AI-PostSpawn</code>。同时使用凡尔登修正时选 <code>BF1Bot-Elite-AI-PostSpawn-Frontline</code>。玩家菜单在「对局设置」单独启用；使用内置方案时，选「按已部署的人机和玩家开关匹配」。</p>
-          </div>
-
-
-            <div class="card">
-              <div class="card-head">
-                <h3>恢复备份</h3>
-                <span class="pill pill-mono" id="backupCountPill">0 份</span>
-              </div>
-              <div id="backupsList" class="backup-list">
-                <div class="empty-state">扫描游戏目录后显示 GUI 创建的历史备份。</div>
-              </div>
-            </div>
-          <details class="fold" ><summary>目录文件与代理日志</summary>
-<!-- Game Dir Status -->
-            <div class="card">
-              <div class="card-head">
-                <h3>目录文件与最新代理日志</h3>
-                <span class="pill pill-neutral" id="inspectStatusPill">未扫描</span>
-              </div>
-              <div id="gameFilesGrid" class="file-status-grid">
-                <div class="empty-state">请输入游戏目录并点击「扫描目录」。</div>
-              </div>
-              <div id="patchLogSummary" class="patch-log-box hidden"></div>
-            </div>
-</details>
-<details class="fold" ><summary>分析对局日志</summary>
-<!-- Runtime Log Verification -->
-          <div class="card">
-            <div class="card-head">
-              <div>
-                <h3>选择对局日志</h3>
-                <p class="muted">解析 <code>reports/runtime_&lt;pid&gt;.log</code> 与同 PID 的 <code>bf1bot_patch.log</code>（含 v3.3 <code>spot_stats</code>）。</p>
-              </div>
-            </div>
-            <div class="dir-bar mb-12">
-              <select id="runtimeLogSelect" class="select-grow">
-                <option value="">（先扫描游戏目录以列出 runtime_*.log，或右侧手工指定路径）</option>
-              </select>
-              <input id="manualLogPathInput" type="text" placeholder="或直接粘贴单个 runtime_*.log 完整路径">
-              <button id="btnVerifyLog" class="btn btn-primary" type="button">分析日志</button>
-            </div>
-            <div id="logVerifyResult" class="log-verify-result hidden">
-              <div class="kpi-grid" id="logKpiGrid"></div>
-              <details class="report-details">
-                <summary>查看完整文本验收报告</summary>
-                <pre class="code-preview" id="logRawReport"></pre>
-              </details>
-            </div>
-          </div>
-</details>
-        </section>
-
-        <!-- TAB 7: App Diagnostics Logs (bf1bot_logs) -->
-        <section class="tab-panel" id="tab-applogs">
-          <div class="panel-header">
-            <div>
-              <h1>诊断日志</h1>
-              <p>按时间查看最近事件，遇到问题可筛选错误或下载报告。</p>
-            </div>
-            <div class="panel-header-tools">
-              <button id="btnRefreshAppLogs" class="btn btn-secondary btn-sm" type="button">刷新日志</button>
-              <button id="btnCopyDiagReport" class="btn btn-ghost btn-sm" type="button">复制脱敏报告</button>
-              <button id="btnDownloadDiagReport" class="btn btn-primary btn-sm" type="button">下载诊断报告</button>
-            </div>
-          </div>
-
-          <div class="card mb-16">
-            <div class="card-head">
-              <div>
-                <h3>本次会话</h3>
-                <p class="muted" id="appLogSessionMeta">加载中…</p>
-                <p class="muted" id="appLogBuildMeta"></p>
-              </div>
-              <div class="diff-pills" id="appLogCountPills"></div>
-            </div>
-            <details class="fold" ><summary>查看日志文件</summary>
-<div class="file-status-grid" id="appLogFilesGrid"></div>
-</details>
-
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h3>最近事件</h3>
-              <span class="pill pill-info">自动隐私脱敏</span>
-            </div>
-            <div class="log-filter-bar">
-              <select id="logFilterLevel" title="按日志级别筛选">
-                <option value="ALL">全部级别</option>
-                <option value="ERROR">仅 ERROR</option>
-                <option value="WARNING">仅 WARNING</option>
-                <option value="INFO">仅 INFO</option>
-                <option value="DEBUG">仅 DEBUG</option>
-              </select>
-              <select id="logFilterCategory" title="按根因分类筛选">
-                <option value="">全部根因分类</option>
-                <option value="validation_error">参数校验</option>
-                <option value="config_parse_error">配置解析</option>
-                <option value="io_error">文件读写</option>
-                <option value="security_guard">安全拦截</option>
-                <option value="subprocess_error">子进程失败</option>
-                <option value="client_error">前端异常</option>
-                <option value="internal_error">内部错误</option>
-              </select>
-              <input id="logFilterReqId" type="text" placeholder="按 request_id 精确过滤（如 req_...）">
-              <input id="logFilterQuery" type="text" placeholder="关键词检索（事件 / 消息 / 阶段 / 根因）">
-              <button id="btnApplyLogFilter" class="btn btn-secondary btn-sm" type="button">筛选</button>
-              <button id="btnClearLogFilter" class="btn btn-ghost btn-sm" type="button">重置</button>
-            </div>
-            <div id="appLogEventsList" class="app-log-list">
-              <div class="empty-state">加载运行日志中…</div>
-            </div>
-          </div>
-        </section>
-      </main>
-    </div>
-  </div>
-
-  <!-- Toast Notification Container -->
-  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
-
-  <script src="./app.js"></script>
+  <div id="toast" hidden role="status"></div>
 </body>
 </html>

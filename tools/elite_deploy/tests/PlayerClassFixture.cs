@@ -55,14 +55,17 @@ internal static partial class Deploy {
         role.Recognized.Remove(second.External.ClassGuid);
         RejectFixtureChange(()=>CheckNativeClass(kit,"Sentry",role,empty));
         var original=new PlayerClass {Entry=new EbxAssetEntry{Name=kit.Name.ToString(),Guid=source.FileGuid},
-            RootId=source.RootInstanceGuid,ClientAuthority=authority,Original=RoundTripBaseline(source)};
-        kit.Category=PlayerKitCategory.PlayerKitCategory_Default;
+            RootId=source.RootInstanceGuid,StockClientAuthority=authority,Original=RoundTripBaseline(source)};
+        EnablePlayerSelection(kit);
         var exported=FixtureRoundTrip(source);
         CheckPlayerClass(original,exported);
         var card=(VeniceSoldierCustomizationAsset)exported.RootObject;
-        card.AllowedAsClientAuthorative=!authority;
+        card.AllowedAsClientAuthorative=false;
         RejectFixtureChange(()=>CheckPlayerClass(original,exported));
-        card.AllowedAsClientAuthorative=authority;
+        card.AllowedAsClientAuthorative=true;
+        card.Category=PlayerKitCategory.PlayerKitCategory_Hero;
+        RejectFixtureChange(()=>CheckPlayerClass(original,exported));
+        card.Category=PlayerKitCategory.PlayerKitCategory_Default;
         PrimaryMenu(card).SelectableUnlocks.RemoveAt(2);
         RejectFixtureChange(()=>CheckPlayerClass(original,exported));
     }
@@ -98,6 +101,7 @@ internal static partial class Deploy {
             using(var cas=new CasReader(new MemoryStream(mod.GetResourceData(row))))
             using(var reader=EbxReader.CreateReader(new MemoryStream(cas.Read()),App.FileSystem)) {
                 var kit=(VeniceSoldierCustomizationAsset)reader.ReadAsset<EbxAsset>().RootObject;
+                if(current) Need(kit.AllowedAsClientAuthorative,"部署职业仍不接受玩家选择："+name);
                 Need(Names.Equals(kit.Name.ToString(),name) && kit.Category==PlayerKitCategory.PlayerKitCategory_Default &&
                     Names.Equals(kit.KitId.ToString(),kind) && Names.Equals(kit.UIKitIconId.ToString(),"kit."+kind) &&
                     Names.Equals(kit.LabelSid.ToString(),"ID_M_"+kind) && Names.Equals(kit.ShortName.ToString(),kit.LabelSid.ToString()) &&
@@ -120,7 +124,7 @@ internal static partial class Deploy {
             App.FileSystem=new FileSystem(Environment.CurrentDirectory);
             CheckFixture(false);
             CheckFixture(true);
-            Console.WriteLine("PASS both source permissions and alternate-weapon regression checks");
+            Console.WriteLine("PASS both stock permissions, menu selection permission, category and alternate-weapon checks");
             if(args.Length!=0) {
                 CheckRealPlayerMod(args[0]);
                 Console.WriteLine("PASS 60 stock classes, 480 slots, native primaries, Sentry alternatives and Raider defaults");

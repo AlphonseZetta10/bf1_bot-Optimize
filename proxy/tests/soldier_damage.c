@@ -9,7 +9,7 @@
 #define FIELD(type,base,off) (*(type *)((BYTE *)(base)+(off)))
 enum { HIT_SIZE=0xc6, AMOUNT=0x88, FLAGS=0xa4, SOURCE=0xb0, CREDIT=0xb8 };
 typedef Addr (*ApplyHit)(BYTE *,Addr,const BYTE *);
-static Addr image,game,body_slot;
+static Addr image,game,body_slot,shooter;
 static BYTE giver[0x1e00], victim[0x1e00], giver_body[16], victim_body[16], vital[48], source[64];
 static BYTE *incoming,expected[HIT_SIZE],original[HIT_SIZE];
 static int bot_giver,bot_victim;
@@ -24,17 +24,17 @@ static void redirect(Addr at,void (*fn)(void)) {
 }
 #define STUB(at,fn) redirect((at),(void (*)(void))(fn))
 
-static Addr source_player(Addr handle) { assert(handle==(Addr)source); return (Addr)giver; }
-static int giver_index(Addr who) { assert(who==(Addr)giver); return bot_giver; }
+static Addr source_player(Addr handle) { assert(handle==(Addr)source); return shooter; }
+static int giver_index(Addr who) { assert(who==shooter); return bot_giver; }
 static Addr credit_override(int index,Addr who,Addr handle,const BYTE *hit) {
-  assert(index==bot_giver && who==(Addr)giver && handle==(Addr)source && hit==incoming);
+  assert(index==bot_giver && who==shooter && handle==(Addr)source && hit==incoming);
   return adjust_credit ? (Addr)source+32 : 0;
 }
 static void observe_credit(int index,Addr handle,Addr credit) {
   assert(adjust_credit && index==bot_giver && handle==(Addr)source && credit==(Addr)source+32);
 }
 static void observe_result(int index,Addr who,Addr body,const BYTE *hit,float before,float after,BYTE flags) {
-  assert(index==bot_giver && who==(Addr)giver && body==(Addr)victim_body && hit==incoming);
+  assert(index==bot_giver && who==shooter && body==(Addr)victim_body && hit==incoming);
   assert(before>after && !flags);
 }
 static void capture_log(const char *fmt,...) {
@@ -80,7 +80,7 @@ static void check(float amount,float effective,BYTE flags,bool soldier_health,bo
                   bool giver_owned,bool victim_owned,bool nested) {
   unsigned owned=0;
   bot_giver=bot_victim=-1;
-  if (giver_owned) { bot_giver=(int)owned; FIELD(Addr,image,0xbb1c00+8*owned++)=(Addr)giver; }
+  if (giver_owned) { bot_giver=(int)owned; FIELD(Addr,image,0xbb1c00+8*owned++)=shooter; }
   if (victim_owned) { bot_victim=(int)owned; FIELD(Addr,image,0xbb1c00+8*owned++)=(Addr)victim; }
   FIELD(unsigned,image,0xbadc18)=owned;
   FIELD(Addr,vital,0)=game+(soldier_health ? 0x2cc9230 : 0x2000);
@@ -133,6 +133,7 @@ int main(int argc,char **argv) {
   STUB(image+0x21ec00,memset);
   FIELD(Addr,image,0xeca360)=game;
   FIELD(Addr,image,0x8a0680)=(Addr)engine_apply;
+  shooter=(Addr)giver;
   FIELD(Addr,giver,0x1d18)=(Addr)giver_body;
   FIELD(Addr,victim,0x1d18)=body_slot=(Addr)victim_body;
   FIELD(Addr,vital,8)=(Addr)&body_slot;
@@ -179,6 +180,12 @@ int main(int argc,char **argv) {
   check(16,10,8,true,true,false,false,false); /* another non-bot is not the local attacker */
   FIELD(Addr,image,MOD_LOCAL_ID)=44;
   check(16,20,8,true,true,false,false,false);
+  /* PID 17392, hit 584: slot 0 hit itself with dealt=200%, taken=100%. */
+  shooter=(Addr)victim; FIELD(Addr,image,MOD_LOCAL_ID)=43;
+  soldier_damage_scale=damage_taken=1;
+  check(32.21f,32.21f,1,true,true,false,false,false);
+  damage_taken=.5f;
+  check(16,8,1,true,true,false,false,false);
   puts("PASS native local dealt/taken, bot vs bot, unknown identities and legacy multiplication");
   puts("PASS native soldier damage wrapper: 50/100/125/200%, ownership, type, protection, attribution, one call per hit");
   return 0;

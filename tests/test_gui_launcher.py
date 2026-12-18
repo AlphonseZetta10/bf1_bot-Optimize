@@ -50,12 +50,12 @@ class BrowserFailureTests(unittest.TestCase):
     def test_prints_bound_url_and_serves_if_browser_fails(self):
         for failure in (False, OSError("no browser registered")):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
-                http = server.create_server(0, log_dir=tmp)
+                http = server.create_server(0, state_path=Path(tmp) / "state.json", log_dir=tmp)
                 opener = Mock(side_effect=failure) if isinstance(failure, Exception) else Mock(return_value=False)
                 output = io.StringIO()
                 with patch.object(server, "create_server", return_value=http), patch.object(server.webbrowser, "open", opener), \
                         patch.object(http, "serve_forever") as serve, contextlib.redirect_stdout(output):
-                    server.main(["--port", "0"])
+                    server.main(["--port", "0", "--game-dir", tmp])
                 opener.assert_called_once_with(f"http://{http.authority}/")
                 serve.assert_called_once()
                 self.assertIn(f"手动打开 http://{http.authority}/", output.getvalue())
@@ -76,6 +76,10 @@ class GameDiscoveryTests(unittest.TestCase):
                 self.assertEqual(server.discover_game_dir(str(saved)), str(saved))
                 (saved / "bf1bot.dll").unlink()
                 (saved / "bf1bot_patch_version.txt").write_text("version=0.4.1\nversion_scheme=semver\n", encoding="ascii")
+                self.assertEqual(server.discover_game_dir(str(saved)), str(package))
+                (saved / "BF1OFFLINE.exe").unlink()
+                (saved / "bf1_no_drm.exe").touch()
+                (saved / "dinput8.dll").touch()
                 self.assertEqual(server.discover_game_dir(str(saved)), str(saved))
                 (package / "BF1OFFLINE.exe").unlink()
                 self.assertEqual(server.discover_game_dir(None), str(root))
@@ -261,12 +265,14 @@ class WindowsLauncherTests(unittest.TestCase):
         self.script.write_text(
             "import os, sys\nfrom pathlib import Path\n"
             "sys.path.insert(0, os.environ['BF1_TEST_REPO'])\nfrom gui import server\n"
+            "from functools import partial\n"
+            "server.create_server = partial(server.create_server, state_path=Path('state.json'), log_dir=Path('logs'))\n"
             "def once(http):\n    http.timeout = 10\n    http.daemon_threads = False\n"
             "    ready = Path(os.environ['BF1_TEST_RECORD'])\n    pending = ready.with_suffix('.tmp')\n"
             "    pending.write_text(http.authority)\n    pending.replace(ready)\n    http.handle_request()\n"
             "server.LocalServer.serve_forever = once\nserver.main()\n", encoding="utf-8")
         self.env["BF1_TEST_REPO"] = str(ROOT)
-        with subprocess.Popen(self.command("bat", "--port", "0", "--no-browser"), cwd=self.gui, env=self.env,
+        with subprocess.Popen(self.command("bat", "--port", "0", "--game-dir", str(self.root), "--no-browser"), cwd=self.gui, env=self.env,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
             deadline = time.monotonic() + 30
             while not self.record.exists() and process.poll() is None and time.monotonic() < deadline:

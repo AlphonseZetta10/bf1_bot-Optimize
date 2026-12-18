@@ -66,7 +66,7 @@ int main(int argc,char **argv) {
   bool changed=false;
   for (unsigned i=1;i<50;++i) {
     SpotVec next=aim(0,i);
-    assert(distance_xz2(stock,next)<=24.01f*24.01f);
+    assert(distance_xz2(stock,next)>=21.99f*21.99f && distance_xz2(stock,next)<=64.01f*64.01f);
     if (distance_xz2(next,wide)>1) changed=true;
   }
   assert(changed);

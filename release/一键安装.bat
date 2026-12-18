@@ -16,6 +16,10 @@ goto :done
 set "RC=1"
 
 :done
+if "%RC%"=="0" if "%~1"=="" (
+    call "%~dp0gui\launch_gui.bat"
+    exit /b
+)
 if "%NO_PAUSE%"=="0" (
     echo.
     pause

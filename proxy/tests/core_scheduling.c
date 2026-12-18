@@ -181,6 +181,7 @@ static void case_tick_and_relief(void) {
   record_tick_latency(12,1,120,1000); record_tick_latency(13,1,200,1000);
   record_tick_latency(15,1,300,1000); record_tick_latency(16,2,400,1000);
   assert(tick_latency.count==2 && tick_latency.sum==100 && tick_latency.peak==80 && tick_latency.over50==1);
+  assert(tick_latency.peak_tick==13 && tick_latency.generation==1 && tick_latency.peak_os_ms<=GetTickCount64());
   WCHAR dir[MAX_PATH];
   GetTempPathW(MAX_PATH,dir); assert(GetTempFileNameW(dir,L"brf",0,g_logpath));
   ReliefOrder order={.bot=7,.home=1,.destination=2};

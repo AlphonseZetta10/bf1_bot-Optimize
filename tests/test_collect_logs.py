@@ -43,6 +43,11 @@ class CollectLogsTests(unittest.TestCase):
         oldest = self.reports / "runtime_100.log"
         os.utime(oldest, (1_600_000_000, 1_600_000_000))
         (self.game / "bf1bot_patch.log").write_text("patch summary: ok=116\n", encoding="utf-8")
+        (self.game / "bf1bot_test5.log").write_text("test5 seat confirmed=1 refill=1\n", encoding="utf-8")
+        solo = self.game / "BF1BOT_Alpha_Solo"
+        solo.mkdir()
+        (solo / "bf1bot_test5.log").write_text("Alpha solo v2 stage=client\n", encoding="utf-8")
+        (solo / "config.txt").write_text("DO-NOT-COLLECT", encoding="utf-8")
         (self.game / "bf1bot_patch_last2.log").touch()
         (self.game / "bf1bot_patch_pid_100.log").touch()
         (self.temp / "BF1BOT-100-patch.log").touch()
@@ -63,6 +68,8 @@ class CollectLogsTests(unittest.TestCase):
             self.assertEqual(index["sessions"]["9"]["missing"], ["runtime"])
             self.assertEqual(len(index["sessions"]), 12)
             rows = {row["path"]: row for row in index["files"]}
+            self.assertIn("game/bf1bot_test5.log", rows)
+            self.assertIn("game/solo/bf1bot_test5.log", rows)
             self.assertIn("2020-", rows["reports/runtime_100.log"]["modified_utc"])
             self.assertEqual(rows["temp/BF1BOT-100-patch.log"]["relation"], "同 PID")
             self.assertIn("未与", rows["temp/BF1BOT-555-patch.log"]["relation"])
@@ -207,9 +214,13 @@ class CollectLogsTests(unittest.TestCase):
                 self.assertIsNone(data.testzip())
 
     def test_saved_location_detect_and_output_fallback(self):
-        (self.package / "gui").mkdir()
-        (self.package / "gui/.gui_state.json").write_text(json.dumps({"game_dir": str(self.game)}), encoding="utf-8")
+        (self.package / "gui/runtime").mkdir(parents=True)
+        (self.package / "gui/runtime/python.exe").touch()
+        account = self.base / "BF1BOT-AI-Patch"
+        (account / "gui").mkdir(parents=True)
+        (account / "gui/.gui_state.json").write_text(json.dumps({"game_dir": str(self.game)}), encoding="utf-8")
         with (patch.object(collector, "ROOT", self.package), patch.object(collector, "SOURCE_LAYOUT", False),
+              patch.object(os, "environ", os.environ | {"LOCALAPPDATA": str(self.base)}),
               patch.object(collector.tempfile, "gettempdir", return_value=str(self.temp))):
             with patch.object(collector, "collect") as probe, redirect_stdout(io.StringIO()) as display:
                 self.assertEqual(collector.main(["--detect-game"]), 0)
@@ -218,7 +229,7 @@ class CollectLogsTests(unittest.TestCase):
             original = collector.collect
 
             def deny_root(root, game, output, **kwargs):
-                if output == self.package:
+                if output in (self.package, account / "exports"):
                     raise collector.DestinationUnavailable("read-only fixture")
                 return original(root, game, output, **kwargs)
 

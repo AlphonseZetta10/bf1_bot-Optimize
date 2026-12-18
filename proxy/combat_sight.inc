@@ -2,7 +2,7 @@
    Native aim and grenade observation adapted from battlefield-director v0.1.0 (MIT).
    https://github.com/siilm/battlefield-director/tree/v0.1.0
 */
-enum { SIGHT_REACTION=1, SIGHT_SMOKE=2 };
+enum { SIGHT_REACTION=1, SIGHT_SMOKE=2, SIGHT_ELITE=4 };
 static unsigned sight_reaction_ms;
 static bool sight_smoke;
 
@@ -91,6 +91,17 @@ static void sight_blind_fire(SightAim *aim, float dist, unsigned bot, ULONGLONG 
   else aim->yaw+=(window&1 ? 1 : -1)*atan2f(1.0f,fmaxf(dist,0.5f));
 }
 
+/* The six-class AI clone has a limited reach. Do not apply this rule to
+   the stock player resource or the other faction's streamed blueprint. */
+static bool sight_elite_out_of_range(Addr player, Addr soldier, float dist) {
+  unsigned team = spot_int(player + 0x1c34);
+  if (!playing_team(team) || dist <= ELITE_FLAMER_MAX_RANGE_M) return false;
+  Addr data = __atomic_load_n(&elite_flamer_weapon_data[team-1], __ATOMIC_ACQUIRE);
+  if (!data) return false;
+  Addr active = elite_live_weapon(soldier);
+  return active && (spot_ptr(active + 0x30) == data || spot_ptr(active + 0x28) == data);
+}
+
 static SightAim *sight_aim(SightAim *out, Addr state, uint64_t seed, Addr target, Addr target_soldier,
                            BYTE visible, float dist, float dt, BYTE nav, BYTE covered, float scale, BYTE reset) {
   SightAim *aim=((SightNativeAim)(p1_mod+0x13b0e0))(out,state,seed,target,target_soldier,
@@ -100,7 +111,8 @@ static SightAim *sight_aim(SightAim *out, Addr state, uint64_t seed, Addr target
     *(const float *)(state+0x14)<sight_reaction_ms*0.001f && local_identity(target);
   ULONGLONG now=sight_smoke ? GetTickCount64() : 0;
   bool smoke=sight_smoke && now<__atomic_load_n(&sight_live_until,__ATOMIC_RELAXED);
-  if (!reaction && !smoke) return aim;
+  bool elite = (elite_mask & (1u << ELITE_KIND_FLAMETHROWER)) && dist > ELITE_FLAMER_MAX_RANGE_M;
+  if (!reaction && !smoke && !elite) return aim;
 
   Addr off=state-(p1_mod+MOD_COMBAT+0xa0);
   unsigned bot=(unsigned)(off/0x1f8);
@@ -108,7 +120,8 @@ static SightAim *sight_aim(SightAim *out, Addr state, uint64_t seed, Addr target
   Addr player=spot_ptr(p1_mod+0xbb1c00+8*bot);
   Addr soldier=spot_ptr(player+0x1d18);
   if (!soldier || spot_ptr(player+0x1d58)!=soldier) return aim;
-  if (reaction && sight_holds_shotgun(soldier,bot)) aim->ready=0;
+  if (elite && sight_elite_out_of_range(player, soldier, dist)) aim->ready=0;
+  else if (reaction && sight_holds_shotgun(soldier,bot)) aim->ready=0;
   else if (smoke) {
     SightPosition position=(SightPosition)(p1_mod+0xf3220);
     float a[3],b[3];
@@ -137,18 +150,17 @@ static BYTE sight_grenade(Addr player, unsigned bot, const float *pos, float dt,
   return result;
 }
 
-static void sight_poll_player(ULONGLONG now) {
-  Addr ctx=spot_ptr(spot_game+GAME_CONTEXT), manager=spot_ptr(ctx+0x68), identity=0;
-  Addr player=roster_local(spot_ptr(manager+0x2c0),spot_int(manager+0x10),now,&identity);
+static void sight_poll_soldier(ULONGLONG now,Addr player,Addr component_type,Addr weapon_type,
+                               Addr firing_type,Addr transform_fn,Addr position_fn) {
   Addr soldier=spot_ptr(player+0x1d18);
   if (!soldier || spot_ptr(player+0x1d58)!=soldier) {
     sight_player_soldier=0;
     return;
   }
   Addr component=spot_ptr(soldier+0x8e0), begin=spot_ptr(component+0x7c0), end=spot_ptr(component+0x7c8);
-  if (spot_ptr(component)!=spot_game+0x2c6c788 || !begin || end<begin+0x38 || end-begin>0x200) return;
+  if (spot_ptr(component)!=component_type || !begin || end<begin+0x38 || end-begin>0x200) return;
   Addr weapon=spot_ptr(begin+0x30), holder=spot_ptr(weapon+0x288), firing=spot_ptr(holder+0x2f0);
-  if (spot_ptr(weapon)!=spot_game+0x2c715e0 || spot_ptr(firing)!=spot_game+0x2dfe890) return;
+  if (spot_ptr(weapon)!=weapon_type || spot_ptr(firing)!=firing_type) return;
   int ammo[2];
   if (!spot_read(firing+0x220,ammo,sizeof(ammo))) return;
   uint64_t total=(uint64_t)(ammo[0]>0 ? ammo[0] : 0)+(ammo[1]>0 ? ammo[1] : 0);
@@ -164,16 +176,23 @@ static void sight_poll_player(ULONGLONG now) {
   /* shortcut: hand grenades use an estimated landing point until projectile positions are exposed. */
   Addr transform=spot_ptr(soldier+0x38);
   float m[16];
-  if (transform && ((BYTE (*)(Addr,unsigned,float *))(p1_mod+0x762c0))(transform,0xff,m)) {
+  if (transform && ((BYTE (*)(Addr,unsigned,float *))transform_fn)(transform,0xff,m)) {
     float len=hypotf(m[8],m[10]);
     float range=m[9]<-0.25f ? 2.0f : m[9]<0.05f ? 6.5f : m[9]<0.25f ? 9.0f : 14.0f;
     float k=len>0.05f ? range/len : 0;
     sight_add_cloud((SpotVec){m[12]+m[8]*k,m[13],m[14]+m[10]*k},now);
   } else {
     float pos[3];
-    if (((SightPosition)(p1_mod+0xf3220))(soldier,pos))
+    if (((SightPosition)position_fn)(soldier,pos))
       sight_add_cloud((SpotVec){pos[0],pos[1],pos[2]},now);
   }
+}
+
+static void sight_poll_player(ULONGLONG now) {
+  Addr ctx=spot_ptr(spot_game+GAME_CONTEXT), manager=spot_ptr(ctx+0x68), identity=0;
+  Addr player=roster_local(spot_ptr(manager+0x2c0),spot_int(manager+0x10),now,&identity);
+  sight_poll_soldier(now,player,spot_game+0x2c6c788,spot_game+0x2c715e0,spot_game+0x2dfe890,
+                     p1_mod+0x762c0,p1_mod+0xf3220);
 }
 
 static void sight_frame(Addr frame) {

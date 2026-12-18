@@ -9,6 +9,12 @@ static const struct { const char *id; unsigned side; } faction_families[]={
 static unsigned class_weights[4]={25,25,25,25};
 static unsigned faction_mode,team1_side,smoke_chance;
 static bool weighted_classes,prefer_at,prefer_crate;
+static unsigned repair_limit;
+static _Thread_local bool plan_mechanic;
+static _Thread_local unsigned wrench_slot;
+typedef struct { Addr player; unsigned bot; } Mechanic;
+static Mechanic mechanics[2][6];
+static SRWLOCK mechanic_lock=SRWLOCK_INIT;
 static _Thread_local bool plan_is_bot,plan_smoke;
 static _Thread_local unsigned plan_side;
 static char banned_weapons[LOADOUT_MAX_WEAPONS][64];
@@ -42,28 +48,32 @@ invalid:
   return false;
 }
 
-static unsigned loadout_rules_config(void) {
+static void read_infantry_rules(const WCHAR *path,const WCHAR *section,bool legacy_flags) {
   static const WCHAR *const keys[]={L"ban_assault",L"ban_medic",L"ban_support",L"ban_scout"};
   static const WCHAR *const weights[]={L"class_weight_assault",L"class_weight_medic",L"class_weight_support",L"class_weight_scout"};
   WCHAR mode[32],side[32];
-  GetPrivateProfileStringW(L"rules",L"faction_weapons",L"off",mode,32,g_tweakpath);
-  GetPrivateProfileStringW(L"rules",L"team1_faction",L"entente",side,32,g_tweakpath);
+  GetPrivateProfileStringW(section,L"faction_weapons",L"off",mode,32,path);
+  GetPrivateProfileStringW(section,L"team1_faction",L"entente",side,32,path);
   mode[wcscspn(mode,L" \t;#")]=side[wcscspn(side,L" \t;#")]=0;
   faction_mode=!_wcsicmp(mode,L"strict") ? 2 : !_wcsicmp(mode,L"loose");
   team1_side=!_wcsicmp(side,L"central") ? CENTRAL : ENTENTE;
-  prefer_at=profile_uint_setting(g_tweakpath,L"rules",L"prefer_antitank_gadgets",0,1)!=0;
-  prefer_crate=GetPrivateProfileIntW(L"rules",L"prefer_ammo_crate",0,g_tweakpath)==1;
-  smoke_chance=profile_uint_setting(g_tweakpath,L"rules",L"prefer_smoke_grenade",0,100);
+  prefer_at=profile_uint_setting(path,section,L"prefer_antitank_gadgets",0,1)!=0;
+  prefer_crate=GetPrivateProfileIntW(section,L"prefer_ammo_crate",0,path)==1;
+  smoke_chance=profile_uint_setting(path,section,L"prefer_smoke_grenade",0,100);
   banned_classes=0;
   weighted_classes=false;
   unsigned legacy=0;
   for (unsigned i=0;i<4;i++) {
-    class_weights[i]=profile_uint_setting(g_tweakpath,L"rules",weights[i],25,100);
+    class_weights[i]=profile_uint_setting(path,section,weights[i],25,100);
     if (class_weights[i]!=class_weights[0]) weighted_classes=true;
-    if (GetPrivateProfileIntW(L"rules",keys[i],0,g_tweakpath)==1) legacy|=1u<<i;
+    if (legacy_flags && GetPrivateProfileIntW(section,keys[i],0,path)==1) legacy|=1u<<i;
     if (!class_weights[i]) banned_classes|=1u<<i;
   }
   if (legacy!=15) banned_classes|=legacy; /* historical all-four legacy flags meant native selection */
+}
+
+static unsigned loadout_rules_config(void) {
+  read_infantry_rules(g_tweakpath,L"rules",true);
   DWORD n=GetPrivateProfileStringW(L"rules",L"banned_weapons",L"",banned_text,
                                   LOADOUT_MAX_WEAPONS*64,g_tweakpath);
   weapon_count=0;
@@ -110,6 +120,46 @@ static bool path_in_list(const char *path, const char (*list)[64], unsigned coun
   return false;
 }
 
+static bool is_wrench(const char *path) {
+  const char *leaf=strrchr(path,'/');
+  return leaf && !_stricmp(leaf+1,"U_Wrench");
+}
+
+static unsigned kit_wrench_slot(Addr kits) {
+  Addr kit=spot_ptr(spot_ptr(kits+0x28)+16);
+  Addr slots=spot_ptr(spot_ptr(kit+0x50)+0x10);
+  unsigned nslots=spot_int(slots-4);
+  for (unsigned slot=2;slot<=5;slot+=3) {
+    if (slot>=nslots) continue;
+    Addr items=spot_ptr(spot_ptr(slots+8*slot)+0x20);
+    unsigned n=spot_int(items-4);
+    char name[192];
+    for (unsigned i=0;i<n && n<=256;i++)
+      if (elite_read_name(spot_ptr(items+8*i),name,sizeof name) && is_wrench(name)) return slot;
+  }
+  return 0;
+}
+
+static bool building_mechanic(void) { return plan_mechanic; }
+
+static bool mechanic_slot(Addr player,unsigned bot,unsigned team,unsigned cls) {
+  bool assigned=false;
+  AcquireSRWLockExclusive(&mechanic_lock);
+  for (unsigned t=0;t<2;t++) for (unsigned i=0;i<repair_limit;i++) {
+    Mechanic *m=&mechanics[t][i];
+    if (!m->player) continue;
+    if (spot_ptr(repair_mod+0xbb1c00+8*m->bot)!=m->player ||
+        (m->bot==bot && (player!=m->player || team!=t+1 || cls!=2))) *m=(Mechanic){0};
+    else if (m->bot==bot) assigned=true;
+  }
+  if (cls==2 && playing_team(team) && !assigned)
+    for (unsigned i=0;i<repair_limit;i++) if (!mechanics[team-1][i].player) {
+      mechanics[team-1][i]=(Mechanic){player,bot}; assigned=true; break;
+    }
+  ReleaseSRWLockExclusive(&mechanic_lock);
+  return assigned;
+}
+
 static unsigned weapon_side(const char *path) {
   const char *leaf=strrchr(path,'/');
   if (!leaf || _strnicmp(leaf+1,"U_",2)) return 0;
@@ -134,13 +184,16 @@ static bool faction_denied(const char *path) {
 /* Pass -1 runs before native passes 0/1; a missing or banned preference never empties a slot. */
 static bool prefer_slot(unsigned slot,unsigned cls) {
   return plan_is_bot && cls<4 && ((slot<2 && faction_mode==1 && plan_side) ||
-         ((slot==2 || slot==5) && ((cls==2 && prefer_crate) || (cls==0 && prefer_at))) ||
+         ((slot==2 || slot==5) && ((cls==2 && (prefer_crate || plan_mechanic || (repair_limit && slot==2))) || (cls==0 && prefer_at))) ||
          (slot==6 && plan_smoke));
 }
 static bool preferred_asset(const char *path,unsigned slot,unsigned cls) {
   if (slot<2) return (weapon_side(path)&plan_side)!=0;
   if (slot==6) return strstr(path,"/Smoke/") || strstr(path,"U_SmokeGrenade");
-  if (cls==2) return strstr(path,"AmmoCrate")!=NULL;
+  if (cls==2) {
+    if (plan_mechanic && slot==wrench_slot) return is_wrench(path);
+    return strstr(path,"AmmoCrate") || (!prefer_crate && (strstr(path,"AmmoPouch") || strstr(path,"AmmoBag")));
+  }
   static const char at[][64]={"U_BreechGun","U_ATGrenade","U_Dynamite","U_ATMine"};
   return path_in_list(path,at,4);
 }
@@ -159,7 +212,7 @@ static bool gadget_is_banned(const char *path) {
 static bool bot_weapon_blocked(const char *path, unsigned slot, unsigned cls) {
   if (!plan_is_bot || cls>=4) return false;
   if (slot<2) return weapon_is_banned(path) || faction_denied(path);
-  return gadget_is_banned(path);
+  return gadget_is_banned(path) || (cls==2 && repair_limit && is_wrench(path) && !plan_mechanic);
 }
 
 static unsigned loadout_roll(unsigned seed) {
@@ -180,7 +233,7 @@ static unsigned weighted_class(Addr rows,unsigned count,unsigned skip,unsigned r
   return UINT32_MAX;
 }
 
-static unsigned bot_infantry_class(Addr player,unsigned bot,Addr kits,unsigned preferred) {
+static unsigned choose_infantry_class(Addr player,unsigned bot,Addr kits,unsigned preferred) {
   typedef unsigned (*PlanClass)(Addr,unsigned,Addr,unsigned);
   /* The class hook always runs once per loadout build, before the weapon slots,
      so this is the safe place to decide whether the soldier is an AI one. */
@@ -218,6 +271,14 @@ static unsigned bot_infantry_class(Addr player,unsigned bot,Addr kits,unsigned p
   }
   if (verify) kit_retries[bot].retry=*(const uint64_t *)(repair_mod+MOD_TICK)+150;
   return UINT32_MAX;
+}
+
+static unsigned bot_infantry_class(Addr player,unsigned bot,Addr kits,unsigned preferred) {
+  unsigned cls=choose_infantry_class(player,bot,kits,preferred);
+  wrench_slot=repair_limit && plan_is_bot && cls==2 ? kit_wrench_slot(kits) : 0;
+  plan_mechanic=repair_limit && plan_is_bot && bot<255 &&
+                mechanic_slot(player,bot,spot_int(player+0x1c34),wrench_slot ? cls : UINT32_MAX);
+  return cls;
 }
 
 /* A stock "slot unavailable" leaves the previous/default weapon on the server.

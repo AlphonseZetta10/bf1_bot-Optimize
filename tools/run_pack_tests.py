@@ -13,10 +13,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
-from pack_release import (CONQUEST_PLUGIN, ELITE_PLUGIN, ELITE_PREPARE, EQUIPMENT_CATALOG, EXTENSION_FILES,
-                          GAME_LAUNCHER, GUI_RUNTIME_VERSION, LOCAL_UPDATE, MAX_PAYLOAD_SIZE, MOD_TITLES, ONLINE_UPDATE, PROXY,
+from pack_release import (CONQUEST_PLUGIN, DEV_TOOLS, ELITE_PLUGIN, ELITE_PREPARE, ELITE_PREPARE_SCRIPTS, EQUIPMENT_CATALOG, EXTENSION_FILES,
+                          GAME_LAUNCHER, GUI_LAUNCHER, GUI_RUNTIME_VERSION, LOCAL_UPDATE, MAX_PAYLOAD_SIZE, MOD_TITLES, ONLINE_UPDATE, PROXY,
                           VERDUN_MOD, verify_archive, verify_binary_versions, verify_pair, verify_verdun)
 
+from gui.compatibility import ALPHA5, ALPHAS, ALPHA_SOLO_BACKUPS, identify_upstream
 from tests.navigation_fixture import navigation_pack
 
 INSTALL = "一键安装.bat"
@@ -43,7 +44,7 @@ def run(args, cwd, code, message, *, temp=None):
 
 
 def bat(package, name, code, message, *args, temp=None):
-    run([os.environ["COMSPEC"], "/d", "/c", name, "-NonInteractive", *args],
+    run([os.environ["COMSPEC"], "/d", "/c", str(Path(name)), "-NonInteractive", *args],
         package, code, message, temp=temp)
 
 
@@ -100,6 +101,8 @@ def check_portable_gui(package, manifest, game_dir, extensions, *, test5=False, 
                         assert schema["baseline_rows"] == manifest["patch_count"]
                         assert schema["default_patch_count"] == manifest["default_patch_count"]
                         assert schema["release"] == manifest["tag"]
+                        if DEV_TOOLS[ONLINE_UPDATE] in manifest["files"]:
+                            assert schema["updates_in_tools"]
                         for key in ("config_schema", "patch_baseline", "upstream_compatibility"):
                             assert schema[key] == manifest[key], key
                         for key in ("version", "channel", "git_commit", "revision", "dirty", "windows_version"):
@@ -116,34 +119,64 @@ def check_portable_gui(package, manifest, game_dir, extensions, *, test5=False, 
                         assert state["config_dir"] == "files" and state["config_source"] == "game", state
                         assert Path(state["game_dir"]) == game_dir and state["load_error"] is None, state
                         if alpha:
-                            assert state["compatibility"]["upstream"] == "v0.4-alpha"
+                            assert state["compatibility"]["upstream"] == alpha
+                            assert state["capabilities"]["UseDedicatedServer"]["available"] == (alpha == ALPHA5)
+                            if alpha == ALPHA5:
+                                assert state["config"]["mod_config"]["UseDedicatedServer"] is True
+                                assert state["solo_config"]["mod_config"]["UseDedicatedServer"] is False
+                                assert state["capabilities"]["ElitePlayers"]["available"]
+                                assert state["solo_config"]["mod_config"]["ElitePlayers"] is True
+                                assert state["server_config"]["mod_config"]["ElitePlayers"] is True
                             assert state["config"]["mod_config"]["bots"] == 0
                             cfg = state["solo_config"]
                             mod = cfg["mod_config"]
                             assert mod["bots"] == 63 and mod["EliteBots"] is True
                             assert mod["SupportRadius"] is None and mod["AimErrorPercent"] is None
+                            legacy_controls = ("TeamSupport", "SupportRadius", "HealBelow", "OpsCrowding")
+                            if alpha == ALPHA5:
+                                for key in legacy_controls:
+                                    assert not state["capabilities"][key]["available"], key
                             for key in ("test5_ai", "test5_diy", "test5_rules", "test5_loadout", "test5_priority",
-                                        "TeamSupport", "SupportRadius", "EliteBots", "SeatPriority", "TeamPriority",
+                                        "EliteBots", "SeatPriority", "TeamPriority", "HorseAimPercent", "CavalryLagMs",
                                         "banned_weapons", "banned_gadgets", "CavalryFocusLimit", "SimulationCores",
-                                        "player_damage_taken_percent", "player_damage_dealt_percent", "AimErrorBoost"):
+                                        "player_damage_taken_percent", "player_damage_dealt_percent", "AimErrorBoost",
+                                        *(() if alpha == ALPHA5 else legacy_controls)):
                                 cap = state["capabilities"][key]
-                                assert cap["available"] and cap["solo_only"], key
+                                assert cap["available"] and cap["isolated"] and cap["solo_only"] == (alpha != ALPHA5), key
                             with urlopen(url + "api/launch-options", timeout=5) as handle:
                                 opts = json.load(handle)
                                 assert opts["profile_key"] == "none" and opts["profile"]["ready"]
                                 assert not opts["profile"]["data_path"] and not opts["custom_profiles"]
                             with urlopen(url + "api/presets", timeout=5) as handle:
                                 assert all(item["builtin"] for item in json.load(handle)["presets"])
-                            edits = dict(TeamSupport=True, SupportRadius=22.5, HealBelow=86, ElitePerTeam=2,
+                            edits = dict(EliteBots=True, ElitePerTeam=2, EliteCooldown=65, EliteMask=35,
+                                         HorseAimPercent=57, CavalryLagMs=225,
                                          AimErrorPercent=155, TeamPriority=True, SeatPriority=True,
                                          banned_weapons="BrowningM1917", CavalryFocusLimit=2,
+                                         banned_gadgets="U_TripWireBomb,U_TripWireGas,U_TripWireBurn",
                                          player_damage_dealt_percent=130, player_damage_taken_percent=80)
+                            if alpha != ALPHA5:
+                                edits.update(TeamSupport=True, SupportRadius=22.5, HealBelow=86)
                             mod.update(edits)
                             def submit(route, **data):
                                 request = Request(url + "api/" + route, data=json.dumps(data).encode(),
                                                   headers={"Content-Type": "application/json"})
                                 with urlopen(request, timeout=10) as handle:
                                     return json.load(handle)
+                            if alpha == ALPHA5:
+                                assert state["capabilities"]["server_ai"]["available"]
+                                server = state["server_config"]
+                                assert server["mod_config"]["UseDedicatedServer"] is True
+                                server["mod_config"].update(edits, bots=87, ElitePlayers=False)
+                                submit("game-dir/deploy", game_dir=str(game_dir), config=server, headless=True, alpha_server=True)
+                                with urlopen(url + "api/state", timeout=5) as handle:
+                                    after = json.load(handle)
+                                deployed = after["server_config"]["mod_config"]
+                                assert deployed["bots"] == 87 and all(deployed[k] == v for k, v in edits.items())
+                                assert deployed["ElitePlayers"] is False
+                                assert after["solo_config"]["mod_config"]["ElitePlayers"] is True
+                                assert after["solo_config"]["mod_config"]["bots"] == 63
+                                assert after["config"]["mod_config"]["bots"] == 0
                             submit("presets", name="private-test", description="local only", config=cfg)
                             submit("game-dir/deploy", game_dir=str(game_dir), config=cfg, alpha_solo=True)
                             with urlopen(url + "api/state", timeout=5) as handle:
@@ -219,8 +252,10 @@ def check_local_update(package, manifest, zip_path, game, *, alpha):
     print("PASS 原始 ZIP 本地更新、版本选择与安装校验", "Alpha" if alpha else "未知文件保护")
 
 
-def check_alpha(package, manifest, extensions, upstream, previous, zip_path):
+def check_alpha(package, manifest, extensions, upstream, previous_proxy, zip_path):
     """Install from an unedited MSK Alpha directory without a game client or Frosty."""
+    alpha = identify_upstream(upstream / "dinput8.dll")["kind"]
+    assert alpha in ALPHAS, alpha
     game = package.parent / "仅 Alpha (原始配置)"
     game.mkdir()
     for name in ("bf1_no_drm.exe", "2042LSX.dll", "dinput8.dll", "config.txt", "navigation.bf1pack"):
@@ -234,30 +269,62 @@ def check_alpha(package, manifest, extensions, upstream, previous, zip_path):
         assert (game / "config.txt").read_bytes() == original and (game / "dinput8.dll").read_bytes() == entry
         assert (solo / "bf1bot.dll").read_bytes() == entry
         assert (solo / "dinput8.dll").read_bytes() == (package / PROXY).read_bytes()
+        if alpha == ALPHA5:
+            server = game / "BF1BOT_Alpha_Server"
+            assert (server / "dinput8.dll").read_bytes() == (package / PROXY).read_bytes()
+            assert (server / "bf1bot.dll").read_bytes() == entry
+            assert (server / "navigation.bf1pack").samefile(game / "navigation.bf1pack")
+            assert b"UseDedicatedServer=1" in (server / "config.txt").read_bytes()
         assert not (game / "ModData").exists() and not (solo / "ModData").exists()
         assert not (package / "gui/.gui_state.json").exists()
         assert json.loads((local / "gui/.gui_state.json").read_bytes())["launch_profile"] == "none"
     install()
-    check_portable_gui(package, manifest, game, extensions, alpha=True)
+    check_portable_gui(package, manifest, game, extensions, alpha=alpha)
     cfg = (solo / "config.txt").read_bytes()
-    assert b"EliteBots=1" in cfg and b"SupportRadius=22.5" in cfg
+    assert b"EliteBots=1" in cfg and b"ElitePerTeam=2" in cfg
+    assert (b"SupportRadius=22.5" in cfg) == (alpha != ALPHA5)
+    if alpha == ALPHA5:
+        server_cfg = game / "BF1BOT_Alpha_Server/config.txt"
+        previous = server_cfg.read_bytes()
+        assert b"Count=87" in previous
+        assert b"ElitePlayers=1" in cfg and b"ElitePlayers=0" in previous
+        for data in (cfg, previous):
+            assert b"EliteBots=1" in data and b"ElitePerTeam=2" in data
+            assert b"EliteCooldown=65" in data and b"EliteMask=35" in data
+            assert b"SupportRadius=" not in data and b"TeamSupport=" not in data
+            assert b"banned_gadgets=U_TripWireBomb,U_TripWireGas,U_TripWireBurn" in data
+            assert b"CavalryLagMs=225" in data and b"player_damage_dealt_percent=130" in data
     assert list((local / "gui/presets/user").glob("*.json"))
     assert not (package / "gui/presets/user").exists() and not (package / "bf1bot_logs").exists()
     # A v0.3 flag used to leak into the single-player copy and disable the entire mod.
     legacy = b"[rules]\r\nupstream_only=1\r\n[example]\r\nother=7\r\n"
     for target in (game, solo):
         (target / "bf1bot_tweaks.ini").write_bytes(legacy)
-    if previous is not None:
-        shutil.copyfile(previous, solo / "dinput8.dll")
+    if previous_proxy is not None:
+        backup_name = ALPHA_SOLO_BACKUPS[hashlib.sha256(previous_proxy.read_bytes()).hexdigest()]
+        shutil.copyfile(previous_proxy, solo / "dinput8.dll")
     install()
-    if previous is not None:
-        assert (solo / "dinput8.dll.alpha-v079-dev.bak").read_bytes() == previous.read_bytes()
-        print("PASS 从 v0.7.9 开发包升级到正式版并保留旧版入口")
+    if previous_proxy is not None:
+        assert (solo / backup_name).read_bytes() == previous_proxy.read_bytes()
+        print("PASS 已知旧版优化组件升级与备份")
     assert (solo / "config.txt").read_bytes() == cfg
     assert (game / "bf1bot_tweaks.ini").read_bytes() == legacy
     assert (solo / "bf1bot_tweaks.ini").read_bytes() == legacy.replace(b"only=1", b"only=0")
     assert any(p.read_bytes() == legacy for p in (solo / ".bf1bot_gui_backups").glob("*/bf1bot_tweaks.ini"))
+    # Recover a missing entry from a verified original, including v0.5 DLLs over 16 MiB.
+    (game / "dinput8.dll").rename(game / "dinput8.dll.bak")
+    install()
+    assert (solo / "config.txt").read_bytes() == cfg
+    if alpha == ALPHA5:
+        assert server_cfg.read_bytes() == previous
+        print("PASS v0.5 dedicated AI deployment and configuration isolation")
     check_log_collector(package, game, package.parent)
+    bat(package, UNINSTALL, 0, "原生入口", "-GameDir", str(game))
+    assert (game / "dinput8.dll").read_bytes() == entry
+    assert (solo / "config.txt").read_bytes() == cfg
+    if alpha == ALPHA5:
+        assert server_cfg.read_bytes() == previous
+    print("PASS Alpha 卸载还原保留原版入口和各模式设置")
     # Old caches and a stray source tree in a forwarded folder must not become another user's data.
     (package / "patches").mkdir()
     shutil.copytree(local / "gui/presets/user", package / "gui/presets/user")
@@ -274,10 +341,10 @@ def check_alpha(package, manifest, extensions, upstream, previous, zip_path):
     else:
         bat(package, INSTALL, 0, "Alpha 单人优化已部署", "-GameDir", str(other))
     assert (other / "config.txt").read_bytes() == original
-    check_portable_gui(package, manifest, other, extensions, alpha=True)
+    check_portable_gui(package, manifest, other, extensions, alpha=alpha)
     assert json.loads(stale.read_bytes())["launch_profile"] == "custom:foreign-layout"
     assert (solo / "config.txt").read_bytes() == cfg
-    print("PASS Alpha 原包无 Frosty，单人优化、精英兵、医疗与补弹、用户隔离、重复安装与联机原件保留")
+    print("PASS Alpha 原包无 Frosty，单人优化、精英兵、禁用清单、骑兵、用户隔离、重复安装与联机原件保留")
 
 
 def check_test5(package, manifest, extensions, upstream, old_dll, old_proxy):
@@ -360,7 +427,7 @@ def main():
     parser.add_argument("--upstream-dll", type=Path, help="可选的已知原版模组 DLL，仅在临时游戏目录测试备份恢复")
     parser.add_argument("--test5-dir", type=Path, help="使用 MSK v0.4 测试5 原包验收，可配合 --upstream-dll 验证 v0.3 覆盖升级")
     parser.add_argument("--alpha-dir", type=Path, help="用已解压的原版 MSK Alpha 验证单人安装，只在临时副本运行，不启动游戏")
-    parser.add_argument("--alpha-dev-proxy", type=Path, help="配合 --alpha-dir 验证 v0.7.9 开发包升级和备份")
+    parser.add_argument("--alpha-dev-proxy", type=Path, help="配合 --alpha-dir 验证已知旧版组件升级和备份")
     parser.add_argument("--legacy-proxy", type=Path, help="用真实优化补丁 v0.5.21 入口验收测试5 残留修复")
     args = parser.parse_args()
     if args.alpha_dev_proxy and not args.alpha_dir:
@@ -370,6 +437,7 @@ def main():
     zip_path = args.zip_path.resolve()
     manifest = verify_archive(zip_path)
     names = set(manifest["files"]) | {"manifest.json"}
+    compact = GAME_LAUNCHER not in names
     package = zip_path.stem
     with ZipFile(zip_path) as z, TemporaryDirectory(prefix="bf1bot-pack-") as workspace:
         root = Path(workspace)
@@ -403,6 +471,13 @@ def main():
         verify_binary_versions(binaries, manifest)
         if ELITE_PREPARE in names:
             run([str(unpacked / ELITE_PREPARE), "--help"], unpacked, 0, "--output")
+            if compact:
+                bat(unpacked, DEV_TOOLS[ELITE_PREPARE_SCRIPTS[0]], 1, "-FrostyDirectory")
+        if compact:
+            # Both stop at local input validation before downloading or installing.
+            bat(unpacked, DEV_TOOLS[ONLINE_UPDATE], 1, "-ForceMirror", "-CheckOnly", "-ForceMirror", "-NoMirror")
+            bat(unpacked, DEV_TOOLS[LOCAL_UPDATE], 1, "官方发行附件", "-ZipPath", str(zip_path), "-DryRun")
+            print("PASS tools 中的在线与本地更新入口均可离线调用")
         if elite_mod_entries <= archive_entries:
             expected = None if manifest["development"] else manifest["version"]
             verify_pair(unpacked / "Frosty/Mods", expected_release=expected)
@@ -434,7 +509,8 @@ def main():
         (unknown / "dinput8.dll").write_bytes(ORIGINAL)
         bat(unpacked, INSTALL, 1, "dinput8.dll 无法识别", "-GameDir", str(unknown))
         assert (unknown / "dinput8.dll").read_bytes() == ORIGINAL and not (unknown / "bf1bot.dll").exists()
-        check_local_update(unpacked, manifest, zip_path, unknown, alpha=False)
+        if not compact:
+            check_local_update(unpacked, manifest, zip_path, unknown, alpha=False)
 
         # The legacy install flow needs known identities. Only this throwaway copy
         # recognizes a non-executable host and our test DLL. Never modify the ZIP.
@@ -510,7 +586,8 @@ def main():
         check_portable_gui(unpacked, manifest, fresh, extensions)
         print("PASS 随包运行时读取游戏配置、装备目录及已安装的扩展规则")
         (fresh / "bf1bot_tweaks.ini").write_text("[elite_kits]\nplayer_enabled=1\n", encoding="utf-8")
-        run([os.environ["COMSPEC"], "/d", "/c", GAME_LAUNCHER], unpacked, 1, "BF1Bot-Elite-Player")
+        launch = [GUI_LAUNCHER, "--launch-game"] if compact else [GAME_LAUNCHER]
+        run([os.environ["COMSPEC"], "/d", "/c", *launch], unpacked, 1, "BF1Bot-Elite-Player")
         (fresh / "bf1bot_tweaks.ini").write_bytes(src["bf1bot_tweaks.ini"])
         print("PASS 1/8 首次全新安装")
 

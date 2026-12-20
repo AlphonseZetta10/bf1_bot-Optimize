@@ -142,6 +142,7 @@ def _sources(game, gui_dir, package_logs, temp_dir, notes):
 
     if game is not None:
         scan(game / "BF1BOT_Alpha_Solo", "game/solo", [(re.compile(r"bf1bot_test5\.log", re.I), "patch")], optional=True)
+        scan(game / "BF1BOT_Alpha_Server", "game/server", [(re.compile(r"bf1bot_test5\.log", re.I), "patch")], optional=True)
         scan(game / "reports", "reports", [(REPORT, ""), (BOT_SNAPSHOT, "bots_snapshot")])
         if (game / "bf1bot_test5.log").exists():
             add(game / "bf1bot_test5.log", "game/bf1bot_test5.log", "patch")

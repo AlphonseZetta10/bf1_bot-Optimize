@@ -51,6 +51,276 @@ class ConfigSourceTests(unittest.TestCase):
                 self.assertEqual(response.status, 200, data)
                 return data
 
+    def test_alpha5_upgrade_preserves_settings_isolates_progress_and_selects_server(self):
+        game, source = self.game, self.root / "MSK"
+        source.mkdir()
+        for folder, dll in ((game, b"v4"), (source, b"v5")):
+            for name, data in {"bf1_no_drm.exe": b"host", "2042LSX.dll": b"lsx",
+                               "navigation.bf1pack": navigation_pack(3897), "dinput8.dll": dll,
+                               "config.txt": b"[Match]\r\nMode=Conquest0\r\n[Bots]\r\nCount=12\r\n"}.items():
+                (folder / name).write_bytes(data)
+        solo = engine._alpha_path(game, create=True)
+        (solo / "bf1bot.dll").write_bytes(b"v4")
+        (solo / "dinput8.dll").write_bytes(b"old proxy")
+        (solo / "config.txt").write_bytes(b"[Bots]\r\nCount=63\r\n[OfflineAI]\r\nHorseAimPercent=74\r\n")
+        (game / "bf1stats.bin").write_bytes(b"friends")
+        (solo / "bf1stats.bin").write_bytes(b"solo")
+        proxy = self.root / "proxy.dll"
+        proxy.write_bytes(b"MZ dinput8 proxy attach patch summary: Alpha solo v2 Alpha v0.5 solo verified")
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        with (patch.dict(compatibility.DLL_HASH, {engine.ALPHA:sha(b"v4"), engine.ALPHA5:sha(b"v5")}),
+              patch.dict(compatibility.HOST_HASH, {engine.ALPHA:sha(b"host")}),
+              patch.object(compatibility, "LSX_HASH", sha(b"lsx")),
+              patch.dict(engine.ALPHA_SOLO_BACKUPS, {sha(b"old proxy"):"v079.bak"}),
+              patch.object(engine, "PROXY_OVERRIDE", proxy),
+              patch.object(engine, "_alpha_source", return_value=sha(proxy.read_bytes())),
+              patch.object(engine.subprocess, "Popen") as launch,
+              patch.object(engine.os, "startfile", create=True) as native):
+            httpd = self.serve(game_dir=str(game))
+            request = dict(game_dir=str(game), zip_path=str(source))
+            imported = self.request(httpd, "/api/game-dir/import-mod", request)
+            backup = Path(imported["previous_build"])
+            self.assertEqual((backup / "dinput8.dll").read_bytes(), b"v4")
+            self.assertEqual((backup / "bf1stats.bin").read_bytes(), b"friends")
+            self.assertEqual((backup / solo.name / "bf1stats.bin").read_bytes(), b"solo")
+            self.assertFalse(any((folder / "bf1stats.bin").exists() for folder in (game, solo)))
+            engine.install_alpha_solo(game)
+            self.assertEqual((solo / "bf1bot.dll").read_bytes(), b"v5")
+            self.assertEqual((solo / "v079.bak").read_bytes(), b"old proxy")
+            state = self.request(httpd, "/api/state")
+            self.assertEqual(state["compatibility"]["upstream"], engine.ALPHA5)
+            self.assertTrue(state["capabilities"]["UseDedicatedServer"]["available"])
+            self.assertTrue(state["config"]["mod_config"]["UseDedicatedServer"])
+            self.assertEqual(state["config"]["mod_config"]["bots"], 12)
+            self.assertEqual(state["solo_config"]["mod_config"]["HorseAimPercent"], 74)
+            self.assertIn(b"UseDedicatedServer=0", (solo / "config.txt").read_bytes())
+            (solo / "bf1stats.bin").write_bytes(b"new save")
+            self.assertIsNone(self.request(httpd, "/api/game-dir/import-mod", request)["previous_build"])
+            self.assertEqual((solo / "bf1stats.bin").read_bytes(), b"new save")
+            deploy = dict(game_dir=str(game), config={}, profile="none")
+            self.assertTrue(state["capabilities"]["server_ai"]["available"])
+            dedicated = game / engine.ALPHA_SERVER
+            original = {f:f.read_bytes() for base in (game, solo) for f in base.iterdir() if f.is_file()}
+            self.assertEqual(state["server_config"]["mod_config"]["HorseAimPercent"], 74)
+            preview = self.request(httpd, "/api/preview", dict(game_dir=str(game), config=state["server_config"], alpha_server=True))
+            self.assertIn("UseDedicatedServer=1", preview["files"]["config.txt"])
+            self.assertIn("HorseAimPercent=74", preview["files"]["config.txt"])
+            engine.install_alpha_server(game)
+            self.assertTrue((dedicated / "navigation.bf1pack").samefile(game / "navigation.bf1pack"))
+            self.assertEqual((dedicated / "bf1bot.dll").read_bytes(), b"v5")
+            self.assertEqual((dedicated / "dinput8.dll").read_bytes(), proxy.read_bytes())
+            self.assertFalse((dedicated / "bf1stats.bin").exists())
+            (dedicated / "bf1stats.bin").write_bytes(b"dedicated progress")
+            server_cfg = {"mod_config":{"UseDedicatedServer": False, "ElitePerTeam":4, "SeatPriority":True,
+                          "player_damage_taken_percent":65, "HorseAimPercent":49, "AimErrorBoost":True,
+                          "banned_weapons":"BrowningM1917", "EngineProcessors":12}, "bot_names":["Test"]}
+            request = dict(game_dir=str(game), headless=True, alpha_server=True, config=server_cfg)
+            receipt = self.request(httpd, "/api/game-dir/deploy", request)
+            loaded = self.request(httpd, "/api/game-dir/load", dict(game_dir=str(game)))["server_config"]
+            self.assertEqual(loaded["bot_names"], ["Test"])
+            self.assertEqual(loaded["mod_config"]["HorseAimPercent"], 49)
+            self.assertIn(b"UseDedicatedServer=1", (dedicated / "config.txt").read_bytes())
+            self.assertIn(b"player_damage_taken_percent=65", (dedicated / "config.txt").read_bytes())
+            self.request(httpd, "/api/deploy-and-launch", deploy | dict(headless=True, alpha_server=True, write_mod_config=False))
+            self.assertIn('-server -Thread.ProcessorCount 12', launch.call_args.args[0])
+            self.assertEqual(launch.call_args.kwargs["cwd"], dedicated)
+            self.assertEqual(launch.call_args.kwargs["env"]["BF1BOT_ALPHA_SERVER"], "1")
+            self.assertNotIn("BF1BOT_ALPHA_SOLO",launch.call_args.kwargs["env"])
+            native.assert_not_called()
+            engine.install_alpha_server(game)
+            self.assertEqual((dedicated / "bf1stats.bin").read_bytes(), b"dedicated progress")
+            self.assertEqual({f:f.read_bytes() for f in original}, original)
+            info = self.request(httpd, "/api/game-dir/inspect", dict(game_dir=str(game)))
+            self.assertIn(receipt["backup_id"], [b["id"] for b in info["server_backups"]])
+            self.request(httpd, "/api/game-dir/rollback", dict(game_dir=str(game), alpha_server=True, backup_id=receipt["backup_id"]))
+            self.assertIn(b"HorseAimPercent=74", (dedicated / "config.txt").read_bytes())
+            self.assertIn(b"UseDedicatedServer=1", (dedicated / "config.txt").read_bytes())
+            self.assertEqual({f:f.read_bytes() for f in original}, original)
+            self.request(httpd, "/api/deploy-and-launch", deploy | dict(headless=True, alpha_server=False))
+            self.assertEqual(native.call_args.kwargs["arguments"], "-server")
+            self.assertEqual(native.call_args.kwargs["cwd"], str(game))
+            (dedicated / "ServerSettings.txt").write_text("Network.ServerPort 25333\n", encoding="ascii")
+            def running(folder, strict):
+                self.assertTrue(strict)
+                return ("bf1_no_drm.exe",345) if folder==dedicated else None
+            with patch.object(server,"_running_game",side_effect=running):
+                self.request(httpd,"/api/game/join-local",dict(game_dir=str(game),profile="none"))
+                client = game / engine.ALPHA_CLIENT
+                self.assertTrue(launch.call_args.args[0].endswith(" -Client.ServerIp 127.0.0.1:25333"))
+                self.assertEqual(launch.call_args.kwargs["cwd"], client)
+                self.assertEqual(launch.call_args.kwargs["env"]["BF1BOT_ALPHA_CLIENT"], "1")
+                self.assertEqual(launch.call_args.kwargs["env"]["BF1BOT_ALPHA_LOCAL_PID"], "345")
+                self.assertNotIn("BF1BOT_ALPHA_SERVER", launch.call_args.kwargs["env"])
+                self.assertNotIn("BF1BOT_ALPHA_SOLO", launch.call_args.kwargs["env"])
+                self.assertEqual((client / "bf1bot.dll").read_bytes(), b"v5")
+                self.assertFalse((client / "bf1stats.bin").exists())
+                self.assertEqual((client / "config.txt").read_bytes(), (game / "config.txt").read_bytes())
+                (client / "bf1stats.bin").write_bytes(b"client save")
+                server.join_friend(game, "192.168.1.20", "none")
+                self.assertNotIn("BF1BOT_ALPHA_LOCAL_PID", launch.call_args.kwargs["env"])
+                self.assertTrue(launch.call_args.args[0].endswith(" -Client.ServerIp 192.168.1.20:25200"))
+                self.request(httpd, "/api/deploy-and-launch", deploy | dict(config={"mod_config":{"bots":17}}))
+                self.assertEqual(launch.call_args.kwargs["cwd"], client)
+                self.assertFalse("-Client.ServerIp" in launch.call_args.args[0])
+                self.assertIn(b"Count=17", (client / "config.txt").read_bytes())
+                self.assertEqual((client / "bf1stats.bin").read_bytes(), b"client save")
+                self.assertFalse((game / "bf1stats.bin").exists())
+                self.assertEqual((solo / "bf1stats.bin").read_bytes(), b"new save")
+                self.assertEqual((dedicated / "bf1stats.bin").read_bytes(), b"dedicated progress")
+                with self.assertRaisesRegex(server.HTTPError,"已在运行"):
+                    engine.deploy_and_launch({},game,{"headless":True},profile="none")
+            self.request(httpd, "/api/deploy-and-launch", deploy | dict(alpha_solo=True, write_mod_config=False))
+            self.assertNotIn("-server", launch.call_args.args[0])
+            self.assertEqual(launch.call_args.kwargs["cwd"], solo)
+            with self.assertRaisesRegex(engine.ConfigError, "独立开服"):
+                engine.deploy_to_game_dir({}, game, dict(headless=True, alpha_solo=True))
+            engine.deploy_to_game_dir({"mod_config":{"UseDedicatedServer":False}}, game)
+            self.assertIn(b"UseDedicatedServer=0", (game / "config.txt").read_bytes())
+            (source / "dinput8.dll").write_bytes(b"v4")
+            with self.assertRaisesRegex(engine.ConfigError, "旧版"):
+                engine.import_offline_mod(str(source), game)
+
+    def test_alpha5_all_supported_fields_survive_both_hosts_and_rollback(self):
+        game = self.game
+        for name, data in {"bf1_no_drm.exe": b"host", "2042LSX.dll": b"lsx", "dinput8.dll": b"v5",
+                           "navigation.bf1pack": navigation_pack(3897),
+                           "config.txt": b"[Player]\r\nName=Local\r\nUnlockAll=1\r\n[Bots]\r\nCount=10\r\n"}.items():
+            (game / name).write_bytes(data)
+        proxy = self.root / "proxy.dll"
+        proxy.write_bytes(b"MZ dinput8 proxy attach patch summary: Alpha v0.5 solo verified "
+                          b"Alpha v0.5 server verified Alpha v0.5 client verified giant=%u loadout=%u cavalry=%u "
+                          b"alpha5 sight trigger=%ld team_hook=%u smoke_hook=%u alpha5 player_elite stage=ready")
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        with (patch.dict(compatibility.DLL_HASH, {engine.ALPHA5:sha(b"v5")}),
+              patch.dict(compatibility.HOST_HASH, {engine.ALPHA:sha(b"host")}),
+              patch.object(compatibility, "LSX_HASH", sha(b"lsx")),
+              patch.object(engine, "PROXY_OVERRIDE", proxy),
+              patch.object(engine, "_alpha_source", return_value=sha(proxy.read_bytes())),
+              patch.object(engine.subprocess, "Popen", side_effect=AssertionError("unexpected launch"))):
+            httpd = self.serve(game_dir=str(game))
+            compat = engine.resolve_compatibility(game)
+            caps = compat["capabilities"]
+            self.assertEqual({k for k in engine.OFFLINE_FIELDS if not caps[k]["available"]}, engine.ALPHA5_CONFLICTS)
+            self.assertTrue(engine.load_game_config(game, solo=True)["config"]["mod_config"]["ElitePlayers"])
+            self.assertTrue(engine.load_game_config(game, server=True)["config"]["mod_config"]["ElitePlayers"])
+            fields = dict(ElitePlayers=False, EliteBots=True, ElitePerTeam=3, EliteCooldown=65, EliteMask=35,
+                          banned_weapons="RemingtonM10", banned_gadgets="U_TripWireBomb,U_TripWireGas,U_TripWireBurn",
+                          CavalryFocusLimit=2, HorseAimPercent=57, CavalryLagMs=210,
+                          AimErrorBoost=True, SimulationCores=True, EngineProcessors=12, PreferFastCores=False,
+                          DriverDelay=900, TeamPriority=True, SeatPriority=True, RandomBotNames=True,
+                          class_weight_assault=40, class_weight_medic=30, class_weight_support=20, class_weight_scout=10,
+                          faction_weapons="loose", team1_faction="central", prefer_antitank_gadgets=True,
+                          prefer_smoke_grenade=72, prefer_ammo_crate=True, high_precision_timer=True, boost_priority=1,
+                          disable_power_throttling=True, shotgun_reaction_ms=320, smoke_sight=True,
+                          soldier_damage_percent=125, player_damage_dealt_percent=150, player_damage_taken_percent=50,
+                          ai_damage_percent=80, GlobalDriver=True, FixedYield=True, SampleMovement=True,
+                          bot_extra_seconds=3, vehicle_spawn_grace_ms=1800, observe_combat=True,
+                          RespawnEnabled=True, RespawnSeconds=7.5)
+            fields.update({k: i for i, k in enumerate(engine.VEHICLE_CLAIM_PARAMETERS, 1)})
+            self.assertEqual(fields.keys(), engine.OFFLINE_FIELDS.keys() - engine.ALPHA5_CONFLICTS)
+            fields.update(Squad=2, AimErrorPercent=185, MaxVehicleCrewPerTeam=23, UnlockAll=False, Enable60Hz=True,
+                          bots=85, match_mode="Breakthrough0", bots_switches={k: True for k in engine.BOT_SWITCHES})
+            tickets = {key: i for i, key in enumerate(engine.OPERATIONS_PARAMETERS, 5)}
+            initial = (game / "config.txt").read_bytes()
+            for server_mode in (False, True):
+                with self.subTest(dedicated=server_mode):
+                    options = dict(headless=True, alpha_server=True) if server_mode else dict(alpha_solo=True)
+                    folder = engine._alpha_path(game, server=server_mode, create=True)
+                    stale = b"".join(key.swapcase().encode()+b"=obsolete\r\n" for key in sorted(engine.ALPHA5_CONFLICTS))
+                    (folder / "config.txt").write_bytes(initial + b"[OfflineAI]\r\n; keep\r\nCustom=1\r\n" + stale +
+                                                       b"HorseAimPercent=11\r\n[Other]\r\nVaultFail=99\r\n")
+                    (folder / "MapList.txt").write_bytes(b"MP_Amiens Conquest0 1\r\n")
+                    cfg = dict(mod_config=fields | dict(VaultTiming=True, HealBelow=80, OpsCrowding=True),
+                               operations=tickets, bot_names=["Alpha","Bravo"], map_list={"mode":"Rush0"})
+                    payload = dict(game_dir=str(game), config=cfg, **options)
+                    preview = self.request(httpd, "/api/preview", payload)
+                    self.assertIn("ElitePlayers=0", preview["files"]["config.txt"])
+                    self.assertNotIn("VaultTiming", preview["files"]["config.txt"])
+                    self.assertIn("UseDedicatedServer="+str(int(server_mode)), preview["files"]["config.txt"])
+                    receipt = self.request(httpd, "/api/game-dir/deploy", payload)
+                    loaded = engine.load_game_config(game, solo=not server_mode, server=server_mode)["config"]
+                    self.assertEqual({k:loaded["mod_config"][k] for k in fields}, fields)
+                    self.assertEqual(loaded["mod_config"]["UseDedicatedServer"], server_mode)
+                    self.assertEqual(loaded["operations"], tickets)
+                    self.assertEqual(loaded["bot_names"], cfg["bot_names"])
+                    self.assertEqual(loaded["map_list"], cfg["map_list"])
+                    self.assertEqual((folder / "dinput8.dll").read_bytes(), proxy.read_bytes())
+                    if server_mode:
+                        with (game / "config.txt").open("ab") as root_config:
+                            root_config.write(b"[OfflineAI]\r\nVaultTiming=1\r\nSupportRadius=22.5\r\n; retain\r\n")
+                        engine._prepare_alpha_client(game, compat, {"data_path": ""}, local_server=True)
+                        client = (game / engine.ALPHA_CLIENT / "config.txt").read_bytes()
+                        self.assertIn(b"UnlockAll=0", client)
+                        self.assertIn(b"Enable60Hz=1", client)
+                        self.assertNotIn(b"ElitePlayers=", client)
+                        self.assertNotIn(b"VaultTiming=", client)
+                        self.assertNotIn(b"SupportRadius=", client)
+                        self.assertIn(b"; retain", client)
+                        self.assertIn(b"VaultTiming=1", (game / "config.txt").read_bytes())
+                        (game / "config.txt").write_bytes(initial)
+                    engine.rollback_backup(game, receipt["backup_id"], alpha_server=server_mode, alpha_solo=not server_mode)
+                    restored = (folder / "config.txt").read_bytes()
+                    self.assertNotIn(b"obsolete", restored)
+                    self.assertIn(b"; keep\r\nCustom=1", restored)
+                    self.assertIn(b"[Other]\r\nVaultFail=99", restored)
+                    self.assertIn(b"HorseAimPercent=11", restored)
+                    self.assertEqual(initial, (game / "config.txt").read_bytes())
+
+    def test_elite_join_is_scoped_to_remote_client_launch(self):
+        exe = self.game / "bf1_no_drm.exe"
+        key = "BF1BOT_ALPHA_PLAYER_ELITE"
+        with patch.object(engine.os, "environ", {key: "1"}), patch.object(engine.subprocess, "Popen") as launch:
+            for mode, players, pid in (("CLIENT", True, None), ("CLIENT", False, None),
+                                       ("CLIENT", True, 123), ("SOLO", True, None), ("SERVER", True, None)):
+                engine._launch_alpha(exe, "", mode, player_elites=players, local_pid=pid)
+                env = launch.call_args.kwargs["env"]
+                self.assertEqual(env.get(key), "1" if players and mode == "CLIENT" and pid is None else None)
+        with self.assertRaises(server.HTTPError):
+            server.join_friend(self.game, "192.168.1.2", "none", player_elites="0")
+
+    @unittest.skipUnless(server.os.name == "nt", "Win64 local mapping")
+    def test_dedicated_local_panel_only_accepts_live_slot_and_allowed_actions(self):
+        import ctypes
+        import mmap
+        import struct
+        pid = server.os.getpid()
+        httpd = self.serve(game_dir=str(self.game))
+        data = {"game_dir":str(self.game)}
+        with (mmap.mmap(-1,4096,tagname=rf"Local\BF1BOT-v05-server-{pid}") as panel,
+              patch.object(server, "_local_server", return_value=(self.game,pid))):
+            tick = ctypes.windll.kernel32.GetTickCount() & 0xffffffff
+            struct.pack_into("<IIIIQ",panel,0,2,tick,7,0x354b534d,0)
+            struct.pack_into("<IIIIII",panel,24,41,2,42,5,43,14)
+            route = "/api/game/server-controls"
+            listing = self.request(httpd,route,data)
+            self.assertEqual([p["actions"] for p in listing["players"]],[[1],[2],list(range(3,11))])
+            struct.pack_into("<I",panel,8,15)
+            struct.pack_into("<I",panel,44,14|16|32)
+            listing = server.server_controls(self.game, data)
+            self.assertEqual(listing["players"][1]["actions"], [2,11,13])
+            self.assertEqual(listing["players"][2]["actions"], list(range(3,11))+[12])
+            self.assertTrue(listing["players"][2]["shortcuts"])
+            self.assertTrue(listing["players"][2]["giant"])
+            struct.pack_into("<I",panel,8,18)
+            listing = server.server_controls(self.game, data)
+            self.assertEqual([p["actions"] for p in listing["players"]], [[1,13],[1,13],[1]])
+            struct.pack_into("<I",panel,8,31)
+            listing = server.server_controls(self.game, data)
+            self.assertEqual(listing["players"][1]["actions"], [2,1,11,13])
+            self.assertEqual(listing["players"][2]["actions"], list(range(3,11))+[1,12])
+            command = data | dict(pid=pid,slot=2,ticket=43,action=4)
+            for bad in (dict(slot=1),dict(action=2),dict(ticket=1),dict(pid=0),dict(action=True)):
+                with self.assertRaises(server.HTTPError):
+                    server.server_controls(self.game,command | bad)
+            self.assertEqual(struct.unpack_from("<Q",panel,16)[0],0)
+            self.assertTrue(self.request(httpd,route,command)["submitted"])
+            self.assertEqual(struct.unpack_from("<I",panel,16)[0],(43<<12)|0x24)
+            with self.assertRaisesRegex(server.HTTPError,"上一次"):
+                server.server_controls(self.game,command)
+            struct.pack_into("<I",panel,4,(tick-3000)&0xffffffff)
+            with self.assertRaisesRegex(server.HTTPError,"刷新"):
+                server.server_controls(self.game,command)
+
     def test_alpha_solo_settings_launch_and_rollback_never_touch_friends(self):
         game = self.game
         setup = {"bf1_no_drm.exe": b"host", "dinput8.dll": b"alpha", "2042LSX.dll": b"lsx",
@@ -74,7 +344,9 @@ class ConfigSourceTests(unittest.TestCase):
             httpd = self.serve(game_dir=str(game))
             state = self.request(httpd, "/api/state")
             self.assertEqual(state["compatibility"]["game_build"], "5142699")
-            self.assertTrue(all(state["capabilities"][k]["solo_only"] for k in engine.OFFLINE_FIELDS))
+            self.assertFalse(state["capabilities"]["ElitePlayers"]["available"])
+            self.assertTrue(all(state["capabilities"][k]["solo_only"]
+                                for k in engine.OFFLINE_FIELDS.keys() - {"ElitePlayers"}))
             cfg = {"mod_config":dict(bots=128, SimulationCores=True, VaultFail=24, VaultProbe=12,
                                      AimErrorPercent=180, AimErrorBoost=True, player_damage_dealt_percent=200,
                                      CavalryFocusLimit=2, HorseAimPercent=70, CavalryLagMs=185,
@@ -135,7 +407,7 @@ class ConfigSourceTests(unittest.TestCase):
             for old, backup in previous.items():
                 (solo / "dinput8.dll").write_bytes(old)
                 with patch.dict(engine.ALPHA_SOLO_BACKUPS, {sha(old): backup}):
-                    engine._prepare_solo(game, solo, engine.resolve_compatibility(game), {"data_path":""})
+                    engine._prepare_alpha(game, solo, engine.resolve_compatibility(game), {"data_path":""})
                 self.assertEqual((solo / "dinput8.dll").read_bytes(), proxy.read_bytes())
             for old, backup in previous.items():
                 self.assertEqual((solo / backup).read_bytes(), old)
@@ -342,6 +614,75 @@ class ConfigSourceTests(unittest.TestCase):
             with self.assertRaises(engine.ConfigError):
                 engine.update_mod_config(original, {key:val}, upstream=engine.TEST5)
         self.assertEqual(engine.update_mod_config(original,dict(HealBelow=76),upstream=engine.TEST4),original)
+
+    def test_host_log_separates_rejected_writes_and_real_combat_samples(self):
+        folder = self.game / engine.ALPHA_SERVER
+        folder.mkdir()
+        path = folder / "bf1bot_test5.log"
+        prefix = "[pid=15] Alpha server v5 stage=server\n[pid=15] Alpha server v5 stage=module_loaded\n"
+        fail = "[pid=15] patch 0x1321DD: cannot make pages writable (win32=5); nothing written\n"
+        path.write_text(prefix+fail, encoding="ascii")
+        report = {}
+        self.assertIn("拒绝写入", engine.test5_last_run(folder, report=report))
+        self.assertIn("未加载", report["damage_log"])
+        active = ("[pid=15] solo tuning global=100 dealt=200 taken=60 bots=100 aim=250 boost=1\n"
+                  "[pid=15] alpha5 host roster=1 damage=1 aim=1 seats=1 panel=1 giant=1\n")
+        path.write_text(prefix+fail+prefix+active, encoding="ascii")
+        dedicated = folder / "dedicated.log"
+        stopped = "[BF1 Server 15] Runtime did not start. Check installation and navigation pack.\n"
+        dedicated.write_text(stopped, encoding="ascii")
+        self.assertIn("独立服启动失败", engine.test5_last_run(folder, report=report))
+        self.assertIn("未进入地图", report["loadout_log"])
+        dedicated.write_text(stopped.replace("15]", "14]"), encoding="ascii")
+        self.assertIn("上次加载", engine.test5_last_run(folder))
+        dedicated.write_text(stopped + "[BF1 Server 15] Server created: MP_Chateau\n", encoding="ascii")
+        self.assertIn("巨兽上下车已加载", engine.test5_last_run(folder, rules=True, loadout=True, report=report))
+        self.assertIn("等待对局采样", report["aim_log"])
+        with path.open("a", encoding="ascii") as f:
+            f.write("[pid=15] test5 perf roster bots=159 registered=159 samples=2\n"
+                    "[pid=15] test5 perf roster bots=63 registered=63 samples=1\n"
+                    "[pid=15] solo applied outgoing=1 incoming=1 bots=0 unmatched=0 last=40/80 "
+                    "aim_native=2.5 aim_calls=6 adjusted=6 hit_calls=2 soldier=1 invalid=0 ready=0 firing=6 spread=6 "
+                    "hp_samples=1 hp_down=1 hit=40/80 hp=100/20 taken_samples=1 taken_down=1 taken_hit=40/24 taken_hp=100/76\n"
+                    "[pid=15] alpha5 behemoth action=12 confirmed=1\n")
+        engine.test5_last_run(folder, report=report)
+        self.assertIn("40 → 送入 80", report["damage_log"])
+        self.assertIn("40 → 送入 24", report["damage_log"])
+        self.assertIn("额外偏移 6 次", report["aim_log"])
+        self.assertIn("尚无扳机回读记录", report["aim_log"])
+        self.assertIn("旧组件缺少已部署换边", report["priority_log"])
+        self.assertIn("巨兽下车已确认", report["rules_log"])
+        self.assertIn("63 名人机，最高 159 名", report["rules_log"])
+        self.assertIn("未加载", report["loadout_log"])
+        with path.open("a", encoding="ascii") as f:
+            f.write("[pid=15] team_hook=1 smoke_hook=1\n"
+                    "[pid=15] alpha5 rules team=1 seats=1 drive=0 fixed=1 delay=500 grace=1000 respawn=10 smoke=1 reaction=400\n"
+                    "[pid=15] test5 team from=1 to=2 before=32/32 swap=1 confirmed=1 step=0 squad=0\n"
+                    "[pid=15] test5 team check target=2 actual=2 teams=32/32 confirmed=1\n"
+                    "[pid=15] alpha5 sight trigger=22 types=1 clouds=3 crossed=15 smoke=5 first=4 pause=3 shotgun=2 rider=1 failed=1\n")
+        engine.test5_last_run(folder,report=report)
+        self.assertIn("已确认换边至队伍 2", report["priority_log"])
+        self.assertIn("烟雾 5 次", report["aim_log"])
+        self.assertIn("起爆 3 次，视线穿烟 15 次", report["aim_log"])
+        self.assertIn("1 次松开扳机后回读失败", report["aim_log"])
+        self.assertIn("人机额外重生等待 10 秒", report["rules_log"])
+        flags = " loadout=1 cavalry=1 vehicles=1 names=1 smoke=1 reaction=350\n"
+        path.write_text(prefix+active.rstrip()+flags+
+                        "[pid=15] alpha5 player_elite stage=ready menu=0 simulation=1\n"
+                        "[pid=15] alpha5 player_elite stage=simulation team=1 ready=0x1f rejected=0x0\n"
+                        "[pid=15] test5 loadout v3: elite=1 limit=2 cooldown=65 weapons=1 gadgets=3\n"
+                        "[pid=15] test5 loadout stage=tripwire_blocked slot=6\n"
+                        "[pid=15] test5 elite team=1 bot=4 kit=Sentry stage=spawned\n"
+                        "[pid=15] solo cavalry limit=2 horse=57 lag=210\n"
+                        "[pid=15] solo rider peak=2 redirected=4 blocked=3 fire=12 lowered=5 delayed=2\n"
+                        "[pid=15] test5 combat outgoing=7 incoming=8 bots=9 other=10\n", encoding="ascii")
+        result = engine.test5_last_run(folder, loadout=True, rules=True, report=report)
+        self.assertIn("精英与配装已加载", result)
+        self.assertIn("已拦截绊雷", report["loadout_log"])
+        self.assertIn("队伍 1 哨兵", report["loadout_log"])
+        self.assertIn("主机队伍 1 已识别 5 个职业", report["loadout_log"])
+        self.assertIn("拦下额外开火指令 3 次", report["cavalry_log"])
+        self.assertIn("人机互伤 9 次", report["combat_log"])
 
     def test_loadout_report_uses_latest_settings_only(self):
         path = self.game / "bf1bot_test5.log"

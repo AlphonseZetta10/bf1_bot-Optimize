@@ -19,14 +19,15 @@ def pair(upstream, entry, neighbor, mismatch=False, nav_error=None, rev=2):
     def identity(file, *, host):
         if file.name == c.LSX_FILE:
             return dict(filename=file.name, kind="lsx", sha256=None)
-        kind = (upstream if not mismatch and file.name == c.HOSTS[c.host_family(upstream)] else "missing") if host else (
+        kind = (c.required_host(upstream) if not mismatch and file.name == c.HOSTS[c.host_family(upstream)] else "missing") if host else (
             entry if file.name == "dinput8.dll" else neighbor)
         return dict(filename=file.name, kind=kind, sha256=None)
     with patch.object(c, "_identity", side_effect=identity), patch.object(c, "_test5_proxy", return_value=rev), patch.object(c, "navigation_error", return_value=nav_error):
         return e.resolve_compatibility("fixture")
 with patch.object(e,"_alpha_source",return_value="fixture"):
     solo=pair(c.ALPHA,c.ALPHA,"missing")
-print(json.dumps(dict(alphaSolo=solo,schema=e.get_schema(), equipment=e.load_equipment_catalog(),
+    solo5=pair(c.ALPHA5,c.ALPHA5,"missing")
+print(json.dumps(dict(alphaSolo=solo,alpha5=solo5,schema=e.get_schema(), equipment=e.load_equipment_catalog(),
     presets=[e._preset(e.PRESETS / (key + ".json"), key, True) for key in e.BUILTINS],
     external_pack=[e.SIX_CLASS_DEPLOY, "LocalMod1", "LocalMod2", "LocalMod3", "LocalMod4", "LocalMod5"],
     alpha=pair(c.ALPHA,c.ALPHA,"missing"), legacy=pair(c.V03,"proxy",c.V03), native=pair(c.V04,c.TEST4,"missing"),
@@ -36,9 +37,9 @@ print(json.dumps(dict(alphaSolo=solo,schema=e.get_schema(), equipment=e.load_equ
     reverse=pair(c.V03,c.V03,c.TEST4), unknown=pair(c.V03,"unknown","missing"))))
 `], {encoding:"utf8"}));
 
-const external = "custom:Example-UI";
+const external = "custom:Touhou-UI";
 const profile = {
-  key:external, profile:"Example-UI", data_path:"ModData/Example-UI", custom:true, mods_json_present:true,
+  key:external, profile:"Touhou-UI", data_path:"ModData/Touhou-UI", custom:true, mods_json_present:true,
   external_six_class:true, ai_elite_ready:true, player_elite_ready:false, ready:true, reason:"",
   mod_details:fixture.external_pack.map((name, i) => ({name, version:"1." + i})),
 };
@@ -184,7 +185,7 @@ function page(mode = "legacy", serve = () => undefined, protocol = "http:") {
   };
   const missing = {ready:false,error:"未安装对应组合"};
   const opts = {...context, profile_key:external, profiles, custom_profiles:[external],
-    labels:{none:"原游戏资源", [external]:"自选方案",elite:"内置精英"},
+    labels:{none:"原游戏资源", [external]:"东方方案",elite:"内置精英"},
     elite_combinations:{ai:missing, player:missing, both:missing}};
   const presets = structuredClone(fixture.presets);
   async function fetch(url, init) {
@@ -219,7 +220,7 @@ function page(mode = "legacy", serve = () => undefined, protocol = "http:") {
           Object.assign(state.config.mod_config, rest);
         } else state.config = cfg;
         return response({...context, game_dir:"fixture", backup_id:"backup", written:["config.txt"],
-          launched:true, host:compatibility.host, arguments:'-dataPath "ModData/Example-UI"'});
+          launched:true, host:compatibility.host, arguments:'-dataPath "ModData/Touhou-UI"'});
       }
       case "/api/app-logs": return response({session_id:"current", counts:{total:1,WARNING:0,ERROR:0}, files:[], events:[{level:"INFO",message:"ok"}]});
       case "/api/app-logs/export": return response({text:"sanitized report",filename:"report.txt"});
@@ -341,6 +342,162 @@ test("Alpha refuses an incomplete solo package while keeping native hosting avai
   ui.close();
 });
 
+test("Alpha v0.5 exposes executable controls and submits both simulation drafts independently", async () => {
+  const ui = page("alpha5");
+  ui.state.solo_config = structuredClone(ui.state.config);
+  ui.state.server_config = structuredClone(ui.state.config);
+  ui.inspect.server_report = {damage_log:"服务端输出 150%", loadout_log:"服务端拦截绊雷", cavalry_log:"骑兵记录 2"};
+  Object.assign(ui.inspect,{damage_log:"单人输出 125%", loadout_log:"单人拦截绊雷", cavalry_log:"骑兵记录 1"});
+  await ui.start();
+  for (const server of [false,true]) {
+    if (server) await ui.click("playServer");
+    const mode = server ? "独立服" : "单人";
+    assert.match(ui.el("tuningBrief").textContent,new RegExp(mode));
+    assert.match(ui.el("tuningBrief").textContent,/F10 换边开/);
+    await ui.click("goTeams");
+    assert.match(ui.run("app.teamSettings.textContent"),/自由换边.*按 F10/);
+    await ui.click("goSight");
+    assert.match(ui.run("app.sightSettings.textContent"),/暂停跟枪和开火/);
+    ui.run("putSetting('mod_config.smoke_sight',true); putSetting('mod_config.AimErrorBoost',true); putSetting('mod_config.AimErrorPercent',250); edit()");
+    assert.match(ui.run("applyTime()"),/当前对局自动更新/);
+    assert.match(ui.run("app.sightSettings.textContent"),/210–330 毫秒/);
+    assert.match(ui.el("tuningBrief").textContent,/烟雾遮挡开/);
+    assert.equal(ui.run("ruleKeys().filter(k => !app.labels.has('mod_config.'+k)).join(',')"),"");
+    assert.equal(ui.run("oldTuningKeys().length"),0);
+    assert.equal(ui.run("Object.keys(app.schema.mod_config).filter(k => !['bots_switches'].includes(k) && supported('mod_config.'+k) && !app.labels.has('mod_config.'+k)).join(',')"),"");
+    for (const key of ["HealBelow","VaultTiming","OpsCrowding","aa_acquisition_m","use_frequency_pct","fixed_aa_pause_ticks"]) {
+      assert.equal(ui.run("app.labels.has('mod_config."+key+"')"),false,key);
+    }
+    await ui.click("goTuning");
+    assert.equal(ui.run("app.tab"),"combat");
+    await ui.click("goDamage");
+    assert.equal(ui.run("app.tab"),"rules");
+    await ui.click("goLoadout");
+    const trip = ui.el("quickRules").children.find(n=>n.dataset.rule==="trip");
+    assert.equal(trip.getAttribute("aria-pressed"),"false");
+    await trip.click();
+    await ui.set("mod_config.player_damage_dealt_percent",server ? 150 : 125);
+    await ui.set("mod_config.ElitePerTeam",server ? 4 : 2);
+    await ui.set("mod_config.CavalryFocusLimit",server ? 2 : 1);
+    await ui.set("mod_config.RespawnSeconds",7.5);
+    await ui.all("button").find(b => b.textContent==="按当前人数优化").click();
+    await ui.preview();
+    const body = ui.body("/api/preview");
+    assert.equal(body[server ? "alpha_server" : "alpha_solo"],true);
+    const mod = body.config.mod_config;
+    assert.equal(mod.banned_gadgets,"U_TripWireBomb,U_TripWireGas,U_TripWireBurn");
+    assert.equal(mod.smoke_sight,true);
+    assert.equal(mod.AimErrorBoost,true);
+    assert.equal(mod.AimErrorPercent,250);
+    assert.equal(mod.player_damage_dealt_percent,server ? 150 : 125);
+    assert.equal(mod.ElitePerTeam,server ? 4 : 2);
+    assert.equal(mod.CavalryFocusLimit,server ? 2 : 1);
+    assert.equal(mod.RespawnSeconds,7.5);
+    assert.equal(mod.VaultTiming,undefined);
+    assert.equal(mod.VaultProbe,undefined);
+    await ui.click("loadoutRefresh");
+    const report = server ? ui.inspect.server_report : ui.inspect;
+    assert.equal(ui.el("loadoutStatus").textContent,report.loadout_log);
+    assert.equal(ui.run("app.cavalryResult.textContent"),report.cavalry_log);
+    assert.ok(ui.el("ruleSettings").textContent.includes(report.damage_log));
+    assert.equal(ui.run("writesGameplay()"),true);
+  }
+  await ui.click("playSolo");
+  assert.equal(ui.run("get('mod_config.player_damage_dealt_percent')"),125);
+  ui.run("applyPreset(app.presets.find(p=>p.id==='stock_gameplay'))");
+  assert.equal(ui.run("get('mod_config.VaultTiming')"),null);
+  ui.close();
+});
+
+test("Alpha v0.5 player deployment stays independent from bots and remote servers", async () => {
+  const ui = page("alpha5", url => {
+    if (url === "/api/game/join") return response({launched:true});
+  });
+  ui.state.solo_config = structuredClone(ui.state.config);
+  ui.state.server_config = structuredClone(ui.state.config);
+  Object.assign(ui.state.solo_config.mod_config, {bots:0, EliteBots:false, ElitePlayers:true});
+  Object.assign(ui.state.server_config.mod_config, {bots:64, EliteBots:true, ElitePlayers:false});
+  await ui.start();
+  for (const server of [false,true]) {
+    if (server) await ui.click("playServer");
+    await ui.click("goLoadout");
+    assert.equal(ui.el("playerEliteHint").hidden,false);
+    assert.equal(ui.el("eliteLimits").hidden,!server);
+    assert.equal(ui.run("settingValue('mod_config.ElitePlayers')"),!server);
+    const text = "玩家精英兵 · " + (server ? "开启" : "关闭");
+    await ui.all("button").find(b => b.getAttribute("aria-label") === text).click();
+    assert.match(ui.run("applyTime()"),/下次启动/);
+    await ui.preview();
+    const config = ui.body("/api/preview").config.mod_config;
+    assert.equal(config.ElitePlayers,server);
+    assert.equal(ui.run("settingValue('mod_config.EliteBots')"),server);
+  }
+  await ui.click("playJoin");
+  assert.equal(ui.el("joinEliteOption").hidden,false);
+  await ui.input(ui.el("friendAddress"),"192.168.1.2");
+  ui.el("joinElitePlayers").checked = true;
+  await ui.click("btnDeployLaunch");
+  assert.equal(ui.body("/api/game/join").player_elites,true);
+  await ui.input(ui.el("friendAddress"),"192.168.1.3");
+  assert.equal(ui.el("joinElitePlayers").checked,false);
+  await ui.click("playSolo");
+  assert.equal(ui.run("settingValue('mod_config.ElitePlayers')"),false);
+  ui.close();
+});
+
+test("Alpha v0.5 separates solo, native hosting and headless startup", async () => {
+  const ui = page("alpha5", (url, body) => {
+    if (url === "/api/game/server-controls") return response({pid:42, players:[{slot:9,team:1,ticket:16,actions:[1]}]});
+    if (url === "/api/game/join-local") return response({launched:true});
+  });
+  ui.state.solo_config = structuredClone(ui.state.config);
+  ui.state.server_config = structuredClone(ui.state.config);
+  Object.assign(ui.state.server_config.mod_config, {bots:87, EliteBots:true, HorseAimPercent:74, EngineProcessors:12});
+  ui.state.solo_config.mod_config.bots=63;
+  await ui.start();
+  assert.equal(ui.el("upstream").textContent, "v0.5 Alpha");
+  assert.equal(ui.el("playServer").hidden, false);
+  assert.equal(ui.el("equipment").hidden, false);
+  await ui.click("playHost");
+  await ui.preview();
+  assert.equal(ui.el("dedicatedHint").hidden, false);
+  assert.match(ui.el("launchCommand").textContent, /BF1BOT_Alpha_Client/);
+  assert.equal(ui.run('supported("mod_config.UseDedicatedServer")'), true);
+  await ui.click("playServer");
+  assert.equal(ui.el("serverGuide").hidden, false);
+  await ui.preview();
+  assert.match(ui.el("launchCommand").textContent, /BF1BOT_Alpha_Server.*-server.*-Thread.ProcessorCount 12/);
+  assert.equal(ui.el("equipment").hidden, false);
+  assert.equal(ui.run('get("mod_config.bots")'),87);
+  assert.equal(ui.run('supported("mod_config.HorseAimPercent")'),true);
+  assert.equal(ui.body("/api/preview").alpha_server,true);
+  await ui.click("refreshServerPlayers");
+  assert.equal(ui.el("serverRequests").hidden,false);
+  await ui.click("submitServerRequest");
+  assert.deepEqual(ui.body("/api/game/server-controls"),{game_dir:"fixture",pid:42,slot:9,ticket:16,action:1});
+  await ui.click("joinLocalServer");
+  assert.equal(ui.count("/api/game/join-local"),1);
+  await ui.click("serverNative");
+  await ui.preview();
+  assert.equal(ui.el("equipment").hidden, true);
+  assert.doesNotMatch(ui.el("launchCommand").textContent,/BF1BOT_Alpha_Server/);
+  await ui.click("btnDeployLaunch");
+  assert.equal(ui.body("/api/deploy-and-launch").alpha_server,false);
+  await ui.click("serverTuned");
+  await ui.preview();
+  assert.equal(ui.run('get("mod_config.bots")'),87);
+  await ui.click("btnDeployLaunch");
+  const server = ui.body("/api/deploy-and-launch");
+  assert.equal(server.headless, true);
+  assert.equal(server.alpha_server, true);
+  assert.ok(!server.alpha_solo);
+  await ui.click("playSolo");
+  await ui.preview();
+  assert.doesNotMatch(ui.el("launchCommand").textContent, /-server/);
+  assert.equal(ui.run('supported("mod_config.UseDedicatedServer")'), false);
+  ui.close();
+});
+
 test("Alpha solo keeps a private draft, deployment and launch parameters", async () => {
   const ui = page("alphaSolo");
   ui.state.compatibility.game_build = "5142699";
@@ -390,6 +547,7 @@ test("Alpha friends mode keeps join separate from deployment and clears the laun
   assert.equal(ui.clipboard.at(-1),"10.1.2.3:25200");
   assert.equal(ui.el("launchLabel").textContent, "部署并启动房主端");
   await ui.click("playJoin");
+  assert.equal(ui.el("joinEliteOption").hidden, true);
   assert.equal(ui.el("btnDeployLaunch").disabled,true);
   await ui.input(ui.el("friendAddress"), "192.168.1.2:65536");
   assert.equal(ui.el("btnDeployLaunch").disabled,true);
@@ -502,7 +660,7 @@ test("resource validation, immutable class bits, automatic memory, failed profil
   assert.match(ui.el("resource").textContent,/六职业扩展/);
   assert.match(ui.el("resourceInfo").textContent,/6 \/ 6/);
   assert.deepEqual(ui.el("modDetails").children.map(n => n.textContent), profile.mod_details.map(m => m.name + " · " + m.version));
-  assert.equal(ui.el("launchCommand").textContent, 'BF1OFFLINE.exe -dataPath "ModData/Example-UI"');
+  assert.equal(ui.el("launchCommand").textContent, 'BF1OFFLINE.exe -dataPath "ModData/Touhou-UI"');
   assert.match(ui.el("eliteSides").textContent,/此方案不含玩家精英菜单/);
   assert.match(ui.el("patchLog").textContent,/缺少精英资源 冲锋枪哨兵/);
   assert.equal(ui.el("eliteSides").querySelectorAll("input").length, 1);
@@ -744,9 +902,9 @@ test("one atomic operation, launch failure never retries or starts separately, s
     assert.equal(body.game_dir,"fixture");
     assert.equal(body.config.mod_config.bots,65);
     if (failed) gate.resolve(response({error:"部署失败"},400,"req_failure"));
-    else gate.resolve(response({game_dir:"fixture",backup_id:"b",host:"bf1_no_drm.exe",launched:true,arguments:'-dataPath "ModData/Example-UI"'}));
+    else gate.resolve(response({game_dir:"fixture",backup_id:"b",host:"bf1_no_drm.exe",launched:true,arguments:'-dataPath "ModData/Touhou-UI"'}));
     await running;
-    assert.match(ui.el("toast").textContent,failed ? /部署失败.*req_failure/ : /bf1_no_drm\.exe -dataPath "ModData\/Example-UI"/);
+    assert.match(ui.el("toast").textContent,failed ? /部署失败.*req_failure/ : /bf1_no_drm\.exe -dataPath "ModData\/Touhou-UI"/);
     assert.equal(ui.el("dirtyIndicator").hidden,!failed);
     assert.equal(ui.count("/api/game/launch") + ui.count("/api/game-dir/deploy"),0);
   }

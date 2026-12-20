@@ -285,6 +285,13 @@ class PackageVersionTests(unittest.TestCase):
         manifest = pack.verify_archive(dev)
         self.assertTrue(manifest["development"])
         self.assertTrue(manifest["dirty"])
+        files = manifest["files"]
+        self.assertEqual({name for name in files if "/" not in name and name.endswith(".bat")},
+                         {"参数控制台.bat", "一键安装.bat", "一键打包日志.bat", "一键卸载还原.bat"})
+        with ZipFile(dev) as archive:
+            for path in ("tools/一键检查更新.bat", "tools/一键更新-本地包.bat", "Frosty/准备精英兵资源.bat"):
+                self.assertIn(path, files)
+                self.assertIn(b"%~dp0..\\scripts\\", archive.read(f"{dev.stem}/{path}"))
         self.assertEqual(manifest["revision"], self.info["git_commit"][:12] + "-dirty")
         self.assertEqual(sorted(p.name for p in dev.parent.iterdir()), sorted([dev.name, "SHA256SUMS.txt"]))
 

@@ -67,19 +67,26 @@
         </div>
         <div class="card tuning-shortcut" id="tuningShortcut" hidden>
           <div><div class="row"><h2>人机调校</h2><small id="tuningBrief"></small></div>
-            <p>想让医疗兵更主动？在「医疗与补弹」调大搜索半径。输入后点「部署配置」，下次启动生效。</p></div>
-          <button id="goTuning">调整人机 →</button>
+            <p id="tuningHelp"></p></div>
+          <div class="row tuning-links">
+            <button id="goSight" hidden>瞄准与烟雾</button>
+            <button id="goTeams" hidden>换边与小队</button>
+            <button id="goLoadout" hidden>精英与配装</button>
+            <button id="goTuning">调整人机 →</button>
+            <button id="goDamage" hidden>伤害与重生</button>
+          </div>
         </div>
-        <div id="friendCard" class="card" hidden data-search="好友联机 局域网 直连 房主 加入 IP 地址 端口">
+        <div id="friendCard" class="card" hidden data-search="好友联机 局域网 直连 房主 加入 IP 地址 端口 独立服务器 无头服 管理面板 UseDedicatedServer">
           <div class="split">
             <div class="row"><h2>开局方式</h2><small class="highlight">MSK Alpha</small></div>
             <div class="segments friendModes" role="group" aria-label="开局方式">
               <button id="playSolo" aria-pressed="true">单人离线</button>
               <button id="playHost" aria-pressed="false">我当房主</button>
+              <button id="playServer" aria-pressed="false" hidden>独立开服</button>
               <button id="playJoin" aria-pressed="false">加入好友</button>
             </div>
           </div>
-          <details data-search="发行平台 distribution platform 启动失败 修复">
+          <details id="platformHelp" data-search="发行平台 distribution platform 启动失败 修复">
             <summary>提示从发行平台启动？查看排查步骤</summary>
             <p id="platformBuild"></p>
             <ol>
@@ -89,7 +96,31 @@
             </ol>
           </details>
           <p id="soloGuide">按本机设置开局，不连接好友。每次打开控制台默认选中此项。</p>
+          <div id="serverGuide" hidden>
+            <div class="split">
+              <div class="segments" role="group" aria-label="独立服务器人机模式">
+                <button id="serverTuned" aria-pressed="true">开启人机优化</button>
+                <button id="serverNative" aria-pressed="false">MSK 原生</button>
+              </div>
+              <button type="button" class="link" id="openServerPanel">打开 MSK 管理面板 ↗</button>
+            </div>
+            <p id="serverHint"></p>
+            <div id="serverTools">
+              <div class="row">
+                <button id="joinLocalServer">加入本机独立服</button>
+                <button id="refreshServerPlayers">刷新真人名单</button>
+              </div>
+              <p id="serverPlayerHint" role="status">本机加入后，F1–F8 换座，F9 上下己方巨兽，F10 换边并重新部署。多人时先刷新名单并绑定自己的槽位。</p>
+              <div id="serverRequests" hidden>
+                <select id="serverPlayer" aria-label="独立服玩家"></select>
+                <select id="serverAction" aria-label="当前可用操作"></select>
+                <button id="submitServerRequest">提交请求</button>
+              </div>
+            </div>
+          </div>
           <div id="hostGuide" hidden>
+            <div id="dedicatedChoice"></div>
+            <p id="dedicatedHint" hidden>开启后由 MSK 使用独立服务器进入对局。关闭后由房主客户端模拟。两种方式都使用原生联机设置。</p>
             <p>先设好人机数量和模式，点下方「部署并启动房主端」，在游戏里开局进图。再把双方能互通的局域网或组网地址发给好友。</p>
             <div class="row">
               <button id="listAddresses">查看本机地址</button>
@@ -106,9 +137,10 @@
                      placeholder="例如 192.168.1.20:25200" aria-describedby="friendHint">
             </div>
             <p id="friendHint" role="status">也可以只填 IPv4，默认端口 25200。加入时不部署本机对局设置。</p>
+            <label class="row" id="joinEliteOption" hidden><input type="checkbox" id="joinElitePlayers">房主已开启「玩家精英兵」</label>
           </div>
         </div>
-        <div class="card" data-search="启动方案 Frosty ModData 资源方案 启动参数">
+        <div class="card" id="launchCard" data-search="启动方案 Frosty ModData 资源方案 启动参数">
           <div class="split"><h2>启动方案</h2><small id="profileStatus"></small></div>
           <div class="launch">
             <select id="selLaunchProfile" aria-label="资源方案" disabled></select>
@@ -135,9 +167,10 @@
       </section>
 
       <section id="tab-combat" aria-label="战斗与人机" hidden>
-        <div class="card" id="eliteCard" data-search="精英兵 职业 每队上限 重生冷却">
+        <div class="card" id="eliteCard" data-search="精英兵 玩家部署 职业 每队上限 重生冷却">
           <div class="split"><h2 id="eliteTitle">精英兵</h2><small id="eliteProfile"></small></div>
           <div class="pair" id="eliteSides"></div>
+          <p id="playerEliteHint" hidden></p>
           <p id="eliteWarning" class="warning" hidden></p>
           <div class="fields" id="eliteLimits"></div>
           <div class="kits" id="eliteClasses"></div>
@@ -185,9 +218,9 @@
           <div class="row"><input id="gameDirInput" type="text" aria-label="游戏目录" placeholder="粘贴游戏根目录的完整路径" spellcheck="false">
             <button id="btnInspectDir">扫描目录</button><button id="btnLoadFromGame">从游戏读取配置</button></div>
           <p id="directoryInfo"></p>
-          <details><summary>原版离线模组 ZIP 导入</summary>
-            <p>请先退出游戏。支持 v0.3 和 v0.4 测试4、测试5、Alpha。可直接选择完整的 Alpha 原版 ZIP。导入时备份已识别的旧入口并保留个人设置。</p>
-            <div class="row"><input id="modZipInput" type="text" aria-label="原版模组 ZIP 路径" placeholder="粘贴 ZIP 完整路径"><button id="btnImportMod">导入模组</button></div>
+          <details><summary>原版离线模组导入</summary>
+            <p>请先退出游戏。支持 v0.3、v0.4 测试4 / 测试5 和 v0.4 / v0.5 Alpha。可填原包 ZIP 或解压后的 Alpha 目录。v0.5 不兼容旧存档，升级将分开备份旧进度，保留个人设置。</p>
+            <div class="row"><input id="modZipInput" type="text" aria-label="原版模组 ZIP 或目录路径" placeholder="粘贴 ZIP 或 Alpha 目录完整路径"><button id="btnImportMod">导入模组</button></div>
             <p id="importStatus" role="status" hidden></p>
           </details>
           <details><summary>备份与安全回退</summary><p id="vanillaStatus"></p><div id="backupsList"></div></details>
@@ -214,7 +247,7 @@
         </div>
         <div class="stack" id="advancedSettings"></div>
         <details class="card"><summary>版本与更新检查</summary>
-          <p id="buildInfo"></p><p>退出游戏，在发行包顶层运行「一键检查更新.bat」。已有更新 ZIP 时运行「一键更新-本地包.bat」。</p>
+          <p id="buildInfo"></p><p>退出游戏和服务器，在<span id="updateFolder">补丁目录</span>运行「一键检查更新.bat」。已有正式版 ZIP 和校验文件时，运行「一键更新-本地包.bat」。</p>
           <div class="row"><code id="checkCommand">.\一键检查更新.bat -CheckOnly</code><button id="copyUpdate">复制仅检查命令</button></div>
         </details>
 

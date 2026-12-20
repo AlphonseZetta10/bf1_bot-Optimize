@@ -254,6 +254,39 @@ details.card { padding-block: 16px; }
 .tuning-shortcut p { margin-top:5px; }
 .tuning-shortcut button { background:var(--accent); color:white; white-space:nowrap; border-color:var(--accent); }
 .tuning-shortcut button:hover:not(:disabled) { background:#005e51; }
+.tuning-shortcut, .tuning-links { flex-wrap:wrap; }
+.tuning-links { gap:8px; }
+.tuning-links button { font-size:13px; min-height:34px; padding:6px 12px; }
+.battle-reading { display:block; margin:12px 0 4px; padding:10px 12px; background:var(--pale); border-radius:8px; line-height:1.65; }
+.host-settings { gap:12px; grid-template-columns:minmax(0,1fr); }
+.host-settings > * { min-width:0; }
+.host-settings #friendCard { order:-3; }
+.host-settings #friendCard, .host-settings #matchCard, .host-settings #sceneCard { padding-block:16px; }
+.host-settings #eliteBrief { display:none; }
+.host-settings .notice { order:-2; }
+.host-settings #tuningShortcut { order:-1; }
+.host-settings .tuning-links { display:grid; width:100%; grid-template-columns:repeat(auto-fit,minmax(116px,1fr)); }
+.host-settings #tuningBrief { line-height:1.6; }
+.host-settings #matchCard, .host-settings #sceneCard { order:0; }
+.host-settings .overview, .host-settings #launchCard { order:1; }
+.host-settings #compatNotice:not(.error) { background:var(--pale); color:var(--accent); border-color:#c5ded8; padding-block:8px; }
+.host-settings .overview article { min-width:0; }
+.host-settings .overview #patchInfo { white-space:normal; line-height:1.55; }
+.host-settings #quickRules { gap:6px; }
+.host-settings #quickRules button { padding-inline:10px; }
+@media (min-width:1120px) {
+  .host-settings { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  .host-settings > * { grid-column:1/-1; }
+  .host-settings #matchCard, .host-settings #sceneCard { grid-column:auto; }
+  .host-settings #sceneCard .scenes { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .host-settings #sceneCard .scenes button { padding:6px 8px; font-size:13px; }
+  .host-settings #matchFields:has(.native-choice) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .host-settings #matchFields .native-choice { min-width:0; }
+  .host-settings .overview { grid-template-columns:1fr 1fr 1fr 2fr; }
+}
+@media (min-width:1120px) and (max-width:1230px) {
+  .host-settings #matchFields:has(.native-choice) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 #tuningBrief, .tune-count { color:var(--accent); font-weight:600; }
 .tune-jumps { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
 .tune-jumps button { min-height:34px; font-size:13px; padding:5px 14px; color:#27504b; border-color:#bddbd4; }
@@ -274,6 +307,20 @@ details.card { padding-block: 16px; }
 .segments button:first-child[aria-pressed=true] { background:#405663; border-color:#405663; color:white; }
 .friendModes { grid-template-columns:repeat(3, minmax(84px, 1fr)); flex:0 1 365px; }
 #friendCard { border-color:#c5ded9; }
+#platformHelp > summary { font-size:13px; color:var(--accent); }
+.with-server .friendModes { grid-template-columns:repeat(4,minmax(0,1fr)); flex-basis:450px; }
+#serverGuide { margin-top:14px; border-top:1px solid var(--line); padding-top:14px; }
+#serverGuide .segments { grid-template-columns:repeat(2,minmax(108px,1fr)); }
+#serverTools { padding:12px 14px; border:1px solid var(--line); border-radius:10px; }
+#serverTools .row { flex-wrap:wrap; gap:8px; }
+#serverPlayerHint { font-size:13px; margin:8px 0 0; }
+#serverRequests:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+#serverRequests select { min-width:130px; flex:1 1 155px; }
+#dedicatedChoice:not(:empty) { margin-top:12px; max-width:460px; }
+#openServerPanel { background:none; border:0; padding:0; color:var(--accent); font-weight:700; text-decoration:underline; }
+@media(max-width:540px) {
+  .with-server .friendModes { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 #friendAddress, #localAddress { font:15px Consolas, monospace; font-variant-numeric:tabular-nums; }
 #friendAddress[aria-invalid=true] { border-color:var(--red); background:#fff9f7; }
 #friendHint.warning { color:var(--red); }

@@ -87,7 +87,8 @@ static enum ClaimKind classify_hull(const char *model,Addr classifier) {
     {"/gbr_y_lighter/",CLAIM_LANDING_CRAFT},{"landingcraft",CLAIM_LANDING_CRAFT},
     {"hms_lance",CLAIM_DESTROYER},{"destroyer",CLAIM_DESTROYER},{"astratorres",CLAIM_COASTAL_AIRSHIP},
     {"coastalairship",CLAIM_COASTAL_AIRSHIP},{"zeppelin",CLAIM_BEHEMOTH},{"armoredtrain",CLAIM_BEHEMOTH},
-    {"armouredtrain",CLAIM_BEHEMOTH},{"ironduke",CLAIM_BEHEMOTH},{"char2c",CLAIM_BEHEMOTH},
+    {"armouredtrain",CLAIM_BEHEMOTH},{"armored_train",CLAIM_BEHEMOTH},{"armoured_train",CLAIM_BEHEMOTH},
+    {"dreadnought",CLAIM_BEHEMOTH},{"ironduke",CLAIM_BEHEMOTH},{"iron_duke",CLAIM_BEHEMOTH},{"char2c",CLAIM_BEHEMOTH},
     {"char_2c",CLAIM_BEHEMOTH},{"airship",CLAIM_BEHEMOTH},{"/horse/",CLAIM_HORSE}
   };
   for (unsigned i=0;i<sizeof(hulls)/sizeof(*hulls);++i) if (strstr(path,hulls[i].part)) return hulls[i].kind;

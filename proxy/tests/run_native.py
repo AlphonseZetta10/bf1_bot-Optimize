@@ -7,10 +7,10 @@ import tempfile
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[1]
-FRAME = {"bot_names", "bot_respawn", "bot_weapon_preferences", "conquest_goals", "doorways", "gameplay_frames", "operations_spawn",
+FRAME = {"alpha5_frames", "bot_names", "bot_respawn", "bot_weapon_preferences", "conquest_goals", "doorways", "gameplay_frames", "operations_spawn",
          "respawn_observer", "runtime_log_sampling", "vehicle_claims", "vehicle_side_routes",
          "mortar_dispersion", "tactical_grenades", "field_repair", "combat_observer"}
-NO_INPUT = {"core_scheduling", "defender_relief_load", "player_priority", "repair_scenarios", "vehicle_routes",
+NO_INPUT = {"alpha5_frames", "core_scheduling", "defender_relief_load", "player_priority", "repair_scenarios", "vehicle_routes",
             "stage2a", "test5", "solo_performance"}
 STANDALONE_ENGINE = {"respawn_engine", "combat_engine", "elite_player_engine"}
 PE_ONLY = STANDALONE_ENGINE | {"conquest_score"}

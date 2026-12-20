@@ -23,7 +23,7 @@ except (ImportError, SyntaxError):
 
 
 TEXT_LIMIT = 512 * 1024
-HASH_LIMIT = 16 * 1024 * 1024
+HASH_LIMIT = 32 * 1024 * 1024
 SCAN_LIMIT = 512
 PACKAGE_COMPONENTS = (
     "一键打包日志.bat", "scripts/operation_log.ps1",
@@ -39,6 +39,7 @@ PACKAGE_COMPONENTS = (
 GAME_COMPONENTS = (
     "BF1OFFLINE.exe", "bf1.exe", "bf1_no_drm.exe", "dinput8.dll", "bf1bot.dll", "2042LSX.dll", "navigation.bf1pack",
     "BF1BOT_Alpha_Solo/bf1_no_drm.exe", "BF1BOT_Alpha_Solo/dinput8.dll", "BF1BOT_Alpha_Solo/bf1bot.dll",
+    "BF1BOT_Alpha_Server/bf1_no_drm.exe", "BF1BOT_Alpha_Server/dinput8.dll", "BF1BOT_Alpha_Server/bf1bot.dll",
     "bf1bot_patches.txt", "bf1bot_spot.ini", "bf1bot_tweaks.ini", "MapList.txt",
     "bf1bot_patch_version.txt", "Patch/layout.toc", "Data/layout.toc", "Patch/initfs_win32",
 )
@@ -426,7 +427,9 @@ def collect_context(game_dir: Path | None, package_dir: Path) -> dict:
         adjacent = components["bf1bot.dll"].get("sha256")
         supplied = package["components"]["files/dinput8.dll"].get("sha256")
         solo_entry = components["BF1BOT_Alpha_Solo/dinput8.dll"].get("sha256")
+        server_entry = components["BF1BOT_Alpha_Server/dinput8.dll"].get("sha256")
         solo_upstream = components["BF1BOT_Alpha_Solo/bf1bot.dll"].get("sha256")
+        server_upstream = components["BF1BOT_Alpha_Server/bf1bot.dll"].get("sha256")
         version_state, version = _json_object(root, "version.json")
         marker = _install_marker(root)
         table = _patch_rows(root, "bf1bot_patches.txt")
@@ -434,7 +437,9 @@ def collect_context(game_dir: Path | None, package_dir: Path) -> dict:
             "directory_status": _entry(root)[0], "components": components, "installation_marker": marker,
             "version_status": version_state, "base_build": _matched(str(version.get("build")), r"[0-9]{1,10}"),
             "solo_proxy_matches_package": solo_entry == supplied if solo_entry and supplied else None,
+            "server_proxy_matches_package": server_entry == supplied if server_entry and supplied else None,
             "solo_upstream_matches_root": solo_upstream == actual if solo_upstream and actual else None,
+            "server_upstream_matches_root": server_upstream == actual if server_upstream and actual else None,
             "patch_table": table, "installed_proxy_matches_package": actual == supplied if actual and supplied else None,
             "adjacent_dlls_identical": actual == adjacent if actual and adjacent else None,
             "marker_rows_match_table": marker["patches"] == table["rows"] if marker["patches"] is not None and table["rows"] is not None else None,

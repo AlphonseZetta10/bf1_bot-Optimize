@@ -11,7 +11,7 @@ static char t5_mode[32];
 static bool t5_live_operations(void) {
   /* Read the live MSK mode, not the startup config or next map. */
   char mode[sizeof t5_mode];
-  if (!read_game_string(repair_mod+MSK_SITE(0x74c9c00,0x75ebc08),mode,sizeof mode) ||
+  if (!read_game_string(repair_mod+MSK_SITE(0x74c9c00,0x75ebc08,0x75c13c0),mode,sizeof mode) ||
       !mode[0] || mode[strspn(mode,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")]) return false;
   if (strcmp(mode,t5_mode)) {
     strcpy(t5_mode,mode);
@@ -36,6 +36,25 @@ static T5Health t5_hp[2];
 static volatile LONG t5_revision;
 static _Thread_local struct { const BYTE *frame; float raw,scaled; LONG revision; unsigned role; } t5_pending_hit;
 static void t5_read_cavalry(const WCHAR *file);
+static void a5_reset_stats(void);
+
+static void t5_reset_combat(void) {
+  AcquireSRWLockExclusive(&t5_hp_lock);
+  InterlockedIncrement(&t5_revision);
+  memset(t5_hp,0,sizeof t5_hp);
+  ReleaseSRWLockExclusive(&t5_hp_lock);
+  InterlockedExchange(&t5_firing,0);
+  InterlockedExchange(&t5_no_amount,0);
+  InterlockedExchange(&t5_aim_ready,0);
+  InterlockedExchange(&t5_aim_spread,0);
+  for (unsigned i=0;i<3;i++) InterlockedExchange(t5_scaled+i,0);
+  InterlockedExchange64(&t5_latest_hit,0);
+  InterlockedExchange(&t5_hit_calls,0);
+  InterlockedExchange(&t5_unknown,0);
+  InterlockedExchange(&t5_aim_calls,0);
+  InterlockedExchange(&t5_aim_adjusted,0);
+  if (alpha5) a5_reset_stats();
+}
 
 static bool t5_read_combat(const WCHAR *file) {
   const WCHAR *s=L"OfflineAI";
@@ -53,24 +72,11 @@ static bool t5_read_combat(const WCHAR *file) {
   __atomic_store_n(t5_scale+3,global*100,__ATOMIC_RELAXED);
   __atomic_store_n(&t5_damage_changed,changed,__ATOMIC_RELAXED);
   unsigned aim=profile_uint_setting(file,L"Bots",L"AimErrorPercent",100,400);
-  bool boost=alpha_solo && GetPrivateProfileIntW(s,L"AimErrorBoost",0,file)==1;
+  bool boost=alpha_ai && GetPrivateProfileIntW(s,L"AimErrorBoost",0,file)==1;
   __atomic_store_n(&t5_aim_percent,aim,__ATOMIC_RELAXED);
   __atomic_store_n(&t5_aim_boost,boost,__ATOMIC_RELAXED);
-  if (alpha_solo) {
-    AcquireSRWLockExclusive(&t5_hp_lock);
-    InterlockedIncrement(&t5_revision);
-    memset(t5_hp,0,sizeof t5_hp);
-    ReleaseSRWLockExclusive(&t5_hp_lock);
-    InterlockedExchange(&t5_firing,0);
-    InterlockedExchange(&t5_no_amount,0);
-    InterlockedExchange(&t5_aim_ready,0);
-    InterlockedExchange(&t5_aim_spread,0);
-    for (unsigned i=0;i<3;i++) InterlockedExchange(t5_scaled+i,0);
-    InterlockedExchange64(&t5_latest_hit,0);
-    InterlockedExchange(&t5_hit_calls,0);
-    InterlockedExchange(&t5_unknown,0);
-    InterlockedExchange(&t5_aim_calls,0);
-    InterlockedExchange(&t5_aim_adjusted,0);
+  if (alpha_ai) {
+    t5_reset_combat();
     plog("solo tuning global=%u dealt=%u taken=%u bots=%u aim=%u boost=%u",global,pct[0],pct[1],pct[2],aim,boost);
     t5_read_cavalry(file);
   }
@@ -80,7 +86,7 @@ static bool t5_read_combat(const WCHAR *file) {
 /* Read the same scalar used by the verified Alpha aim producer. Never
    multiply its already-scaled offsets by the full requested value again. */
 static float t5_native_error(void) {
-  return *(const volatile float *)(repair_mod+0x346558);
+  return *(const volatile float *)(repair_mod+(alpha5 ? 0x3cec54 : 0x346558));
 }
 static void t5_adjust_error(SightAim *aim,float native) {
   if (!(native>=0 && native<=4)) return;
@@ -100,12 +106,12 @@ static void t5_adjust_error(SightAim *aim,float native) {
    decided to fire. Leave the trigger, movement and non-firing frames alone. */
 typedef struct { float movement[2],yaw,pitch; BYTE fire; } T5Command;
 static void t5_spread_command(T5Command *command,unsigned bot,ULONGLONG now) {
-  if (!command->fire || !t5_human || bot>=254) return;
+  if (!command->fire || !t5_active() || bot>=254) return;
   InterlockedIncrement(&t5_firing);
   unsigned pct=__atomic_load_n(&t5_aim_percent,__ATOMIC_RELAXED);
   if (pct<=100 || !__atomic_load_n(&t5_aim_boost,__ATOMIC_RELAXED)) return;
   unsigned h=bot_choice_hash((unsigned)((now+bot*83u)/350)*257u+bot+1);
-  float radius=fminf(0.10f,(pct-100)*0.0005f);
+  float radius=fminf(alpha5 ? 0.15f : 0.10f,(pct-100)*0.0005f);
   float x=((float)(h&65535)-32767.5f)/32767.5f;
   float y=((float)(h>>16)-32767.5f)/32767.5f;
   float yaw=command->yaw+radius*x;
@@ -117,15 +123,16 @@ static void t5_spread_command(T5Command *command,unsigned bot,ULONGLONG now) {
   InterlockedIncrement(&t5_aim_spread);
 }
 static bool t5_grace_active(unsigned team,ULONGLONG since,ULONGLONG now) {
-  return t5_grace && t5_human && spot_int(t5_human+0x1c34)==team && now-since<t5_grace;
+  return t5_grace && t5_human_team(team) && now-since<t5_grace;
 }
-static bool t5_allowed(enum ClaimKind kind,unsigned team,Addr entity,Addr seats) {
+static bool t5_allowed(enum ClaimKind kind,unsigned team,Addr entity,Addr seats,bool reserve) {
   if (kind==CLAIM_UNKNOWN || !entity || !playing_team(team)) return true;
   unsigned percent=claim_percent[kind];
-  if (percent==100 && (seats || !t5_grace)) return true;
+  bool grace=t5_grace && reserve;
+  if (percent==100 && !grace) return true;
   ULONGLONG since=0;
   unsigned rank=claim_vacancy(t5_world,t5_epoch,team,claim_types[kind].pool,entity,seats,&since);
-  if (!seats && t5_grace_active(team,since,GetTickCount64())) return false;
+  if (grace && t5_grace_active(team,since,GetTickCount64())) return false;
   if (rank<=percent) return true;
   if (!InterlockedExchange(&t5_blocked,1))
     plog("test5 vehicle stage=reserved kind=%u team=%u percent=%u",kind,team,percent);
@@ -134,16 +141,18 @@ static bool t5_allowed(enum ClaimKind kind,unsigned team,Addr entity,Addr seats)
 
 static bool t5_point(const ClaimDeployRow *row,const char *model) {
   enum ClaimKind kind=model ? claim_deploy_kind(model) : CLAIM_HORSE;
-  return t5_allowed(kind,row->team,row->point,0);
+  return t5_allowed(kind,row->team,row->point,0,true);
 }
 
 static enum ClaimKind t5_model(Addr entity) {
+  if (alpha5 && spot_ptr(spot_ptr(entity+0x210))==t5_host+0x2cd8758) return CLAIM_HORSE;
   char model[192];
   if (!read_game_string(spot_ptr(spot_ptr(entity+0x30)+0x1d8),model,sizeof model)) return CLAIM_UNKNOWN;
-  return classify_hull(model,repair_mod+MSK_SITE(0x614b0,0x61520));
+  return classify_hull(model,repair_mod+MSK_SITE(0x614b0,0x61520,0x7e3e0));
 }
 
 #include "test5_cavalry.inc"
+#include "alpha5_sight.inc"
 
 /* Only the vehicle-candidate pass reaches here. Both the player roster
    and the live occupant must agree before the extra score is awarded. */
@@ -155,8 +164,8 @@ static bool t5_air_target(unsigned team,Addr entity,unsigned range,float distanc
   return other && other!=UINTPTR_MAX && spot_int(other+0x1c34)==3-team && spot_ptr(other+0x1d38)==entity;
 }
 static bool t5_air(const CrewSnapshot *source,Addr entity,unsigned team,float distance) {
-  if (!t5_human || !source || source->entity==entity || !(distance<=t5_air_range)) return false;
-  enum ClaimKind plane=classify_hull(source->model,repair_mod+MSK_SITE(0x614b0,0x61520));
+  if (!t5_active() || !source || source->entity==entity || !(distance<=t5_air_range)) return false;
+  enum ClaimKind plane=classify_hull(source->model,repair_mod+MSK_SITE(0x614b0,0x61520,0x7e3e0));
   if (plane<CLAIM_FIGHTER || plane>CLAIM_HEAVY_BOMBER || !t5_air_target(team,entity,t5_air_range,distance))
     return false;
   return t5_model(entity)==CLAIM_AA;
@@ -168,20 +177,20 @@ static BYTE t5_claim_enter(Addr player,Addr entity,unsigned seat) {
     enum ClaimKind kind=t5_model(entity);
     if (!t5_drive && kind<CLAIM_MG) return 0;
     if (claim_active && ((kind>=CLAIM_MG && !fixed_frequency) ||
-        !t5_allowed(kind,spot_int(player+0x1c34),entity,spot_ptr(entity+0x1c0)))) return 0;
+        !t5_allowed(kind,spot_int(player+0x1c34),entity,spot_ptr(entity+0x1c0),false))) return 0;
   }
   return t5_enter(player,entity,seat);
 }
 
 static bool t5_interest(const CrewSnapshot *v,unsigned kind,unsigned team,unsigned bot) {
-  const unsigned *counts=(const unsigned *)((const BYTE *)v-0x40);
+  const unsigned *counts=(const unsigned *)((const BYTE *)v-(alpha5 ? 0x50 : 0x40));
   if (!kind || kind>3 || !fixed_frequency) return false;
   if (fixed_frequency<100 && bot_choice_hash((unsigned)(GetTickCount64()/4000)*257u+bot)%100>=fixed_frequency)
     return false;
   unsigned total=2+(fixed_frequency>100)+(fixed_frequency>=175);
   unsigned same=1+(fixed_frequency>=(kind==1 ? 200u : 150u));
   if (counts[0]>=total || counts[kind==1 ? 1 : 2]>=same) return false;
-  return t5_allowed(kind==1 ? CLAIM_AA : kind==2 ? CLAIM_GUN : CLAIM_MG,team,v->entity,v->seats);
+  return t5_allowed(kind==1 ? CLAIM_AA : kind==2 ? CLAIM_GUN : CLAIM_MG,team,v->entity,v->seats,false);
 }
 
 static uint64_t t5_spread(unsigned bot,unsigned rounds) {
@@ -189,19 +198,19 @@ static uint64_t t5_spread(unsigned bot,unsigned rounds) {
 }
 
 static bool t5_position(Addr body,SpotVec *point) {
-  return body && ((BYTE (*)(Addr,SpotVec *))(repair_mod+MSK_SITE(0xb3060,0xb3540)))(body,point);
+  return body && ((BYTE (*)(Addr,SpotVec *))(repair_mod+MSK_SITE(0xb3060,0xb3540,0xed7c0)))(body,point);
 }
 
 static bool t5_reaction(Addr target,float distance,float seen) {
-  return sight_reaction_ms && target && target==t5_human && distance>=0 && distance<=8.0f &&
+  return sight_reaction_ms && target && t5_is_human(target,0) && distance>=0 && distance<=8.0f &&
          seen>=0 && seen<sight_reaction_ms*0.001f;
 }
 
 /* MSK supplies one ready flag for the native infantry aim result. Keep
    its own misses, aim timing and visibility rejection intact. */
 static void t5_aim(SightAim *aim,const BYTE *state,unsigned bot,const BYTE *frame) {
-  if (!t5_human || bot>=254) return;
-  if (alpha_solo) t5_adjust_error(aim,t5_native_error());
+  if (!t5_active() || bot>=254) return;
+  if (alpha_ai) t5_adjust_error(aim,t5_native_error());
   if (!aim->ready || !frame[0x28]) return;
   Addr target,body;
   float distance,seen;
@@ -213,7 +222,7 @@ static void t5_aim(SightAim *aim,const BYTE *state,unsigned bot,const BYTE *fram
   ULONGLONG now=sight_smoke ? GetTickCount64() : 0;
   bool smoke=sight_smoke && now<__atomic_load_n(&sight_live_until,__ATOMIC_RELAXED);
   if ((!reaction && !smoke) || !body || spot_ptr(target+0x1d18)!=body) return;
-  Addr p=spot_ptr(repair_mod+MSK_SITE(0x74c0840,0x75e3df0)+bot*8);
+  Addr p=spot_ptr(repair_mod+MSK_SITE(0x74c0840,0x75e3df0,0x75bfb00)+bot*8);
   T5BotView live;
   if (!t5_player_view(p,&live) || !live.body || (live.vehicle && live.vehicle!=live.body) ||
       t5_owned(p)!=(int)bot) return;
@@ -222,7 +231,7 @@ static void t5_aim(SightAim *aim,const BYTE *state,unsigned bot,const BYTE *fram
     Addr component=spot_ptr(soldier+0x8e0);
     Addr primary=spot_ptr(spot_ptr(component+0x7c0));
     if (primary && spot_ptr(component)==t5_host+0x2c69858 && spot_ptr(primary)==t5_host+0x2c6e6b8 &&
-        primary==((Addr (*)(Addr))(repair_mod+MSK_SITE(0xef0b0,0xef590)))(soldier)) {
+        primary==((Addr (*)(Addr))(repair_mod+MSK_SITE(0xef0b0,0xef590,0x12a800)))(soldier)) {
       aim->ready=0;
       return;
     }
@@ -237,7 +246,7 @@ static void t5_aim(SightAim *aim,const BYTE *state,unsigned bot,const BYTE *fram
 }
 
 static void t5_smoke_cloud(const BYTE *row,unsigned kind) {
-  if (kind!=5 || !t5_human) return;
+  if (kind!=5 || !t5_active()) return;
   SpotVec land;
   memcpy(&land,row+0x3c,sizeof land);
   if (isfinite(land.x) && isfinite(land.y) && isfinite(land.z)) sight_add_cloud(land,GetTickCount64());
@@ -258,19 +267,22 @@ static void t5_request_fixed(Addr player,Addr body,unsigned team,ULONGLONG now) 
   if (!start) start=now;
   if (issued || now-start<180) return;
   issued=true;
+  t5_yield_fixed(player,body,team);
+}
+static void t5_yield_fixed(Addr player,Addr body,unsigned team) {
   SpotVec foot;
   if (!t5_position(body,&foot)) return;
   int match=-1;
-  unsigned n=spot_int(repair_mod+MSK_SITE(0x749b910,0x74af338));
+  unsigned n=spot_int(repair_mod+MSK_SITE(0x749b910,0x74af338,0x75b66dc));
   if (n>254) return;
   for (unsigned i=0;i<n;i++) {
-    Addr p=spot_ptr(repair_mod+MSK_SITE(0x74c0840,0x75e3df0)+8*i);
+    Addr p=spot_ptr(repair_mod+MSK_SITE(0x74c0840,0x75e3df0,0x75bfb00)+8*i);
     T5BotView row;
     if (!p || !t5_player_view(p,&row) || row.team!=team || row.seat!=0) continue;
     Addr vehicle=row.vehicle;
     if (!vehicle || vehicle==row.body || t5_owned(p)!=(int)i) continue;
     union { CrewSnapshot v; BYTE native[0x170]; } live={0};
-    if (!((BYTE (*)(Addr,void *))(repair_mod+MSK_SITE(0xb3910,0xb3df0)))(vehicle,&live) ||
+    if (!((BYTE (*)(Addr,void *))(repair_mod+MSK_SITE(0xb3910,0xb3df0,0xee070)))(vehicle,&live) ||
         live.v.entity!=vehicle || !live.v.count || !live.v.seats || seat_occupant(&live.v,0)!=p ||
         !(distance_xz2(foot,live.v.pos)<9 && fabsf(foot.y-live.v.pos.y)<2) ||
         t5_model(vehicle)<CLAIM_MG) continue;
@@ -311,10 +323,10 @@ static bool t5_deploy_ready(T5Sample *s,Addr player,unsigned team,ULONGLONG now)
 /* MSK caches equipment across lives. Clean up an old assignment at the
    first permission check, but allocate only at a bound infantry point. */
 static bool t5_rebuild(Addr player,unsigned bot,unsigned side,ULONGLONG now,bool at_point) {
-  BYTE *built=(BYTE *)(repair_mod+MSK_SITE(0x7b291a0,0x7b7c7f0)+bot);
+  BYTE *built=(BYTE *)(repair_mod+MSK_SITE(0x7b291a0,0x7b7c7f0,0x7d021e0)+bot);
   if (*built!=1 || t5_plan[bot].player!=player || (!at_point && !t5_plan[bot].assigned_elite) ||
       t5_for_bot(player,bot,side)) return false;
-  unsigned cls=spot_int(repair_mod+MSK_SITE(0x78db5a0,0x78f0db0)+4*bot);
+  unsigned cls=spot_int(repair_mod+MSK_SITE(0x78db5a0,0x78f0db0,0x78d29e0)+4*bot);
   if (cls!=t5_plan[bot].cls) return false;
   if (cls>=6 && cls<=11 && t5_plan[bot].assigned_elite) {
     t5_plan[bot].assigned_elite=false;
@@ -342,7 +354,7 @@ static bool t5_rebuild(Addr player,unsigned bot,unsigned side,ULONGLONG now,bool
 static BYTE t5_permission(Addr controller,Addr player,BotSpawnPermission check) {
   BYTE allowed=check(controller,player);
   T5BotView live;
-  if (!allowed || !t5_human || (!t5_extra_ms && !t5_loadout_ready) ||
+  if (!allowed || !t5_active() || (!t5_extra_ms && !t5_loadout_ready) ||
       !t5_player_view(player,&live) || live.body) return allowed;
   int bot=t5_owned(player);
   if (bot<0) return allowed;
@@ -350,36 +362,30 @@ static BYTE t5_permission(Addr controller,Addr player,BotSpawnPermission check) 
   ULONGLONG now=GetTickCount64();
   if (t5_extra_ms && !t5_deploy_ready(t5_samples+bot,player,team,now)) return 0;
   if (!t5_loadout_ready || !playing_team(team) || live.vehicle ||
-      spot_int(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0)+4*bot)!=team) return allowed;
+      spot_int(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0,0x75bd2d0)+4*bot)!=team) return allowed;
   AcquireSRWLockExclusive(&elite_lock);
   bool prepare=t5_rebuild(player,bot,team-1,now,false);
   ReleaseSRWLockExclusive(&elite_lock);
   return prepare ? 0 : allowed;
 }
 
-/* Let MSK finish its complete build before restoring the deployment role.
-   The native selector changes the kit reference only. The already applied
-   equipment and appearance stay with this bot. Never call it under the lock. */
-typedef BYTE (*T5BuildKit)(Addr,unsigned,Addr);
-static BYTE t5_build_kit(Addr player,unsigned bot,Addr context,T5BuildKit native) {
-  T5KitBuild build={.player=player,.bot=bot};
-  T5KitBuild *outer=t5_building;
-  t5_building=&build;
-  BYTE ok=native(player,bot,context);
-  t5_building=outer;
+/* MSK has finished applying the equipment. Restore just the deployment
+   role, outside the lock. v0.5 reaches this step at the host wave check. */
+static BYTE t5_finish_kit(T5KitBuild build,BYTE ok) {
   if (!build.kit) return ok;
-
+  Addr player=build.player;
+  unsigned bot=build.bot;
   T5BotView live;
   bool owner=t5_owned(player)==(int)bot && t5_player_view(player,&live) &&
              live.team==build.side+1 && !live.body && !live.vehicle &&
-             spot_int(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0)+4*bot)==live.team;
+             spot_int(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0,0x75bd2d0)+4*bot)==live.team;
   bool restored=!build.role;
   if (owner && build.role && spot_ptr(build.row)==build.role) {
     if (spot_ptr(player+0x11a8)==build.kit) t5_set_role(player,build.role);
     restored=spot_ptr(player+0x11a8)==build.role;
   }
   AcquireSRWLockExclusive(&elite_lock);
-  if (alpha_solo) log_batch=&t5_build_log;
+  if (alpha_ai) log_batch=&t5_build_log;
   T5Elite *seat=t5_for_bot(player,bot,build.side);
   if (seat && seat->kit==build.kit && !seat->spawned) {
     if (!owner || !restored || !ok || !seat->primary) {
@@ -390,9 +396,19 @@ static BYTE t5_build_kit(Addr player,unsigned bot,Addr context,T5BuildKit native
       plog("test5 elite team=%u bot=%u stage=role_restored",build.side+1,bot);
     }
   }
-  if (alpha_solo) log_batch=NULL;
+  if (alpha_ai) log_batch=NULL;
   ReleaseSRWLockExclusive(&elite_lock);
   return ok;
+}
+
+typedef BYTE (*T5BuildKit)(Addr,unsigned,Addr);
+static BYTE t5_build_kit(Addr player,unsigned bot,Addr context,T5BuildKit native) {
+  T5KitBuild build={.player=player,.bot=bot};
+  T5KitBuild *outer=t5_building;
+  t5_building=&build;
+  BYTE ok=native(player,bot,context);
+  t5_building=outer;
+  return t5_finish_kit(build,ok);
 }
 
 /* This call is reached only after MSK has checked the wave, skipped vehicle
@@ -402,9 +418,9 @@ typedef unsigned (*T5Submit)(Addr,BYTE);
 #define T5_REBUILD (UINT64_C(1)<<32)
 static uint64_t t5_infantry(Addr service,Addr player,unsigned bot,T5Submit submit) {
   T5BotView live;
-  if (!t5_loadout_ready || !t5_human || bot>=254 || t5_owned(player)!=(int)bot ||
+  if (!t5_loadout_ready || !t5_active() || bot>=254 || t5_owned(player)!=(int)bot ||
       !t5_player_view(player,&live) || live.body || live.vehicle || !playing_team(live.team) ||
-      spot_int(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0)+4*bot)!=live.team) return submit(service,1);
+      spot_int(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0,0x75bd2d0)+4*bot)!=live.team) return submit(service,1);
   unsigned side=live.team-1;
   AcquireSRWLockExclusive(&elite_lock);
   bool rebuild=t5_rebuild(player,bot,side,GetTickCount64(),true);
@@ -418,7 +434,7 @@ static uint64_t t5_infantry(Addr service,Addr player,unsigned bot,T5Submit submi
     seat=t5_for_bot(player,bot,side);
     if (seat && !seat->spawned && !seat->submitted) {
       ULONGLONG now=GetTickCount64();
-      if (alpha_solo) log_batch=&t5_build_log;
+      if (alpha_ai) log_batch=&t5_build_log;
       plog("test5 elite team=%u bot=%u stage=submit result=%u",side+1,bot,result);
       if (!result) {
         seat->submitted=true;
@@ -428,7 +444,7 @@ static uint64_t t5_infantry(Addr service,Addr player,unsigned bot,T5Submit submi
         t5_release(seat,now,"submit_rejected");
         t5_rebuild(player,bot,side,now,false);
       }
-      if (alpha_solo) log_batch=NULL;
+      if (alpha_ai) log_batch=NULL;
     }
     ReleaseSRWLockExclusive(&elite_lock);
   }
@@ -535,17 +551,17 @@ static void t5_observe_elites(ULONGLONG now,const T5Roster *view) {
 /* Use the roster only to find a candidate. Revalidate ownership of the
    actual body before changing a hit, including after a transfer or revive. */
 static bool t5_bot_victim(Addr body,bool outgoing) {
-  unsigned n=spot_int(repair_mod+MSK_SITE(0x749b910,0x74af338));
+  unsigned n=spot_int(repair_mod+MSK_SITE(0x749b910,0x74af338,0x75b66dc));
   if (n>254) return false;
   for (unsigned i=0;i<n;i++) {
     T5Sample *s=t5_samples+i;
     if (s->body==body && t5_owned(s->player)==(int)i && spot_ptr(s->player+0x1d18)==body) return true;
   }
-  /* A player can hit a newly spawned soldier before the next 400 ms poll.
-     Only retry a local hit, and always require current MSK ownership. */
-  if (!outgoing || !n) return false;
+  /* A new soldier can take a hit before the next 400 ms roster poll.
+     Revalidate the live owner even for a bot-to-bot hit on v0.5. */
+  if ((!alpha5 && !outgoing) || !n) return false;
   Addr bots[254];
-  if (!spot_read(repair_mod+MSK_SITE(0x74c0840,0x75e3df0),bots,n*sizeof(Addr))) return false;
+  if (!spot_read(repair_mod+MSK_SITE(0x74c0840,0x75e3df0,0x75bfb00),bots,n*sizeof(Addr))) return false;
   for (unsigned i=0;i<n;i++)
     if (bots[i] && spot_ptr(bots[i]+0x1d18)==body && t5_owned(bots[i])==(int)i) return true;
   return false;
@@ -553,15 +569,24 @@ static bool t5_bot_victim(Addr body,bool outgoing) {
 /* The MSK soldier callback has already resolved the source and victim.
    Never treat a raw damage-source handle as a player or use team alone. */
 static const BYTE *t5_damage(const BYTE *hit,BYTE *local,Addr attacker,Addr body) {
-  if (alpha_solo) t5_pending_hit.frame=NULL;
+  if (alpha_ai) t5_pending_hit.frame=NULL;
   if (!t5_events && !__atomic_load_n(&t5_damage_changed,__ATOMIC_RELAXED)) return hit;
-  Addr player=t5_human;
-  if (!player || !body) return hit;
-  if (alpha_solo) InterlockedIncrement(&t5_hit_calls);
-  Addr id=spot_ptr(repair_mod+MSK_SITE(0x74c1038,0x7a52d98));
-  if (!id || spot_ptr(player+0x38)!=id) return hit;
-  bool incoming=spot_ptr(player+0x1d18)==body;
-  bool outgoing=!incoming && (attacker==player || (attacker && spot_ptr(attacker+0x38)==id));
+  if (!t5_active() || !body) return hit;
+  if (alpha_ai) InterlockedIncrement(&t5_hit_calls);
+  bool incoming,outgoing;
+  if (alpha_server) {
+    /* Only scale verified human/bot and bot/bot hits. Leave PvP, unknown
+       damage sources and stale slots alone, even with a global multiplier. */
+    incoming=t5_is_human(0,body);
+    outgoing=attacker && t5_is_human(attacker,0);
+    if ((incoming && outgoing) || (!outgoing && t5_owned(attacker)<0)) return hit;
+  } else {
+    Addr player=t5_human;
+    Addr id=spot_ptr(repair_mod+MSK_SITE(0x74c1038,0x7a52d98,0x7c196d8));
+    if (!id || spot_ptr(player+0x38)!=id) return hit;
+    incoming=spot_ptr(player+0x1d18)==body;
+    outgoing=!incoming && (attacker==player || (attacker && spot_ptr(attacker+0x38)==id));
+  }
   if (!t5_events && !incoming && !outgoing &&
       __atomic_load_n(t5_scale+2,__ATOMIC_RELAXED)==10000 &&
       __atomic_load_n(t5_scale+3,__ATOMIC_RELAXED)==10000) return hit;
@@ -575,11 +600,11 @@ static const BYTE *t5_damage(const BYTE *hit,BYTE *local,Addr attacker,Addr body
   if (factor==10000) return hit;
   float amount;
   if (!hit || !spot_read((Addr)hit+0x88,&amount,sizeof amount) || !isfinite(amount) || amount<=0) {
-    if (alpha_solo && outgoing) InterlockedIncrement(&t5_no_amount);
+    if (alpha_ai && outgoing) InterlockedIncrement(&t5_no_amount);
     return hit;
   }
   const BYTE *result=scaled_hit_copy(hit,local,factor/10000.0f);
-  if (alpha_solo && role<3 && result==local) {
+  if (alpha_ai && role<3 && result==local) {
     float pair[2]={amount,0};
     memcpy(pair+1,result+0x88,sizeof(float));
     if (pair[0]!=pair[1]) {
@@ -641,6 +666,7 @@ static void t5_report_combat(void) {
        out.observed,out.lowered,out.raw,out.scaled,out.before,out.after,
        in.observed,in.lowered,in.raw,in.scaled,in.before,in.after);
   t5_report_cavalry();
+  if (alpha5 && (t5_features&T5_SIGHT)) a5_report_sight();
 }
 
 /* Only measure the patch's periodic work, never report it as frame time. */
@@ -672,7 +698,7 @@ static void t5_record_cost(ULONGLONG now,unsigned n,unsigned registered,LONG64 s
        t5_native_roster.peak*us,t5_cadence.tid,t5_cadence.changes,t5_cadence.peak*us/1000.,
        t5_cadence.over50,sim.owner ? sim.count : 0UL);
   t5_cadence.peak=0;
-  if (alpha_solo && (t5_features&(T5_HIT|T5_SIGHT))) t5_report_combat();
+  if (alpha_ai && (t5_features&(T5_HIT|T5_SIGHT))) t5_report_combat();
   t5_cadence.over50=t5_cadence.changes=0;
   memset(&t5_native_roster,0,sizeof t5_native_roster);
   t5_cost.samples=0;
@@ -691,7 +717,8 @@ static void t5_update_world(Addr manager,Addr slots,unsigned count,ULONGLONG now
   if (world!=t5_world) {
     if (sim.count) sim_reset();
     t5_world=world;
-    if (alpha_solo) t5_reset_cavalry();
+    if (alpha_ai) t5_reset_cavalry();
+    if (alpha_server) t5_server_reset();
     AcquireSRWLockExclusive(&elite_lock);
     if (t5_build_log.used) {
       log_write(t5_build_log.text,t5_build_log.used);
@@ -707,16 +734,19 @@ static void t5_update_world(Addr manager,Addr slots,unsigned count,ULONGLONG now
     memset(t5_plan,0,sizeof t5_plan);
     memset(t5_primary,0,sizeof t5_primary);
     t5_logged=0;
+    t5_filtered=t5_tripwire=0;
     t5_last_count=UINT32_MAX;
     plog("test5 elite stage=world_reset");
     ReleaseSRWLockExclusive(&elite_lock);
-    if (sight_smoke) {
+    if (sight_smoke || alpha5) {
       AcquireSRWLockExclusive(&sight_lock);
+      a5_type_count=0;
       memset(sight_clouds,0,sizeof sight_clouds);
       __atomic_store_n(&sight_live_until,0,__ATOMIC_RELAXED);
       ReleaseSRWLockExclusive(&sight_lock);
-      sight_player_soldier=0;
+      sight_local.soldier=0;
       sight_poll_at=0;
+      if (alpha5) t5_reset_combat();
     }
     t5_operations=false;
     t5_human=0;
@@ -729,10 +759,10 @@ static void t5_update_world(Addr manager,Addr slots,unsigned count,ULONGLONG now
     memset(t5_samples,0,sizeof t5_samples);
     next=t5_report=0;
   }
-  if (sight_smoke && t5_human && now>=sight_poll_at) {
+  if (sight_smoke && !alpha5 && !alpha_server && t5_human && now>=sight_poll_at) {
     sight_poll_at=now+100;
-    sight_poll_soldier(now,t5_human,t5_host+0x2c69858,t5_host+0x2c6e6b8,t5_host+0x2dfbcc8,
-                       repair_mod+MSK_SITE(0xafb70,0xb0050),repair_mod+MSK_SITE(0xb3060,0xb3540));
+    sight_poll_soldier(&sight_local,now,t5_human,t5_host+0x2c69858,t5_host+0x2c6e6b8,t5_host+0x2dfbcc8,
+                       repair_mod+MSK_SITE(0xafb70,0xb0050,0xea2b0),repair_mod+MSK_SITE(0xb3060,0xb3540,0xed7c0));
   }
   if (claim_active) observe_claim_world(now,world,t5_epoch);
   if (now<next || (!sim.count && !t5_global_driver && !t5_reporting && !t5_grace && !t5_fixed_yield &&
@@ -746,24 +776,33 @@ static __attribute__((noinline)) void t5_poll_roster(Addr manager,Addr slots,uns
   LONG64 start=spot_enter();
   T5Match match={0};
   T5Roster view={0};
-  bool first_local=!t5_human;
+  bool first_local=!t5_active();
   t5_human=0;
   t5_operations=false;
   if (!t5_scan(slots,count,0,&match,&view) || manager!=spot_ptr(spot_ptr(t5_host+0x39c62e0)+0x68)) {
+    if (alpha_server) t5_server_reset();
     if (sim.count) sim_reset();
     return;
   }
-  unsigned registered=match.members[0]+match.members[1]+match.members[2]-1;
+  if (alpha_server) t5_server_roster(&view.guests,now);
+  unsigned registered=match.members[0]+match.members[1]+match.members[2]-(alpha_server ? view.guests.count : 1);
   sim_sample(registered,now);
-  if (first_local) plog("test5 roster local=1 teams=%u/%u",match.members[1],match.members[2]);
+  if (first_local && !alpha_server) plog("test5 roster local=1 teams=%u/%u",match.members[1],match.members[2]);
   bool sample=(t5_reporting || t5_events) && now>=t5_report;
   unsigned n=view.n,alive=0,mounted=0,walking=0,still=0;
   t5_human=match.local;
   t5_local_slot=match.local_slot;
+  if (alpha5 && sight_smoke) {
+    if (t5_human) a5_inventory(t5_human,spot_ptr(t5_human+0x1d18),-1);
+    for (unsigned i=0;i<view.guests.count;i++) {
+      const T5Guest *g=view.guests.players+i;
+      if (t5_guest_live(g,view.guests.slots)) a5_inventory(g->player,g->body,-1);
+    }
+  }
   if (t5_loadout_ready || (t5_features&T5_OPS))
     t5_operations=t5_live_operations() && (t5_features&T5_OPS);
   if (t5_loadout_ready) t5_observe_elites(now,&view);
-  bool track=t5_global_driver || t5_reporting || t5_extra_ms || (t5_features&T5_HIT);
+  bool track=t5_global_driver || t5_reporting || t5_extra_ms || (t5_features&T5_HIT) || (alpha5 && sight_smoke);
   if (n<t5_cost.n) memset(t5_samples+n,0,(t5_cost.n-n)*sizeof *t5_samples);
   for (unsigned i=0;track && i<n;i++) {
     const T5BotView *row=view.bots+i;
@@ -775,6 +814,7 @@ static __attribute__((noinline)) void t5_poll_roster(Addr manager,Addr slots,uns
     T5Sample *s=&t5_samples[i];
     Addr last=s->player==p ? s->body : 0;
     t5_track_body(s,p,team,body);
+    if (alpha5 && sight_smoke && body && !vehicle) a5_inventory(p,body,(int)i);
     if (s->vehicle!=vehicle) { s->vehicle=vehicle; s->vacant=0; s->measured=false; }
     if (body) ++alive;
     if (vehicle) ++mounted;
@@ -800,7 +840,7 @@ static __attribute__((noinline)) void t5_poll_roster(Addr manager,Addr slots,uns
     if (now<s->vacant+t5_driver_delay) continue;
     s->vacant=now+1500;
     enum ClaimKind kind=t5_model(vehicle);
-    if (!t5_ground(kind) || !t5_allowed(kind,team,vehicle,v.seats)) continue;
+    if (!t5_ground(kind) || !t5_allowed(kind,team,vehicle,v.seats,false)) continue;
     bool first=true;
     for (unsigned j=1;j<seat;j++) if (t5_owned(seat_occupant(&v,j))>=0) { first=false; break; }
     if (first && t5_owned(p)==(int)i && spot_ptr(p+0x1d38)==vehicle && spot_ptr(p+0x1d18)==body &&
@@ -825,9 +865,9 @@ static __attribute__((noinline)) void t5_poll_roster(Addr manager,Addr slots,uns
 R2_DECL(t5_horse); R2_DECL(t5_plane); R2_DECL(t5_tank); R2_DECL(t5_marine);
 R2_DECL(t5_correction); R2_DECL(t5_spread); R2_DECL(t5_interest);
 static void t5_bl9(const CrewSnapshot *seat,unsigned bot,const SpotVec *direction,float pitch) {
-  if (bot<spot_int(repair_mod+MSK_SITE(0x749b910,0x74af338)) && bot<254 &&
-      t5_owned(spot_ptr(repair_mod+MSK_SITE(0x74c0840,0x75e3df0)+8*bot))==(int)bot)
-    bl9_axes(repair_mod+MSK_SITE(0x74f5c10,0x764c520),seat,bot,direction,pitch);
+  if (bot<spot_int(repair_mod+MSK_SITE(0x749b910,0x74af338,0x75b66dc)) && bot<254 &&
+      t5_owned(spot_ptr(repair_mod+MSK_SITE(0x74c0840,0x75e3df0,0x75bfb00)+8*bot))==(int)bot)
+    bl9_axes(repair_mod+MSK_SITE(0x74f5c10,0x764c520,0x776f360),seat,bot,direction,pitch);
 }
 
 R2_DECL(t5_aim); R2_DECL(t5_cloud); R2_DECL(t5_ops); R2_DECL(t5_air); R2_DECL(t5_aa); R2_DECL(t5_bl9);
@@ -874,7 +914,7 @@ static bool test5_rules_start(Addr mod,const WCHAR *file) {
   aa_pause_ticks=profile_uint_setting(file,s,L"fixed_aa_pause_ticks",0,31);
   if (aa_pause_ticks) t5_features|=T5_AA;
   if (GetPrivateProfileIntW(s,L"OpsCrowding",0,file)==1) {
-    if (!spot_bytes(mod+MSK_SITE(0x1313ac,0x13188c),"\xf3\x41\x0f\x59\xce\xf3\x41\x0f\x59\xc7",10)) {
+    if (!spot_bytes(mod+MSK_SITE(0x1313ac,0x13188c,0x16ec25),"\xf3\x41\x0f\x59\xce\xf3\x41\x0f\x59\xc7",10)) {
       t5_features=0;
       return false;
     }
@@ -888,8 +928,8 @@ static bool test5_rules_start(Addr mod,const WCHAR *file) {
   t5_extra_ms=profile_uint_setting(file,s,L"bot_extra_seconds",0,86400)*1000;
   if (t5_extra_ms || t5_loadout_ready) t5_features|=T5_WAIT;
   t5_events=GetPrivateProfileIntW(s,L"observe_combat",0,file)==1;
-  if (t5_read_combat(file) || t5_events || alpha_solo) t5_features|=T5_HIT;
-  if (alpha_solo) t5_features|=T5_SIGHT|T5_SOLO;
+  if (t5_read_combat(file) || t5_events || alpha_ai) t5_features|=T5_HIT;
+  if (alpha_ai) t5_features|=T5_SIGHT|T5_SOLO;
   for (unsigned i=1;i<CLAIM_KINDS;i++) {
     claim_percent[i]=profile_uint_setting(file,s,claim_types[i].key,100,100);
     if (claim_percent[i]!=100) t5_features|=T5_CLAIM;

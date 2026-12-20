@@ -242,7 +242,7 @@ try {
         & $operationLog "completed" 0
         exit 0
     }
-    if ($compat.dinput8.kind -in @('v0.4-test4','v0.4-test5','v0.4-alpha')) {
+    if ($compat.dinput8.kind -in @('v0.4-test4','v0.4-test5','v0.4-alpha','v0.5-alpha')) {
         Write-Ok "当前已是 $($compat.dinput8.kind) 原生入口（$($compat.state)），保留两侧原件和本地配置。"
         & $operationLog "completed" 0
         exit 0

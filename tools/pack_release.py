@@ -47,6 +47,13 @@ GAME_LAUNCHER = "启动离线游戏.bat"
 GUI_LAUNCHER = "参数控制台.bat"
 LOCAL_UPDATE = "一键更新-本地包.bat"
 ONLINE_UPDATE = "一键检查更新.bat"
+# Published updaters require both update launchers and GAME_LAUNCHER at the ZIP root.
+# Local builds can use the console for launching and group the optional tools.
+DEV_TOOLS = {
+    LOCAL_UPDATE: f"tools/{LOCAL_UPDATE}",
+    ONLINE_UPDATE: f"tools/{ONLINE_UPDATE}",
+    ELITE_PREPARE_SCRIPTS[0]: f"Frosty/{ELITE_PREPARE_SCRIPTS[0]}",
+}
 LOG_COLLECTOR_FILES = (
     "一键打包日志.bat", "scripts/collect_logs.py", "scripts/collect_logs_ui.ps1",
     "scripts/diagnostics_context.py", "scripts/operation_log.ps1",
@@ -309,6 +316,17 @@ def package_inputs(staging, info, proxy_dll, objdump_path, conquest_plugin, elit
     entries.update({name: release / name for name in (*RELEASE_FILES, *LOG_COLLECTOR_FILES)})
     if elite_plugin is not None:
         entries.update({name: release / name for name in ELITE_PREPARE_SCRIPTS})
+    if development:
+        del entries[GAME_LAUNCHER]
+        for name, path in DEV_TOOLS.items():
+            if name not in entries:
+                continue  # No Frosty launcher without the optional exporter.
+            data = entries.pop(name).read_bytes()
+            if b"%~dp0scripts\\" not in data:
+                raise ValueError(f"Missing relative scripts path in {name}")
+            launcher = staging / name
+            launcher.write_bytes(data.replace(b"%~dp0scripts\\", b"%~dp0..\\scripts\\"))
+            entries[path] = launcher
     entries.update({name: REPO / name for name in ("VERSION", *GUI_FILES)})
     entries.update({f"files/{name}": REPO / "patches" / name for name in PATCH_FILES})
     return entries
@@ -354,6 +372,9 @@ def verified_manifest(archive: ZipFile, folder: str) -> dict:
         required.update((CONQUEST_PLUGIN, ELITE_PLUGIN))
     if ELITE_PLUGIN in contents:
         required.update((ELITE_PLUGIN, ELITE_PREPARE, *ELITE_PREPARE_SCRIPTS))
+    if manifest["development"] and GAME_LAUNCHER not in contents:
+        required.remove(GAME_LAUNCHER)
+        required = {DEV_TOOLS.get(name, name) for name in required}
     elite_mods = {f"Frosty/Mods/{name}" for name in MOD_TITLES}
     if contents & elite_mods:
         required.update(elite_mods)
@@ -378,7 +399,7 @@ def verified_manifest(archive: ZipFile, folder: str) -> dict:
         with archive.open(prefix + path) as source:
             if sha256_stream(source) != expected:
                 raise ValueError(f"Payload SHA-256 mismatch: {path}")
-        if path in WINDOWS_TEXT_FILES:
+        if path in WINDOWS_TEXT_FILES or path in DEV_TOOLS.values():
             verify_windows_text(path, archive.read(prefix + path))
         if path.startswith("gui/runtime/"):
             runtime_name = path.removeprefix("gui/runtime/")

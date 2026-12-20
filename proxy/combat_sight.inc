@@ -16,8 +16,8 @@ static SRWLOCK sight_lock=SRWLOCK_INIT;
 static SightCloud sight_clouds[32];
 static unsigned sight_next, sight_generation;
 static ULONGLONG sight_live_until, sight_poll_at;
-static Addr sight_player_soldier, sight_player_firing;
-static uint64_t sight_player_ammo;
+typedef struct { Addr soldier,firing; uint64_t ammo; } SightThrow;
+static SightThrow sight_local;
 
 static bool sight_asset_contains(Addr asset, const char *part) {
   Addr name=spot_ptr(asset+0x10);
@@ -42,17 +42,21 @@ static bool sight_holds_shotgun(Addr soldier, unsigned bot) {
   return primary && ((Addr (*)(Addr))(p1_mod+0xaabd0))(soldier)==primary;
 }
 
-static void sight_add_cloud(SpotVec pos, ULONGLONG now) {
+static void sight_cloud_at(SpotVec pos, ULONGLONG now, unsigned delay) {
   AcquireSRWLockExclusive(&sight_lock);
   for (unsigned i=0;i<32;i++) {
     if (sight_clouds[i].until>now) continue;
     sight_next=i;
     break;
   }
-  sight_clouds[sight_next]=(SightCloud){pos,now+1200,now+18000};
+  sight_clouds[sight_next]=(SightCloud){pos,now+delay,now+18000};
   sight_next=(sight_next+1)%32;
   __atomic_store_n(&sight_live_until,now+18000,__ATOMIC_RELAXED);
   ReleaseSRWLockExclusive(&sight_lock);
+}
+
+static void sight_add_cloud(SpotVec pos, ULONGLONG now) {
+  sight_cloud_at(pos,now,1200);
 }
 
 /* Clip to the cloud's height before testing the closest horizontal point. */
@@ -150,11 +154,11 @@ static BYTE sight_grenade(Addr player, unsigned bot, const float *pos, float dt,
   return result;
 }
 
-static void sight_poll_soldier(ULONGLONG now,Addr player,Addr component_type,Addr weapon_type,
+static void sight_poll_soldier(SightThrow *state,ULONGLONG now,Addr player,Addr component_type,Addr weapon_type,
                                Addr firing_type,Addr transform_fn,Addr position_fn) {
   Addr soldier=spot_ptr(player+0x1d18);
   if (!soldier || spot_ptr(player+0x1d58)!=soldier) {
-    sight_player_soldier=0;
+    state->soldier=0;
     return;
   }
   Addr component=spot_ptr(soldier+0x8e0), begin=spot_ptr(component+0x7c0), end=spot_ptr(component+0x7c8);
@@ -164,10 +168,10 @@ static void sight_poll_soldier(ULONGLONG now,Addr player,Addr component_type,Add
   int ammo[2];
   if (!spot_read(firing+0x220,ammo,sizeof(ammo))) return;
   uint64_t total=(uint64_t)(ammo[0]>0 ? ammo[0] : 0)+(ammo[1]>0 ? ammo[1] : 0);
-  bool threw=sight_player_soldier==soldier && sight_player_firing==firing && total<sight_player_ammo;
-  sight_player_ammo=total;
-  sight_player_soldier=soldier;
-  sight_player_firing=firing;
+  bool threw=state->soldier==soldier && state->firing==firing && total<state->ammo;
+  state->ammo=total;
+  state->soldier=soldier;
+  state->firing=firing;
   if (!threw) return;
 
   Addr data=spot_ptr(spot_ptr(firing+0x130)+0x10);
@@ -191,7 +195,7 @@ static void sight_poll_soldier(ULONGLONG now,Addr player,Addr component_type,Add
 static void sight_poll_player(ULONGLONG now) {
   Addr ctx=spot_ptr(spot_game+GAME_CONTEXT), manager=spot_ptr(ctx+0x68), identity=0;
   Addr player=roster_local(spot_ptr(manager+0x2c0),spot_int(manager+0x10),now,&identity);
-  sight_poll_soldier(now,player,spot_game+0x2c6c788,spot_game+0x2c715e0,spot_game+0x2dfe890,
+  sight_poll_soldier(&sight_local,now,player,spot_game+0x2c6c788,spot_game+0x2c715e0,spot_game+0x2dfe890,
                      p1_mod+0x762c0,p1_mod+0xf3220);
 }
 
@@ -204,12 +208,12 @@ static void sight_frame(Addr frame) {
     __atomic_store_n(&sight_live_until,0,__ATOMIC_RELAXED);
     ReleaseSRWLockExclusive(&sight_lock);
     sight_generation=generation;
-    sight_player_soldier=0;
+    sight_local.soldier=0;
     sight_poll_at=0;
   }
   ULONGLONG now=GetTickCount64();
   if (now<sight_poll_at) return;
   sight_poll_at=now+100;
   if (spot_ptr(spot_game+SERVER_WORLD)) sight_poll_player(now);
-  else sight_player_soldier=0;
+  else sight_local.soldier=0;
 }

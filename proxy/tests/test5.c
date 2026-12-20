@@ -1,6 +1,8 @@
 /* Test the compiled offline mod settings against a non-executed image.
    Optionally pass the original image and independently computed expected bytes. */
 #include "../proxy.c"
+/* Historical MSK byte-layout tests. Live v0.5 uses the read-only host path. */
+#include "../alpha5_layout.inc"
 #include <assert.h>
 
 static size_t SAMPLE_SIZE = 0x33eb0c;
@@ -32,23 +34,23 @@ static void custom(BYTE *image, BYTE *original, WCHAR *config) {
     L"ExitEmpty=0\0VaultMin=0.32\0VaultMax=3.15\0VaultSuccess=50\0VaultFail=18\0VaultProbe=12\0VaultStep=0.035\0";
   assert(WritePrivateProfileSectionW(L"OfflineAI", values, config));
   memcpy(image, original, SAMPLE_SIZE);
-  image[MSK_SITE(0xf807c,0xf855c)] ^= 1;
+  image[MSK_SITE(0xf807c,0xf855c,0x133a78)] ^= 1;
   assert(!apply_test5((HMODULE)image, SAMPLE_SIZE, config));
-  image[MSK_SITE(0xf807c,0xf855c)] ^= 1;
+  image[MSK_SITE(0xf807c,0xf855c,0x133a78)] ^= 1;
   assert(!memcmp(image, original, SAMPLE_SIZE));
   assert(apply_test5((HMODULE)image, SAMPLE_SIZE, config));
-  assert(scalar(image,MSK_SITE(0xf6ab4,0xf6f94))==48 && scalar(image,MSK_SITE(0xf6d7a,0xf725a))==48 && image[MSK_SITE(0xf6e0d,0xf72ed)]==3);
-  assert(scalar(image,MSK_SITE(0xf6e38,0xf7318))==1.25f && scalar(image,MSK_SITE(0xf6e2e,0xf730e))==0.33f);
-  assert(image[MSK_SITE(0xf6b39,0xf7019)]==28 && image[MSK_SITE(0xf67cd,0xf6cad)]==28 && image[MSK_SITE(0xf6a7b,0xf6f5b)]==28 && int_at(image,MSK_SITE(0xf7204,0xf76e4))==450);
-  assert(scalar(image,MSK_SITE(0xf42f0,0xf47d0))==89 && scalar(image,MSK_SITE(0xf432e,0xf480e))==23.5f && scalar(image,MSK_SITE(0xf429a,0xf477a))==3.5f);
-  assert(image[MSK_SITE(0xf4315,0xf47f5)]==25 && int_at(image,MSK_SITE(0xf4e27,0xf5307))==360);
-  assert(image[MSK_SITE(0x14c3fd,0x14c8dd)]==3 && image[MSK_SITE(0x14c9d3,0x14ceb3)]==3 && image[MSK_SITE(0x14c9dc,0x14cebc)]==3);
-  assert(int_at(image,MSK_SITE(0x14db13,0x14dff3))==1200 && int_at(image,MSK_SITE(0x14c258,0x14c738))==2000);
-  assert(image[MSK_SITE(0x14c2bc,0x14c79c)]==70 && image[MSK_SITE(0x14d8a1,0x14dd81)]==114 && image[MSK_SITE(0x14e18a,0x14e66a)]==78);
-  assert(!memcmp(image+MSK_SITE(0x14d8e6,0x14ddc6), original+MSK_SITE(0x14d8e6,0x14ddc6), 15));
-  assert(scalar(image,MSK_SITE(0xf84b5,0xf8995))==0.32f && scalar(image,MSK_SITE(0xf84c3,0xf89a3))==3.15f);
-  assert(image[MSK_SITE(0xf9e25,0xfa305)]==50 && image[MSK_SITE(0xe4085,0xe4565)]==18 && image[MSK_SITE(0xfac1b,0xfb0fb)]==12);
-  assert(scalar(image,MSK_SITE(0xf9a8a,0xf9f6a))==0.035f && scalar(image,MSK_SITE(0xf9aab,0xf9f8b))==0.035f);
+  assert(scalar(image,MSK_SITE(0xf6ab4,0xf6f94,0x1321e4))==48 && scalar(image,MSK_SITE(0xf6d7a,0xf725a,0x1324aa))==48 && image[MSK_SITE(0xf6e0d,0xf72ed,0x13253d)]==3);
+  assert(scalar(image,MSK_SITE(0xf6e38,0xf7318,0x132568))==1.25f && scalar(image,MSK_SITE(0xf6e2e,0xf730e,0x13255e))==0.33f);
+  assert(image[MSK_SITE(0xf6b39,0xf7019,0x132269)]==28 && image[MSK_SITE(0xf67cd,0xf6cad,0x131efd)]==28 && image[MSK_SITE(0xf6a7b,0xf6f5b,0x1321ab)]==28 && int_at(image,MSK_SITE(0xf7204,0xf76e4,0x132934))==450);
+  assert(scalar(image,MSK_SITE(0xf42f0,0xf47d0,0x12fa30))==89 && scalar(image,MSK_SITE(0xf432e,0xf480e,0x12fa6e))==23.5f && scalar(image,MSK_SITE(0xf429a,0xf477a,0x12f9db))==3.5f);
+  assert(image[MSK_SITE(0xf4315,0xf47f5,0x12fa55)]==25 && int_at(image,MSK_SITE(0xf4e27,0xf5307,0x130561))==360);
+  assert(image[MSK_SITE(0x14c3fd,0x14c8dd,0x18a51c)]==3 && image[MSK_SITE(0x14c9d3,0x14ceb3,0x18aadd)]==3 && image[MSK_SITE(0x14c9dc,0x14cebc,0x18aae6)]==3);
+  assert(int_at(image,MSK_SITE(0x14db13,0x14dff3,0x18bc13))==1200 && int_at(image,MSK_SITE(0x14c258,0x14c738,0x18a387))==2000);
+  assert(image[MSK_SITE(0x14c2bc,0x14c79c,0x18a3e0)]==70 && image[MSK_SITE(0x14d8a1,0x14dd81,0x18b9a1)]==114 && image[MSK_SITE(0x14e18a,0x14e66a,0x18c28a)]==78);
+  assert(!memcmp(image+MSK_SITE(0x14d8e6,0x14ddc6,0x18b9e6), original+MSK_SITE(0x14d8e6,0x14ddc6,0x18b9e6), 15));
+  assert(scalar(image,MSK_SITE(0xf84b5,0xf8995,0x133be5))==0.32f && scalar(image,MSK_SITE(0xf84c3,0xf89a3,0x133bf3))==3.15f);
+  assert(image[MSK_SITE(0xf9e25,0xfa305,0x135590)]==50 && image[MSK_SITE(0xe4085,0xe4565,0x11e965)]==18 && image[MSK_SITE(0xfac1b,0xfb0fb,0x136406)]==12);
+  assert(scalar(image,MSK_SITE(0xf9a8a,0xf9f6a,0x1351c0))==0.035f && scalar(image,MSK_SITE(0xf9aab,0xf9f8b,0x13521f))==0.035f);
   assert(!memcmp(image+0x250000, original+0x250000, SAMPLE_SIZE-0x250000));
   memcpy(image,original,SAMPLE_SIZE);
   assert(WritePrivateProfileStringW(L"OfflineAI",L"ThrowTargets",L"5",config));
@@ -63,12 +65,12 @@ static void loadout(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
     GameplayHook *hook=t5_loadout_hooks+i;
     memcpy(image+hook->rva,hook->expect,hook->len);
   }
-  image[MSK_SITE(0xab4e9,0xab9c9)]^=1;
+  image[MSK_SITE(0xab4e9,0xab9c9,0xe56a4)]^=1;
   assert(!test5_loadout_start((Addr)image,config));
-  assert(image[MSK_SITE(0xaafa1,0xab481)]==0x8b && image[MSK_SITE(0xabfec,0xac4cc)]==0x41);
-  image[MSK_SITE(0xab4e9,0xab9c9)]^=1;
+  assert(image[MSK_SITE(0xaafa1,0xab481,0xe5130)]==0x8b && image[MSK_SITE(0xabfec,0xac4cc,0xe61d0)]==0x41);
+  image[MSK_SITE(0xab4e9,0xab9c9,0xe56a4)]^=1;
   assert(test5_loadout_start((Addr)image,config));
-  assert(image[MSK_SITE(0xaafa1,0xab481)]==0xe9 && image[MSK_SITE(0xab4e9,0xab9c9)]==0xe9 && image[MSK_SITE(0xabfec,0xac4cc)]==0xe9);
+  assert(image[MSK_SITE(0xaafa1,0xab481,0xe5130)]==0xe9 && image[MSK_SITE(0xab4e9,0xab9c9,0xe56a4)]==0xe9 && image[MSK_SITE(0xabfec,0xac4cc,0xe61d0)]==0xe9);
   static Addr players[3][1024];
   Addr p=(Addr)players[0],q=(Addr)players[1],human=(Addr)players[2];
   for (int i=0;i<3;i++) {
@@ -145,13 +147,13 @@ static void rules(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
     GameplayHook *h=t5_rule_hooks+i;
     memcpy(image+h->rva,h->expect,h->len);
   }
-  if (!sample) memcpy(image+MSK_SITE(0x1313ac,0x13188c),"\xf3\x41\x0f\x59\xce\xf3\x41\x0f\x59\xc7",10);
+  if (!sample) memcpy(image+MSK_SITE(0x1313ac,0x13188c,0x16ec25),"\xf3\x41\x0f\x59\xce\xf3\x41\x0f\x59\xc7",10);
   assert(apply_test5((HMODULE)image,SAMPLE_SIZE,config));
-  image[MSK_SITE(0x14dce2,0x14e1c2)]^=1;
-  assert(!test5_rules_start((Addr)image,config) && image[MSK_SITE(0xa8f44,0xa9424)]==0x4c);
-  image[MSK_SITE(0x14dce2,0x14e1c2)]^=1;
+  image[MSK_SITE(0x14dce2,0x14e1c2,0x18bde2)]^=1;
+  assert(!test5_rules_start((Addr)image,config) && image[MSK_SITE(0xa8f44,0xa9424,0xe3134)]==0x4c);
+  image[MSK_SITE(0x14dce2,0x14e1c2,0x18bde2)]^=1;
   assert(test5_rules_start((Addr)image,config));
-  assert(t5_features==(T5_CLAIM|T5_FIXED|T5_SPREAD|T5_HIT|T5_WAIT|T5_AA|T5_BL9|T5_AIR|T5_OPS|T5_SIGHT|T5_SMOKE|(alpha_solo ? T5_SOLO : 0)));
+  assert(t5_features==(T5_CLAIM|T5_FIXED|T5_SPREAD|T5_HIT|T5_WAIT|T5_AA|T5_BL9|T5_AIR|T5_OPS|T5_SIGHT|T5_SMOKE|(alpha_ai ? T5_SOLO : 0)));
   assert(aa_pause_ticks==24);
   assert(fixed_frequency==150 && mortar_accuracy==65 && t5_global_driver);
   for (unsigned i=0;i<ARRAYSIZE(t5_rule_hooks);i++) {
@@ -159,8 +161,8 @@ static void rules(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
     if (h->feature&t5_features) assert(image[h->rva]==0xe9);
     else assert(h->feature==T5_SOLO && !memcmp(image+h->rva,h->expect,h->len));
   }
-  assert(!t5_allowed(CLAIM_AA,1,42,0) && t5_allowed(CLAIM_MG,1,42,0));
-  assert(!t5_allowed(CLAIM_HEAVY,2,42,0) && t5_allowed(CLAIM_HORSE,2,42,0));
+  assert(!t5_allowed(CLAIM_AA,1,42,0,true) && t5_allowed(CLAIM_MG,1,42,0,true));
+  assert(!t5_allowed(CLAIM_HEAVY,2,42,0,true) && t5_allowed(CLAIM_HORSE,2,42,0,true));
   puts("test5: rule entry points, class weights, faction, preference and ban precedence passed");
 }
 
@@ -170,14 +172,14 @@ static void alpha_launch_policy(void) {
   assert(SetEnvironmentVariableW(L"BF1BOT_ALPHA_BASELINE",L"1"));
   alpha_phase=ALPHA_GAME;
   assert(!alpha_baseline());
-  alpha_solo=true;
+  alpha_ai=true;
   assert(alpha_baseline());
   alpha_phase=ALPHA_BOOT;
   assert(!alpha_baseline());
   alpha_phase=ALPHA_GAME;
   assert(SetEnvironmentVariableW(L"BF1BOT_ALPHA_BASELINE",L"11") && !alpha_baseline());
   assert(SetEnvironmentVariableW(L"BF1BOT_ALPHA_BASELINE",NULL) && !alpha_baseline());
-  alpha_solo=false;
+  alpha_ai=false;
   alpha_phase=ALPHA_REJECT;
 #define SOLO_EXE L"F:\\Game root\\BF1BOT_Alpha_Solo\\bf1_no_drm.exe"
 #define SOLO_CMD L"\"" SOLO_EXE L"\""
@@ -191,9 +193,44 @@ static void alpha_launch_policy(void) {
   assert(!alpha_command(SOLO_EXE,SOLO_CMD JOBS LAN_ARGS L" -Client.ServerIp 192.168.1.2:25200",L"1"));
   assert(!alpha_command(SOLO_EXE,SOLO_CMD L" -Thread.ProcessorCount 12 -Thread.MaxProcessorCount 24 -Thread.MinFreeProcessorCount 0",L"1"));
   assert(!alpha_command(SOLO_EXE,SOLO_CMD L" -Thread.ProcessorCount 99",L"1"));
+#define SERVER_EXE L"F:\\Game root\\BF1BOT_Alpha_Server\\bf1_no_drm.exe"
+#define SERVER_CMD L"\"" SERVER_EXE L"\" -server"
+  assert(!alpha_command(SERVER_EXE,SERVER_CMD,L"1"));
+  alpha_server=true;
+  assert(alpha_command(SERVER_EXE,SERVER_CMD,L"1")==ALPHA_SERVER);
+  assert(alpha_command(SERVER_EXE,SERVER_CMD L" -dataPath \"ModData/Local Mod\"" JOBS LAN_ARGS,L"1")==ALPHA_SERVER);
+  assert(!alpha_command(SOLO_EXE,SOLO_CMD L" -server",L"1"));
+  assert(!alpha_command(SERVER_EXE,SERVER_CMD L" -Client.ServerIp 10.0.0.1:25200",L"1"));
+  assert(!alpha_command(SERVER_EXE,SERVER_CMD L" -server",L"1"));
+  assert(!alpha_command(SERVER_EXE,SERVER_CMD L"x",L"1"));
+  assert(!alpha_command(SERVER_EXE,L"\"" SERVER_EXE L"\"" LAN_ARGS,L"1"));
+  assert(!alpha_command(SERVER_EXE,SERVER_CMD,L""));
+  alpha_server=false;
+#define EXTRA L" -Network.UseFrameManager true -Client.IncomingHighFrequencyRate 3276800 -Server.OutgoingHighFrequencyRate 3276800 -SyncedBFSettings.EnableMapVoting false -SyncedGame.AllowClientSideDamageArbitration false -BFServer.NoInteractivityTimeoutTime 0 -BFServer.NoInteractivityPreroundTimeoutTime 0"
+#define CLIENT_EXE L"F:\\Game root\\BF1BOT_Alpha_Client\\bf1_no_drm.exe"
+#define CLIENT_CMD L"\"" CLIENT_EXE L"\""
+#define JOIN L" -Client.ServerIp 127.0.0.1:25200"
+  assert(alpha_command(SOLO_EXE,SOLO_CMD LAN_ARGS EXTRA,L"1")==ALPHA_GAME);
+  assert(!alpha_command(CLIENT_EXE,CLIENT_CMD JOIN,L"1"));
+  alpha_client=true;
+  assert(alpha_command(CLIENT_EXE,CLIENT_CMD JOIN,L"1")==ALPHA_BOOT);
+  assert(alpha_command(CLIENT_EXE,CLIENT_CMD JOIN LAN_ARGS EXTRA,L"1")==ALPHA_GAME);
+  assert(alpha_command(CLIENT_EXE,CLIENT_CMD LAN_ARGS,L"1")==ALPHA_GAME);
+  assert(alpha_command(CLIENT_EXE,CLIENT_CMD L" -server" EXTRA LAN_ARGS,L"1")==ALPHA_SERVER);
+  assert(!alpha_command(CLIENT_EXE,CLIENT_CMD L" -server" JOIN,L"1"));
+  assert(!alpha_command(CLIENT_EXE,CLIENT_CMD JOIN JOIN,L"1"));
+  assert(!alpha_command(CLIENT_EXE,CLIENT_CMD LAN_ARGS L" -SyncedGame.AllowClientSideDamageArbitration true",L"1"));
+  assert(!alpha_command(SOLO_EXE,SOLO_CMD LAN_ARGS,L"1"));
+  alpha_client=false;
+#undef JOIN
+#undef CLIENT_CMD
+#undef CLIENT_EXE
+#undef EXTRA
+#undef SERVER_EXE
+#undef SERVER_CMD
 #undef JOBS
   assert(alpha_command(SOLO_EXE,SOLO_CMD L" -dataPath \"ModData/Local Mod\"" LAN_ARGS,L"1")==ALPHA_GAME);
-  assert(!alpha_command(SOLO_EXE,SOLO_CMD LAN_ARGS L" -Client.ServerIp 192.0.2.10:25200",L"1"));
+  assert(!alpha_command(SOLO_EXE,SOLO_CMD LAN_ARGS L" -Client.ServerIp 192.168.124.7:25200",L"1"));
   assert(!alpha_command(SOLO_EXE,SOLO_CMD LAN_ARGS,L""));
   assert(!alpha_command(SOLO_EXE,SOLO_CMD L" -Server.OutgoingFrequency 60 -Online.Backend Other",L"1"));
 #undef LAN_ARGS
@@ -208,9 +245,10 @@ static void alpha_launch_policy(void) {
 
 int main(int argc, char **argv) {
   alpha_launch_policy();
-  if (argc==4 && !strcmp(argv[3],"--alpha")) {
-    alpha_solo=true;
-    SAMPLE_SIZE=0x340160;
+  if (argc==4 && (!strcmp(argv[3],"--alpha") || !strcmp(argv[3],"--alpha5"))) {
+    alpha_ai=true;
+    alpha5=!strcmp(argv[3],"--alpha5");
+    SAMPLE_SIZE=alpha5 ? 0x3b7000 : 0x340160;
     --argc;
   }
   BYTE *image = VirtualAlloc(NULL, SAMPLE_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -219,7 +257,17 @@ int main(int argc, char **argv) {
   if (argc == 3) {
     read_image(argv[1], original);
     read_image(argv[2], expected);
-    if (alpha_solo) {
+    if (alpha5) {
+      const DWORD anchors[]={0x6ce3f,0x41780,0xe788e};
+      for (unsigned i=0;i<ARRAYSIZE(anchors);i++) {
+        original[anchors[i]]^=1;
+        assert(!alpha5_layout((Addr)original));
+        original[anchors[i]]^=1;
+      }
+      assert(!alpha_layout((Addr)original));
+      assert(alpha5_layout((Addr)original));
+      puts("Alpha v0.5 solo: launch policy, aim scalar, 33 hooks and mismatch rejection passed");
+    } else if (alpha_ai) {
       original[0x5045f]^=1;
       assert(!alpha_layout((Addr)original));
       original[0x5045f]^=1;
@@ -235,7 +283,7 @@ int main(int argc, char **argv) {
   } else {
     assert(argc == 1);
     for (int i=0; i<4; ++i) {
-      const DWORD slots[] = {MSK_SITE(0xf6704,0xf6be4),MSK_SITE(0xf7288,0xf7768),MSK_SITE(0xf7f98,0xf8478),MSK_SITE(0xf8078,0xf8558)};
+      const DWORD slots[] = {MSK_SITE(0xf6704,0xf6be4,0x131e34),MSK_SITE(0xf7288,0xf7768,0x1329b8),MSK_SITE(0xf7f98,0xf8478,0x1337a8),MSK_SITE(0xf8078,0xf8558,0x133a74)};
       memset(original+slots[i],0xcc,8);
       memset(expected+slots[i],0xcc,8);
     }
@@ -251,7 +299,7 @@ int main(int argc, char **argv) {
   assert(GetTempPathW(MAX_PATH, temp) && GetTempFileNameW(temp, L"ai5", 0, config));
   memcpy(image, original, SAMPLE_SIZE);
   for (int i=0; i<2; ++i) {
-    DWORD target = i ? MSK_SITE(0x2b761c,0x2b899c) : MSK_SITE(0xf84bb,0xf899b);
+    DWORD target = i ? MSK_SITE(0x2b761c,0x2b899c,0x32316c) : MSK_SITE(0xf84bb,0xf899b,0x133beb);
     image[target] ^= 1;
     assert(!apply_test5((HMODULE)image, SAMPLE_SIZE, config));
     image[target] ^= 1;
@@ -262,7 +310,7 @@ int main(int argc, char **argv) {
   memcpy(image, original, SAMPLE_SIZE);
   assert(WritePrivateProfileStringW(L"OfflineAI", L"VaultTiming", L"0", config));
   assert(apply_test5((HMODULE)image, SAMPLE_SIZE, config));
-  assert(image[MSK_SITE(0xf8598,0xf8a78)] == 0xcc && image[MSK_SITE(0xe4085,0xe4565)] == 30 && image[MSK_SITE(0xf6b39,0xf7019)] == 15);
+  assert(image[MSK_SITE(0xf8598,0xf8a78,0x133cc8)] == 0xcc && image[MSK_SITE(0xe4085,0xe4565,0x11e965)] == 30 && image[MSK_SITE(0xf6b39,0xf7019,0x132269)] == 15);
   custom(image, original, config);
   loadout(image, original, config, argc==3);
   rules(image,original,config,argc==3);

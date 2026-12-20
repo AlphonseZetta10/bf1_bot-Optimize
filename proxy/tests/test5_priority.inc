@@ -14,7 +14,7 @@ static float fixture_float(const BYTE *data,unsigned offset) {
 }
 static void transfer(Addr p,unsigned team) { if (!deny_local || p!=slots[0]) *(unsigned *)(p+0x1c34)=team; }
 static BYTE change(Addr service,Addr p,unsigned team,BYTE flag,BYTE notify) {
-  assert(service==t5_host+0x3a06cf0 && flag==1 && notify==1);
+  assert(service==t5_host+0x3a06cf0 && flag==1 && notify==!alpha5);
   if (refused) return 0;
   transfer(p,team);
   return 1;
@@ -53,7 +53,7 @@ static void restore_role(Addr player,Addr role) {
 static BYTE build_fixture(Addr player,unsigned bot,Addr context) {
   KitFixture *f=(KitFixture *)context;
   unsigned chosen=t5_choose(player,bot,f->rows,f->ordinary);
-  *(unsigned *)(repair_mod+MSK_SITE(0x78db5a0,0x78f0db0)+4*bot)=chosen&255;
+  *(unsigned *)(repair_mod+MSK_SITE(0x78db5a0,0x78f0db0,0x78d29e0)+4*bot)=chosen&255;
   if (chosen<4) return 1;
   ++f->selected;
   Addr kit=spot_ptr(f->rows+8*(chosen&255));
@@ -70,8 +70,8 @@ static void deploy_elite(Addr player,WCHAR *config) {
   t5_modified.dwLowDateTime^=1;
   t5_next_read=0;
   ULONGLONG now=GetTickCount64();
-  BYTE *built=(BYTE *)(repair_mod+MSK_SITE(0x7b291a0,0x7b7c7f0));
-  unsigned *cls=(unsigned *)(repair_mod+MSK_SITE(0x78db5a0,0x78f0db0));
+  BYTE *built=(BYTE *)(repair_mod+MSK_SITE(0x7b291a0,0x7b7c7f0,0x7d021e0));
+  unsigned *cls=(unsigned *)(repair_mod+MSK_SITE(0x78db5a0,0x78f0db0,0x78d29e0));
   Addr visual=42, items[]={UINT64_C(1)<<32,visual},slot[5]={[4]=(Addr)(items+1)};
   Addr list[]={UINT64_C(1)<<32,(Addr)slot},group[3]={[2]=(Addr)(list+1)};
   Addr kit[12]={[2]=(Addr)"Gameplay/Kits/UKSentry_Operation2_Kaiserschlacht",[6]=(Addr)group},role[12]={0};
@@ -122,7 +122,7 @@ static void deploy_elite(Addr player,WCHAR *config) {
   elite_mask=1;
   assert(spot_ptr(player+0x11a8)==(Addr)role && f.selected==2);
   assert(!log_batch);
-  if (alpha_solo) {
+  if (alpha_ai) {
     assert(t5_build_log.used && strstr(t5_build_log.text,"stage=selected") &&
            strstr(t5_build_log.text,"stage=primary_verified") && strstr(t5_build_log.text,"stage=role_restored"));
   }
@@ -198,7 +198,7 @@ static void deploy_elite(Addr player,WCHAR *config) {
   assert(t5_infantry(0,player,0,submit_point)==0 && submissions==4 && !seat->player);
   /* Reproduce the pre-confirmation failure seen in V0.7.7. A retry builds
      ordinary infantry immediately, even when the same bot keeps trying. */
-  strcpy((char *)(repair_mod+MSK_SITE(0x74c9c00,0x75ebc08)),"Conquest0");
+  strcpy((char *)(repair_mod+MSK_SITE(0x74c9c00,0x75ebc08,0x75c13c0)),"Conquest0");
   assert(!t5_live_operations());
   *(Addr *)(player+0x1d18)=(Addr)body;
   t5_observe_elites(now+363000,&view);
@@ -236,8 +236,8 @@ static void cavalry_fixture(Addr player,Addr first,WCHAR *config) {
   tankdata[0x1d8/8]=(Addr)"Gameplay/Vehicles/GER_A7V/GER_A7V";
   *(Addr *)(player+0x1d38)=(Addr)horse;
   Addr body=spot_ptr(player+0x1d18);
-  Addr *owners=(Addr *)(repair_mod+0x75e3df0);
-  *(unsigned *)(repair_mod+0x74af338)=63;
+  Addr *owners=(Addr *)(repair_mod+(alpha5 ? 0x75bfb00 : 0x75e3df0));
+  *(unsigned *)(repair_mod+(alpha5 ? 0x75b66dc : 0x74af338))=63;
   for (unsigned i=0;i<63;i++) {
     Addr p=owners[i]=(Addr)soldiers[i];
     *(Addr *)(p+0x38)=T5_BOT_BASE+1+i;
@@ -294,20 +294,20 @@ static void cavalry_fixture(Addr player,Addr first,WCHAR *config) {
   t5_reset_cavalry();
   *(Addr *)(player+0x1d38)=0;
   owners[0]=first;
-  *(unsigned *)(repair_mod+0x74af338)=1;
+  *(unsigned *)(repair_mod+(alpha5 ? 0x75b66dc : 0x74af338))=1;
   puts("Alpha solo: 63 candidates -> 3 pursuers, rider lag, horse aim, stale fire, remount, tank and all-off passed");
 }
 
 static void full_match(Addr manager,Addr p,Addr q) {
   static Addr rest[62][1024];
   Addr roster[64]={p,q};
-  unsigned *mirror=(unsigned *)(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0));
-  *(unsigned *)(repair_mod+MSK_SITE(0x749b910,0x74af338))=63;
+  unsigned *mirror=(unsigned *)(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0,0x75bd2d0));
+  *(unsigned *)(repair_mod+MSK_SITE(0x749b910,0x74af338,0x75b66dc))=63;
   *(Addr *)(manager+0x2c0)=(Addr)roster;
   *(unsigned *)(manager+0x10)=64;
   for (unsigned i=2;i<64;i++) {
     Addr other=roster[i]=(Addr)rest[i-2];
-    *(Addr *)(repair_mod+MSK_SITE(0x74c0840,0x75e3df0)+8*(i-1))=other;
+    *(Addr *)(repair_mod+MSK_SITE(0x74c0840,0x75e3df0,0x75bfb00)+8*(i-1))=other;
     *(unsigned *)(other+0x1d08)=i;
     *(Addr *)(other+0x38)=T5_BOT_BASE+i;
     mirror[i-1]=1+(i&1);
@@ -323,7 +323,7 @@ static void full_match(Addr manager,Addr p,Addr q) {
     for (unsigned j=1;j<64;j++) assert(spot_int(roster[j]+0x1c34)==mirror[j-1]);
     t5_check_team((Addr)roster,64,t5_pending_team.due);
   }
-  *(unsigned *)(repair_mod+MSK_SITE(0x749b910,0x74af338))=1;
+  *(unsigned *)(repair_mod+MSK_SITE(0x749b910,0x74af338,0x75b66dc))=1;
   *(Addr *)(manager+0x2c0)=(Addr)slots;
   *(unsigned *)(manager+0x10)=3;
   puts("test5: 32 vs 32, 63 bots, rejected native requests, both directions and roster mirrors passed");
@@ -335,17 +335,17 @@ static void priority(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
     GameplayHook *h=t5_play_hooks+i;
     memcpy(image+h->rva,h->expect,h->len);
   }
-  image[MSK_SITE(0x9de2c,0x9de9c)]^=1;
+  image[MSK_SITE(0x9de2c,0x9de9c,0xd72dc)]^=1;
   assert(!test5_priority_start((Addr)image,config));
-  assert(image[MSK_SITE(0xaeb58,0xaf038)]==0xe8 && image[MSK_SITE(0xaf696,0xafb76)]==0xe8);
-  image[MSK_SITE(0x9de2c,0x9de9c)]^=1;
+  assert(image[MSK_SITE(0xaeb58,0xaf038,0xe9485)]==0xe8 && image[MSK_SITE(0xaf696,0xafb76,0xe9e63)]==0xe8);
+  image[MSK_SITE(0x9de2c,0x9de9c,0xd72dc)]^=1;
   assert(test5_priority_start((Addr)image,config));
-  assert(image[MSK_SITE(0xaeb58,0xaf038)]==0xe9 && image[MSK_SITE(0x9de2c,0x9de9c)]==0xe9 && image[MSK_SITE(0xaf696,0xafb76)]==0xe9);
+  assert(image[MSK_SITE(0xaeb58,0xaf038,0xe9485)]==0xe9 && image[MSK_SITE(0x9de2c,0x9de9c,0xd72dc)]==0xe9 && image[MSK_SITE(0xaf696,0xafb76,0xe9e63)]==0xe9);
   char a[24],b[24];
   t5_name(a,sizeof a,"BF1Bot_%02u",1);
   t5_name(b,sizeof b,"BF1Bot_%02u",2);
   assert(*a && *b && strcmp(a,b));
-  repair_mod=(Addr)VirtualAlloc(NULL,0x7b90000,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+  repair_mod=(Addr)VirtualAlloc(NULL,0x7d20000,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
   assert(repair_mod);
   t5_host=repair_mod;
   t5_enter=enter;
@@ -359,10 +359,10 @@ static void priority(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
   *(Addr *)(repair_mod+0x68)=manager;
   *(Addr *)(manager+0x2c0)=(Addr)slots;
   *(unsigned *)(manager+0x10)=3;
-  *(Addr *)(repair_mod+MSK_SITE(0x74c1038,0x7a52d98))=77;
-  *(unsigned *)(repair_mod+MSK_SITE(0x749b910,0x74af338))=1;
-  *(Addr *)(repair_mod+MSK_SITE(0x74c0840,0x75e3df0))=q;
-  unsigned *mirror=(unsigned *)(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0));
+  *(Addr *)(repair_mod+MSK_SITE(0x74c1038,0x7a52d98,0x7c196d8))=77;
+  *(unsigned *)(repair_mod+MSK_SITE(0x749b910,0x74af338,0x75b66dc))=1;
+  *(Addr *)(repair_mod+MSK_SITE(0x74c0840,0x75e3df0,0x75bfb00))=q;
+  unsigned *mirror=(unsigned *)(repair_mod+MSK_SITE(0x74bfc20,0x75d3bc0,0x75bd2d0));
   *mirror=2;
   for (unsigned i=0;i<3;i++) {
     seats[i]=(Addr)chairs[i];
@@ -380,11 +380,11 @@ static void priority(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
   SpotVec axis={.z=1};
   t5_bl9(&verdun,1,&axis,0.88f);
   t5_bl9(&verdun,0,&axis,0.88f);
-  assert(spot_int(repair_mod+MSK_SITE(0x74f5c10,0x764c520)+0x4d0)==1 && spot_int(repair_mod+MSK_SITE(0x74f5c10,0x764c520)+0x14d0)==0);
-  assert(fixture_float((BYTE *)repair_mod,MSK_SITE(0x74f5c10,0x764c520)+0x4f4)==0.88f);
-  strcpy((char *)(repair_mod+MSK_SITE(0x74c9c00,0x75ebc08)),"Conquest0");
+  assert(spot_int(repair_mod+MSK_SITE(0x74f5c10,0x764c520,0x776f360)+0x4d0)==1 && spot_int(repair_mod+MSK_SITE(0x74f5c10,0x764c520,0x776f360)+0x14d0)==0);
+  assert(fixture_float((BYTE *)repair_mod,MSK_SITE(0x74f5c10,0x764c520,0x776f360)+0x4f4)==0.88f);
+  strcpy((char *)(repair_mod+MSK_SITE(0x74c9c00,0x75ebc08,0x75c13c0)),"Conquest0");
   assert(!t5_live_operations());
-  strcpy((char *)(repair_mod+MSK_SITE(0x74c9c00,0x75ebc08)),"Breakthrough0");
+  strcpy((char *)(repair_mod+MSK_SITE(0x74c9c00,0x75ebc08,0x75c13c0)),"Breakthrough0");
   assert(t5_live_operations());
   t5_human=p;
   assert(t5_reaction(p,8,0.19f) && !t5_reaction(q,6,0.19f) && !t5_reaction(p,9,0.1f) && !t5_reaction(p,5,0.21f));
@@ -409,7 +409,62 @@ static void priority(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
   assert(t5_damage(hit,temp,p,201)==temp && fixture_float(temp,0x88)==20);
   assert(t5_damage(hit,temp,q,200)==temp && fixture_float(temp,0x88)==30);
   assert(t5_damage(hit,temp,q,202)==hit && t5_counts[0]==1 && t5_counts[1]==2 && t5_counts[2]==1);
-  if (alpha_solo) {
+  if (alpha5) {
+    alpha_server=true;
+    t5_human=0;
+    Addr *identity=(Addr *)(repair_mod+0x7c196d8),other=(Addr)people[2];
+    *identity=0;
+    T5Panel panel={0};
+    t5_panel=&panel;
+    slots[0]=0;
+    T5Roster view={0};
+    m=(T5Match){0};
+    assert(t5_scan((Addr)slots,3,0,&m,&view) && !view.guests.count && view.bots[0].player==q);
+    t5_server_roster(&view.guests,500);
+    assert(t5_active() && !t5_human && !t5_human_team(1));
+    assert(t5_damage(hit,temp,q,200)==temp && fixture_float(temp,0x88)==30);
+    slots[0]=p; slots[2]=other;
+    *(Addr *)(other+0x1d18)=202;
+    view=(T5Roster){0};
+    m=(T5Match){0};
+    assert(t5_scan((Addr)slots,3,0,&m,&view) && view.guests.count==2 && !m.local);
+    t5_server_roster(&view.guests,1000);
+    assert(t5_human_team(1) && t5_human_team(2) && !t5_is_human(q,0));
+    assert(t5_reaction(other,6,0.1f) && t5_grace_active(2,100,101));
+    assert(t5_damage(hit,temp,p,200)==temp && fixture_float(temp,0x88)==60);
+    assert(t5_damage(hit,temp,other,200)==temp && fixture_float(temp,0x88)==60);
+    assert(t5_damage(hit,temp,q,202)==temp && fixture_float(temp,0x88)==20);
+    assert(t5_damage(hit,temp,p,202)==hit && t5_damage(hit,temp,other,201)==hit);
+    assert(t5_damage(hit,temp,0,202)==hit);
+    *(Addr *)(other+0x1d18)=0;
+    view=(T5Roster){0}; m=(T5Match){0};
+    assert(t5_scan((Addr)slots,3,0,&m,&view));
+    t5_server_roster(&view.guests,1500);
+    LONG64 request=((LONG64)1500<<32)|((LONG64)panel.slots[2].ticket<<12)|0x21;
+    panel.request=request;
+    t5_server_input((Addr)slots,3,4500);
+    assert(!panel.request && spot_int(other+0x1c34)==2);
+    panel.request=request;
+    t5_server_input((Addr)slots,3,1600);
+    assert(!panel.request && spot_int(other+0x1c34)==1 && spot_int(p+0x1c34)==1);
+    transfer(other,2);
+    slots[2]=0;
+    assert(!t5_is_human(other,0) && t5_damage(hit,temp,other,200)==hit);
+    slots[2]=other;
+    *(Addr *)(other+0x38)=T5_BOT_BASE+2;
+    view=(T5Roster){0}; m=(T5Match){0};
+    assert(!t5_scan((Addr)slots,3,0,&m,&view));
+    *(Addr *)(other+0x38)=79;
+    slots[2]=0;
+    t5_server_reset();
+    assert(!t5_active() && !panel.tick && !panel.slots[0].ticket);
+    t5_panel=NULL;
+    *identity=77;
+    alpha_server=false;
+    t5_human=p;
+    puts("v0.5 dedicated: bots only, two humans, PvP isolation, team request, expiry, disconnect and reset passed");
+  }
+  if (alpha_ai) {
     t5_events=false; /* Same fast path as a normal solo run. */
     assert(WritePrivateProfileStringW(L"Bots",L"AimErrorPercent",L"180",config));
     assert(WritePrivateProfileSectionW(L"OfflineAI",L"player_damage_dealt_percent=200\0AimErrorBoost=1\0",config));
@@ -452,7 +507,7 @@ static void priority(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
     assert(t5_damage(hit,temp,p,203)==hit && t5_no_amount==1);
     memcpy(hit+0x88,&amount,4);
     SightAim aim={0.0018f,-0.0009f,0};
-    *(float *)(repair_mod+0x346558)=1.8f;
+    *(float *)(repair_mod+(alpha5 ? 0x3cec54 : 0x346558))=1.8f;
     t5_aim(&aim,NULL,0,NULL);
     assert(aim.yaw==0.0018f && aim.pitch==-0.0009f && !aim.ready && !t5_aim_ready);
     aim.ready=1;
@@ -553,6 +608,37 @@ static void priority(BYTE *image,BYTE *original,WCHAR *config,bool sample) {
   assert(chairs[0][0xa8/8]==q && chairs[2][0xa8/8]==p);
   t5_vacancy(p,0,2200);
   assert(!t5_driver.due);
+  if (alpha5) {
+    alpha_server=true;
+    t5_human=0;
+    T5Panel panel={0};
+    t5_panel=&panel;
+    T5Roster view={0};
+    m=(T5Match){0};
+    assert(t5_scan((Addr)slots,3,0,&m,&view) && view.guests.count==1);
+    t5_server_roster(&view.guests,3000);
+    LONG64 msg=((LONG64)3000<<32)|((LONG64)panel.slots[0].ticket<<12)|3;
+    panel.request=msg;
+    t5_server_input((Addr)slots,3,3001);
+    assert(chairs[0][0xa8/8]==p && chairs[2][0xa8/8]==q);
+    t5_server_roster(&view.guests,3400);
+    panel.request=msg+2;
+    t5_server_input((Addr)slots,3,3401);
+    assert(chairs[0][0xa8/8]==p && chairs[2][0xa8/8]==q);
+    t5_server_reset();
+    t5_panel=NULL;
+    alpha_server=false;
+    t5_open_panel();
+    assert(t5_panel && t5_panel->signature==0x354b534d);
+    WCHAR name[96];
+    swprintf(name,ARRAYSIZE(name),L"Local\\BF1BOT-v05-server-%lu",GetCurrentProcessId());
+    HANDLE late=OpenFileMappingW(FILE_MAP_READ,FALSE,name);
+    assert(late && CloseHandle(late));
+    assert(UnmapViewOfFile(t5_panel) && CloseHandle(t5_panel_file));
+    t5_panel=NULL;
+    t5_panel_file=NULL;
+    puts("v0.5 dedicated: mounted swap, stale seat rejection and late controller connection passed");
+  }
   assert(VirtualFree((void *)repair_mod,0,MEM_RELEASE));
   puts("test5: roster isolation, transfer/rollback, stable names, spare and full vehicle swaps passed");
 }

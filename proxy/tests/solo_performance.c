@@ -43,7 +43,7 @@ static void roster_fixture(unsigned n) {
   QueryPerformanceCounter(&start);
   for (unsigned k=0;k<100;k++) t5_update_world(manager,(Addr)slots,n+1,now+=400);
   QueryPerformanceCounter(&end);
-  printf("%s n=%u reads=%.1f us=%.2f\n",alpha_solo ? "alpha" : "test5",n,
+  printf("%s n=%u reads=%.1f us=%.2f\n",alpha_ai ? "alpha" : "test5",n,
          reads/100.,(end.QuadPart-start.QuadPart)*1e4/hz.QuadPart);
   assert(reads<=100*(2*n+10));
   assert(t5_human==slots[0]);
@@ -206,7 +206,7 @@ int main(void) {
   t5_host=repair_mod;
   const unsigned sizes[]={63,100,128,180,254};
   for (int layout=0;layout<2;layout++) {
-    alpha_solo=layout!=0;
+    alpha_ai=layout!=0;
     for (unsigned i=0;i<ARRAYSIZE(sizes);i++) roster_fixture(sizes[i]);
   }
   assert(VirtualFree((void *)repair_mod,0,MEM_RELEASE));

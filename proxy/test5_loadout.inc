@@ -35,7 +35,7 @@ static void t5_release(T5Elite *seat,ULONGLONG now,const char *reason) {
   *seat=(T5Elite){.deadline=seat->spawned ? now+elite_cooldown : 0};
 }
 static unsigned t5_logged;
-static volatile LONG t5_filtered;
+static volatile LONG t5_filtered,t5_tripwire;
 static struct {
   Addr player;
   unsigned failed, cls, side;
@@ -58,6 +58,7 @@ static _Thread_local T5ListResult t5_lists[4][5];
 static unsigned t5_list_epoch;
 
 static bool t5_read_combat(const WCHAR *file);
+static void a5_read_rules(const WCHAR *file);
 static void t5_refresh(ULONGLONG now) {
   if (now < t5_next_read) return;
   t5_next_read = now + 1000;
@@ -68,7 +69,8 @@ static void t5_refresh(ULONGLONG now) {
   }
   if (!CompareFileTime(&attr.ftLastWriteTime, &t5_modified)) return;
   t5_modified = attr.ftLastWriteTime;
-  if (alpha_solo && t5_loadout_ready) t5_read_combat(t5_file);
+  if (alpha5 || (alpha_ai && t5_loadout_ready)) t5_read_combat(t5_file);
+  if (alpha5) a5_read_rules(t5_file);
   __atomic_add_fetch(&t5_list_epoch,1,__ATOMIC_RELAXED);
   const WCHAR *section = L"OfflineAI";
   read_infantry_rules(t5_file,section,false);
@@ -83,22 +85,25 @@ static void t5_refresh(ULONGLONG now) {
   unsigned limit = GetPrivateProfileIntW(section,L"ElitePerTeam",1,t5_file);
   unsigned delay = GetPrivateProfileIntW(section,L"EliteCooldown",120,t5_file);
   unsigned mask = GetPrivateProfileIntW(section,L"EliteMask",63,t5_file);
-  if (GetPrivateProfileIntW(section,L"EliteBots",0,t5_file) != 1) mask = 0;
+  if (GetPrivateProfileIntW(section,L"EliteBots",alpha5,t5_file) != 1) mask = 0;
   elite_mask = limit && limit <= 8 && delay <= 900 && mask <= 63 ? mask : 0;
   elite_limit = elite_mask ? limit : 0;
   elite_cooldown = delay * 1000ULL;
   DWORD n = GetPrivateProfileStringW(section,L"banned_weapons",L"",banned_text,ARRAYSIZE(banned_text),t5_file);
   DWORD m = GetPrivateProfileStringW(section,L"banned_gadgets",L"",gadget_text,ARRAYSIZE(gadget_text),t5_file);
-  if (n >= ARRAYSIZE(banned_text)-1 || m >= ARRAYSIZE(gadget_text)-1 ||
-      !parse_id_list(banned_text,banned_weapons,LOADOUT_MAX_WEAPONS,&weapon_count) ||
-      !parse_id_list(gadget_text,banned_gadgets,64,&gadget_count)) {
-    weapon_count = gadget_count = 0;
-    plog("test5 loadout: invalid ban list");
+  banned_text[wcscspn(banned_text,L";#")]=gadget_text[wcscspn(gadget_text,L";#")]=0;
+  if (n >= ARRAYSIZE(banned_text)-1 || !parse_id_list(banned_text,banned_weapons,LOADOUT_MAX_WEAPONS,&weapon_count)) {
+    weapon_count=0;
+    plog("test5 loadout: invalid banned_weapons");
+  }
+  if (m >= ARRAYSIZE(gadget_text)-1 || !parse_id_list(gadget_text,banned_gadgets,64,&gadget_count)) {
+    gadget_count=0;
+    plog("test5 loadout: invalid banned_gadgets");
   }
   t5_logged = 0;
   memset(t5_kit_retry,0,sizeof t5_kit_retry);
   t5_last_count=UINT32_MAX;
-  t5_filtered = 0;
+  t5_filtered = t5_tripwire = 0;
   /* Keep live allocations when unrelated controls are edited. */
   plog("test5 loadout v3: elite=%u limit=%u cooldown=%u weapons=%u gadgets=%u",
        elite_mask,elite_limit,delay,weapon_count,gadget_count);
@@ -147,7 +152,9 @@ static bool t5_stage_kit(Addr player,unsigned bot,unsigned side,Addr rows,Addr k
   if (!build || build->player!=player || build->bot!=bot) return false;
   unsigned type=spot_int(kit+0x58);
   if (type==UINT32_MAX) return false;
-  if (type) {
+  /* A selectable elite has Category=Default but the bot still needs to
+     restore its ordinary role after the wave check. */
+  if (type || (a5_player_enabled && spot_ptr(kit)==a5_player_vtable)) {
     Addr role=spot_ptr(player+0x11a8);
     if (!t5_set_role || !role || spot_int(role+0x58)!=0) return false;
     unsigned i=0;
@@ -169,7 +176,7 @@ static unsigned t5_choose(Addr player, unsigned bot, Addr rows, unsigned ordinar
   ULONGLONG now = GetTickCount64();
   AcquireSRWLockExclusive(&elite_lock);
   t5_refresh(now);
-  if (alpha_solo) log_batch=&t5_build_log;
+  if (alpha_ai) log_batch=&t5_build_log;
   unsigned failed = t5_plan[bot].player == player ? t5_plan[bot].failed : 0;
   t5_plan[bot].player = player;
   unsigned roll=loadout_roll((unsigned)now+bot*257u);
@@ -208,14 +215,18 @@ static unsigned t5_choose(Addr player, unsigned bot, Addr rows, unsigned ordinar
   }
   t5_plan[bot].cls = ordinary & 255;
   t5_plan[bot].assigned_elite=(ordinary & 0x100)!=0;
-  if (alpha_solo) log_batch=NULL;
+  if (alpha_ai) log_batch=NULL;
   ReleaseSRWLockExclusive(&elite_lock);
   return ordinary;
 }
 
 static bool t5_denied(const char *path, unsigned slot) {
   if (!path) return slot<2 && faction_mode==2;
-  return slot < 2 ? weapon_is_banned(path) || faction_denied(path) : gadget_is_banned(path);
+  if (slot<2) return weapon_is_banned(path) || faction_denied(path);
+  if (!gadget_is_banned(path)) return false;
+  if (is_tripwire(path) && !InterlockedExchange(&t5_tripwire,1))
+    plog("test5 loadout stage=tripwire_blocked slot=%u",slot);
+  return true;
 }
 
 /* Only narrow the current bot's local candidate list, never the shared kit. */
@@ -238,7 +249,7 @@ static void t5_filter(Addr player, unsigned cls, unsigned slot, T5Pool *pool) {
   if (plan_is_bot && (prefer || (slot<2 ? weapon_count || faction_mode==2 : gadget_count)) &&
       spot_read(pool->entries,t5_candidates,8*pool->count)) {
     unsigned column=slot<=2 ? slot : slot==5 ? 3 : slot==6 ? 4 : UINT32_MAX;
-    T5ListResult *cache=alpha_solo && !plan_mechanic && column<ARRAYSIZE(t5_lists[0]) &&
+    T5ListResult *cache=alpha_ai && !plan_mechanic && column<ARRAYSIZE(t5_lists[0]) &&
                         pool->count<=ARRAYSIZE(t5_lists[0][0].input) ? &t5_lists[cls][column] : NULL;
     unsigned epoch=__atomic_load_n(&t5_list_epoch,__ATOMIC_RELAXED);
     ULONGLONG now=cache ? GetTickCount64() : 0;
@@ -266,6 +277,8 @@ static void t5_filter(Addr player, unsigned cls, unsigned slot, T5Pool *pool) {
         if (prefer && named && preferred_asset(path,slot,cls))
           t5_candidates[selected++]=asset;
       }
+      if (used!=pool->count && !InterlockedExchange(&t5_filtered,1))
+        plog("test5 loadout stage=filtered slot=%u before=%u after=%u",slot,pool->count,used);
       if (selected) used=selected;
       if (cache) {
         cache->epoch=epoch;
@@ -278,8 +291,6 @@ static void t5_filter(Addr player, unsigned cls, unsigned slot, T5Pool *pool) {
       }
     }
     if (used!=pool->count) {
-      if (!InterlockedExchange(&t5_filtered,1))
-        plog("test5 loadout stage=filtered slot=%u before=%u after=%u",slot,pool->count,used);
       pool->entries=(Addr)t5_candidates;
       pool->count=used;
     }
@@ -291,7 +302,7 @@ static BYTE t5_confirm(Addr player, unsigned bot, Addr rows, Addr end) {
   if (bot>=255 || !rows || end<=rows || end-rows>32*0x60 || (end-rows)%0x60) return 1;
   BYTE ok=1;
   AcquireSRWLockExclusive(&elite_lock);
-  if (alpha_solo) log_batch=&t5_build_log;
+  if (alpha_ai) log_batch=&t5_build_log;
   if (t5_plan[bot].player==player) {
     unsigned side=spot_int(player+0x1c34)-1;
     T5Elite *seat=side<2 ? t5_for_bot(player,bot,side) : NULL;
@@ -334,7 +345,7 @@ static BYTE t5_confirm(Addr player, unsigned bot, Addr rows, Addr end) {
     }
     else if (t5_plan[bot].cls<4) t5_plan[bot].failed |= 1u<<t5_plan[bot].cls;
   }
-  if (alpha_solo) log_batch=NULL;
+  if (alpha_ai) log_batch=NULL;
   ReleaseSRWLockExclusive(&elite_lock);
   return ok;
 }

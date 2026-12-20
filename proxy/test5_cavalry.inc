@@ -1,4 +1,4 @@
-/* Alpha solo infantry only. Each rider has a separate short list of bots
+/* Alpha infantry only. Each rider has a separate short list of bots
    currently following them. Never change the shared roster or a hit. */
 typedef struct { Addr player,body; SpotVec pos; } T5Candidate;
 typedef struct { Addr shooter; ULONGLONG until; } T5Pursuit;
@@ -77,14 +77,14 @@ static bool t5_focus(T5Rider *r,Addr shooter,ULONGLONG now) {
   }
   if (!open) return false;
   *open=(T5Pursuit){shooter,now+800};
-  if (r->player==t5_human && t5_cav.peak<used+1) t5_cav.peak=used+1;
+  if (t5_is_human(r->player,0) && t5_cav.peak<used+1) t5_cav.peak=used+1;
   return true;
 }
 
 /* Keep the choice for a burst. Pitch is positive up. Yaw is -atan2(x,z),
    so a target moving right needs a positive correction to trail it. */
 static void t5_rider_aim(T5Command *cmd,unsigned bot,const T5Rider *r,float distance,ULONGLONG now) {
-  bool local=r->player==t5_human;
+  bool local=t5_is_human(r->player,0);
   if (local) ++t5_cav.fire;
   if (!(distance>0 && distance<1000) || !isfinite(cmd->yaw) || !isfinite(cmd->pitch)) return;
   T5Burst *b=t5_cav.bursts+bot;
@@ -118,12 +118,12 @@ static void t5_rider_aim(T5Command *cmd,unsigned bot,const T5Rider *r,float dist
 static bool t5_cavalry(Addr target,Addr body,unsigned bot,const SpotVec *pos,
                        T5Command *cmd,float distance,ULONGLONG now) {
   T5BotView rider,infantry;
-  if (!alpha_solo || !t5_human || !target || !body || bot>=254 ||
+  if (!alpha_ai || !t5_active() || !target || !body || bot>=254 ||
       !t5_player_view(target,&rider) || rider.body!=body || !rider.vehicle ||
       rider.vehicle==body || rider.slot>=255 || !playing_team(rider.team) ||
       (spot_ptr(spot_ptr(rider.vehicle+0x210))!=t5_host+0x2cd8758 && /* ServerHorseHealthComponent */
        t5_model(rider.vehicle)!=CLAIM_HORSE)) return true;
-  Addr shooter=spot_ptr(repair_mod+MSK_SITE(0x74c0840,0x75e3df0)+8*bot);
+  Addr shooter=spot_ptr(repair_mod+MSK_SITE(0x74c0840,0x75e3df0,0x75bfb00)+8*bot);
   if (t5_owned(shooter)!=(int)bot || !t5_player_view(shooter,&infantry) ||
       !infantry.body || (infantry.vehicle && infantry.vehicle!=infantry.body) ||
       infantry.team!=3-rider.team) return true;
@@ -133,7 +133,7 @@ static bool t5_cavalry(Addr target,Addr body,unsigned bot,const SpotVec *pos,
     *r=(T5Rider){.player=target,.body=body,.horse=rider.vehicle,.team=rider.team};
   if (pos) t5_track_rider(r,*pos,now);
   bool allowed=t5_focus(r,shooter,now);
-  if (!allowed && target==t5_human) {
+  if (!allowed && t5_is_human(target,0)) {
     if (cmd) ++t5_cav.blocked;
     else ++t5_cav.redirected;
   }

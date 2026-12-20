@@ -36,7 +36,9 @@ try {
     [IO.File]::WriteAllText($header, $defines, [Text.Encoding]::ASCII)
     & $windres -I $tempDir -i version.rc -O coff -o $resource
     if ($LASTEXITCODE -ne 0) { throw "windres exited with $LASTEXITCODE" }
-    & $Gcc -O2 -Wall -Wextra -Wno-cast-function-type -shared -static -static-libgcc '-mcrtdll=ucrtbase' -include $header -o $Out proxy.c repair.S dinput8.def $resource
+    # Omit the private COFF symbol table from the packaged DLL. Public
+    # exports remain defined by dinput8.def and are checked below.
+    & $Gcc -O2 -s -Wall -Wextra -Wno-cast-function-type -shared -static -static-libgcc '-mcrtdll=ucrtbase' -include $header -o $Out proxy.c repair.S dinput8.def $resource
     if ($LASTEXITCODE -ne 0) { throw "gcc exited with $LASTEXITCODE" }
 
     $pe = & $objdump -p $Out

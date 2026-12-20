@@ -67,6 +67,22 @@ r2_\name\()_slots:
 .endr
 r2_\name\()_end:
 .endm
+/* ClientHorseHealthComponent already displayed the hit. Keep its original
+   equal/unordered branch, then check the live SyncedGameSettings before
+   submitting a client prediction. RAX is dead on both continuations. */
+begin a5_horse_report
+    ucomiss xmm7,xmm6
+    je 1f
+    mov rax,[rip+r2_a5_horse_report_slots]
+    mov rax,[rax]
+    test rax,rax
+    jz 1f
+    cmp byte ptr [rax+0x57],0
+    je 1f
+    jmp [rip+r2_a5_horse_report_slots+8]
+1:  jmp [rip+r2_a5_horse_report_slots+16]
+slots a5_horse_report,3
+
 .macro save
     push rax
     push rcx
@@ -784,6 +800,190 @@ begin t5_interest
 1:  jmp [rip+r2_t5_interest_slots+16]
 slots t5_interest,3
 
+/* Alpha 5 host simulation. Preserve both arguments to the stock manager. */
+begin a5_host_tick
+    save
+    call [rip+r2_a5_host_tick_slots]
+    restore
+    movaps xmm6,xmm1
+    mov rdi,rcx
+    jmp [rip+r2_a5_host_tick_slots+8]
+slots a5_host_tick,2
+
+/* This copy belongs to a live soldier that passed the game damage filter.
+   R15 and R14 are the resolved source player and victim soldier. */
+begin a5_host_hit
+    mov r8,r15
+    mov r9,r14
+    call [rip+r2_a5_host_hit_slots]
+    jmp [rip+r2_a5_host_hit_slots+8]
+slots a5_host_hit,2
+
+begin a5_host_hp
+    save
+    mov rcx,rsi
+    call [rip+r2_a5_host_hp_slots]
+    restore
+    mov rax,rdi
+    lea r11,[rsp+0xc0]
+    jmp [rip+r2_a5_host_hp_slots+8]
+slots a5_host_hp,2
+
+/* ServerExplosionEntity has accepted its first activation. Keep both
+   outgoing arguments and replay the two displaced stores. */
+begin a5_host_smoke
+    save
+    mov rcx,rdi
+    mov rdx,rsi
+    call [rip+r2_a5_host_smoke_slots]
+    restore
+    mov [rsp+0x28],r8
+    mov [rsp+0x30],r9
+    jmp [rip+r2_a5_host_smoke_slots+8]
+slots a5_host_smoke,2
+
+/* Only the verified MSK caller has this loadout frame. Its stack starts
+   eight bytes above the return address. RDI, RBX and R12B are the kit,
+   appearance and special-class flag consumed by the next host event. */
+begin a5_host_kit
+    mov r8,rsi
+    mov r9,rsp
+    sub rsp,0x38
+    mov [rsp+0x20],rax
+    mov [rsp+0x28],rdx
+    mov [rsp+0x30],rcx
+    mov rcx,rax
+    call [rip+r2_a5_host_kit_slots]
+    test rax,rax
+    jz 1f
+    mov rdi,[rax]
+    mov rbx,[rax+8]
+    mov r12b,[rax+16]
+1:  mov rax,[rsp+0x20]
+    mov rdx,[rsp+0x28]
+    mov rcx,[rsp+0x30]
+    add rsp,0x38
+    cmp rdx,rcx
+    je 2f
+    mov [rax+0x1db0],rdx
+    jmp [rip+r2_a5_host_kit_slots+8]
+2:  jmp [rip+r2_a5_host_kit_slots+16]
+slots a5_host_kit,3
+
+/* The two entry sequences have saved, but not yet modified, their
+   nonvolatile registers. Restore the incoming stack for the C handler.
+   Recreate the native frame only when it calls the original function. */
+begin a5_host_permission
+    add rsp,0x28
+    mov r8,[rsp]
+    lea r9,[rip+1f]
+    jmp [rip+r2_a5_host_permission_slots]
+1:  mov [rsp+0x18],rbp
+    push rsi
+    sub rsp,0x20
+    cmp byte ptr [rcx+0xc0],0
+    mov rbp,rdx
+    mov rsi,rcx
+    jmp [rip+r2_a5_host_permission_slots+8]
+slots a5_host_permission,2
+
+begin a5_host_deploy
+    add rsp,0x38
+    mov r8,[rsp]
+    lea r9,[rip+1f]
+    jmp [rip+r2_a5_host_deploy_slots]
+1:  push rbp
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    push r15
+    lea rbp,[rsp-0x16b0]
+    jmp [rip+r2_a5_host_deploy_slots+8]
+slots a5_host_deploy,2
+
+/* Both native frames already reserve shadow space and save the argument
+   registers below. The original return address is at RSP + 0x78. */
+begin a5_host_name
+    mov rbp,r8
+    mov r14,rdx
+    mov r13,rcx
+    mov r9,[rsp+0x78]
+    call [rip+r2_a5_host_name_slots]
+    mov rcx,r13
+    mov rdx,r14
+    mov r8,rbp
+    lea rax,[rsp+0x78]
+    jmp [rip+r2_a5_host_name_slots+8]
+slots a5_host_name,2
+
+begin a5_host_driver
+    mov ebp,r8d
+    mov rsi,rdx
+    mov rbx,rcx
+    mov r9,[rsp+0x78]
+    call [rip+r2_a5_host_driver_slots]
+    test al,al
+    jz 1f
+    mov rcx,rbx
+    mov rdx,rsi
+    mov r8d,ebp
+    jmp [rip+r2_a5_host_driver_slots+8]
+1:  jmp [rip+r2_a5_host_driver_slots+16]
+slots a5_host_driver,3
+
+/* Three native game-mode handlers pass a manual switch flag in R8B.
+   Give a verified human request the same path as an explicit transfer.
+   Preserve the original flag for AI, initial assignments and other calls. */
+.macro manual_switch site
+    save
+    mov rcx,rdx
+    call [rip+r2_\site\()_slots]
+    test al,al
+    restore 1
+    jz 1f
+    mov r8b,1
+1:
+.endm
+begin a5_team_a
+    manual_switch a5_team_a
+    movzx r15d,r9b
+    movzx edi,r8b
+    jmp [rip+r2_a5_team_a_slots+8]
+slots a5_team_a,2
+
+begin a5_team_b
+    manual_switch a5_team_b
+    movzx edi,r9b
+    mov rcx,[rax+0x28]
+    movzx ebx,r8b
+    jmp [rip+r2_a5_team_b_slots+8]
+slots a5_team_b,2
+
+begin a5_team_c
+    manual_switch a5_team_c
+    movzx r12d,r9b
+    movzx r14d,r8b
+    jmp [rip+r2_a5_team_c_slots+8]
+slots a5_team_c,2
+
+/* Entry + 15. Only pushes and a local allocation precede this point.
+   AL=2 means continue normally, including the nested native transfer. */
+begin a5_team_request
+    save
+    mov r9,[rsp+0xc0+0x1a8]
+    call [rip+r2_a5_team_request_slots]
+    mov [rsp+0xb8],rax
+    restore
+    cmp al,2
+    je 1f
+    add rsp,0x1a8
+    ret
+1:  mov qword ptr [rsp+0x28],-2
+    jmp [rip+r2_a5_team_request_slots+8]
+slots a5_team_request,2
+
 /* MSK's soldier handler saves the resolved attacker and victim before
    reusing the registers. R13 may already point at its private hit copy. */
 begin t5_damage
@@ -1038,6 +1238,123 @@ begin test5_result
     restore
     jmp [rip+r2_test5_result_slots+8]
 slots test5_result,2
+
+/* Alpha v0.5 changed the builder frame, result registers, deployment
+   arguments, AA flags, crew snapshot and fixed-gun height comparison.
+   Keep the original forced-kit branch and restore every saved register. */
+begin a5_kit
+    save
+    mov rcx,r13
+    mov edx,[rsp+0xc0+0x50]
+    mov r8,r14
+    mov r9d,[rsp+0xc0+0x60]
+    call [rip+r2_a5_kit_slots]
+    mov ebx,eax
+    mov r12d,eax
+    and ebx,0xff
+    shr r12d,8
+    mov [rsp+0xc0+0x60],ebx
+    restore
+    jmp [rip+r2_a5_kit_slots+8]
+slots a5_kit,2
+
+begin a5_pool
+    save
+    mov rcx,r13
+    mov edx,[rsp+0xc0+0x60]
+    mov r8d,r15d
+    lea r9,[rsp+0xc0+0x50]
+    call [rip+r2_a5_pool_slots]
+    mov edi,[rsp+0xc0+0x5c]
+    mov rsi,[rsp+0xc0+0x80]
+    restore
+    test r15d,r15d
+    jnz 1f
+    jmp [rip+r2_a5_pool_slots+8]
+1:  jmp [rip+r2_a5_pool_slots+16]
+slots a5_pool,3
+
+begin a5_result
+    save
+    mov rcx,r13
+    mov edx,[rsp+0xc0+0x50]
+    /* RSI is the selected 0x60-byte row array. R12/R14 now delimit
+       a different array of pointers. MSK saved the row count at RBP-50. */
+    mov r8,rsi
+    imul r9,qword ptr [rbp-0x50],0x60
+    add r9,rsi
+    call [rip+r2_a5_result_slots]
+    mov r15b,al
+    restore
+    jmp [rip+r2_a5_result_slots+8]
+slots a5_result,2
+
+begin a5_infantry
+    mov r9,rax
+    mov r8d,[rsp+0x30]
+    mov rdx,r15
+    call [rip+r2_a5_infantry_slots]
+    bt rax,32
+    jc 1f
+    mov r14d,eax
+    jmp [rip+r2_a5_infantry_slots+8]
+1:  jmp [rip+r2_a5_infantry_slots+16]
+slots a5_infantry,3
+
+begin a5_aa
+    test bl,bl
+    jz 1f
+    cmp dword ptr [rbp-0x7c],1
+    jne 1f
+    cmp byte ptr [rbp-0x80],0
+    je 1f
+    push rcx
+    mov eax,[rbp-0x78]
+    imul eax,eax,7
+    mov rcx,[rip+r2_a5_aa_slots+8]
+    add eax,[rcx]
+    and eax,31
+    mov rcx,[rip+r2_a5_aa_slots]
+    cmp eax,[rcx]
+    pop rcx
+    jae 1f
+    xor bl,bl
+1:  mov rax,[rip+r2_a5_aa_slots+16]
+    mov rax,[rax]
+    jmp [rip+r2_a5_aa_slots+24]
+slots a5_aa,4
+
+begin a5_bl9
+    mov rcx,rsi
+    mov edx,[rbp-0x78]
+    lea r8,[rbp+0x48]
+    movss xmm3,[rbp-0x3c]
+    call [rip+r2_a5_bl9_slots]
+    mov byte ptr [rbp-0x6b],1
+    jmp [rip+r2_a5_bl9_slots+8]
+slots a5_bl9,2
+
+begin a5_interest
+    save
+    lea rcx,[rbp+0x10]
+    mov edx,eax
+    mov r8d,[rsp+0xc0+0x5c]
+    mov r9d,[rsp+0xc0+0x58]
+    call [rip+r2_a5_interest_slots]
+    test al,al
+    restore 1
+    jz 1f
+    jmp [rip+r2_a5_interest_slots+8]
+1:  jmp [rip+r2_a5_interest_slots+16]
+slots a5_interest,3
+
+begin a5_weight
+    push rax
+    mov rax,[rip+r2_a5_weight_slots]
+    movss xmm1,[rax]
+    pop rax
+    jmp [rip+r2_a5_weight_slots+8]
+slots a5_weight,2
 
 begin weapon_filter
     save

@@ -1,6 +1,7 @@
 """Compile, validate and deploy configurations for the BF1BOT patch baseline."""
 
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
@@ -23,7 +24,7 @@ import uuid
 import zipfile
 
 from gui import logging_sys as diagnostics
-from gui.compatibility import (ALPHA, ALPHA_SOLO_BACKUPS, PREVIOUS_PROXIES, HOSTS, LSX_FILE, NATIVE_VERSIONS, NAV_FILE, TEST4, TEST5, V03, V04,
+from gui.compatibility import (ALPHA, ALPHA5, ALPHAS, ALPHA_SOLO_BACKUPS, PREVIOUS_PROXIES, HOSTS, LSX_FILE, NATIVE_VERSIONS, NAV_FILE, TEST4, TEST5, V03, V04,
                                active_upstream, host_family, required_host, identify_host, identify_upstream,
                                navigation_error, resolve_compatibility as _resolve_pair)
 from gui.elite_resources import (LEGACY_AI_MINIMUM, LEGACY_PLAYER_MINIMUM, POSTSPAWN_FIRST_RELEASE,
@@ -238,7 +239,7 @@ TWEAK_OPERATIONS_PARAMETERS = {
     "defender_reinforcements": boolean(True, "行动模式：在保留驻守的前提下，增援受压的友方据点。"),
 }
 RESPAWN_PARAMETERS = {
-    "enabled": boolean(False, "部署配置后，从配置台或「启动离线游戏.bat」重新启动游戏。") | {"label": "自定义整局重生时间"},
+    "enabled": boolean(False, "部署配置后，从参数控制台重新启动游戏。") | {"label": "自定义整局重生时间"},
     "seconds": decimal(15, 0, 86400, "按 15 秒基础时间换算，可填小数。模式自身的基础时间会影响实际等待，选点和部署也需要时间。") | {"label": "重生等待（秒，按 15 秒基准）"},
     "apply_to_bots": boolean(True, "关闭后保留填写的秒数，玩家与人机均沿用模式原有的基础等待。人机额外等待可单独设置。") | {"label": "允许同时修改人机重生时间"},
     "bot_extra_seconds": integer(0, 0, 86400, "已阵亡的人机获准部署后，再等待这些秒数。0 表示立即交还原生部署流程。此项可单独启用。") | {"label": "仅人机额外等待（秒）"},
@@ -320,10 +321,11 @@ def _test5_tuning():
 
 TEST5_TUNING = _test5_tuning()
 TEST5_LOADOUT = {
+    "ElitePlayers": boolean(None, "在部署界面选择地图自带的精英职业，重启对局生效。") | dict(initial=True),
     "EliteBots": boolean(None, "只调整人机，使用当前地图内置的精英职业。") | dict(initial=False),
-    "ElitePerTeam": integer(None, 1, 8, "每队同时分配的精英兵名额。") | dict(initial=1, step=1),
+    "ElitePerTeam": integer(None, 1, 8, "每队同时分配给人机的精英兵名额。") | dict(initial=1, step=1),
     "EliteCooldown": integer(None, 0, 900, "已确认出场的精英兵离场后，名额再次可用前的等待时间。未出场不扣冷却。") | dict(initial=120, step=1),
-    "EliteMask": integer(None, 0, 63, "可选的精英职业。") | dict(initial=63),
+    "EliteMask": integer(None, 0, 63, "允许人机使用的精英职业。") | dict(initial=63),
     **{key: RULE_PARAMETERS[key] | dict(initial="") for key in ("banned_weapons", "banned_gadgets")},
 }
 CAVALRY_FIELDS = {
@@ -333,13 +335,13 @@ CAVALRY_FIELDS = {
 }
 TEST5_PRIORITY = {
     **CAVALRY_FIELDS,
-    "AimErrorBoost": boolean(None, "仅 Alpha 单人。误差高于 100% 时，在步兵开火指令上加入独立偏移。关闭后只用基础误差。") | dict(initial=False),
-    "SimulationCores": boolean(None, "仅 Alpha 单人。按实际负载让繁忙的模拟线程优先使用性能核或较大缓存的核心，其他线程沿用系统调度。") | dict(initial=False),
-    "EngineProcessors": integer(None, 0, 24, "仅 Alpha 单人。0 沿用引擎自动检测，4 至 24 按 4 递增。重启生效。") | dict(initial=0, step=4),
+    "AimErrorBoost": boolean(None, "误差高于 100% 时增加步兵瞄准偏移。v0.5 还会延迟跟枪、限制连续开火。关闭后只用基础误差。") | dict(initial=False),
+    "SimulationCores": boolean(None, "Alpha 单人或独立服。按实际负载让繁忙的模拟线程优先使用性能核或较大缓存的核心，其他线程沿用系统调度。") | dict(initial=False),
+    "EngineProcessors": integer(None, 0, 24, "Alpha 单人或独立服。0 沿用引擎自动检测，4 至 24 按 4 递增。重启生效。") | dict(initial=0, step=4),
     "PreferFastCores": boolean(None, "仅为游戏进程使用 Windows CPU Sets 软优选。") | dict(initial=False),
     "DriverDelay": integer(None, 0, 5000, "玩家换到空座后，同车乘客接替驾驶的等待毫秒数。") | dict(initial=1500),
-    "TeamPriority": boolean(None, "未部署时点「更换队伍」或按 F10。满员时与对面人机互换，必要时自动退出原小队。") | dict(initial=True),
-    "SeatPriority": boolean(None, "F1–F8 让同车人机换到你的原座位。") | dict(initial=True),
+    "TeamPriority": boolean(None, "v0.5 单人和本机独立服按 F10 换边，已部署时会重新部署。开服者也可从真人名单请求。旧版仅限未部署时换边。") | dict(initial=True),
+    "SeatPriority": boolean(None, "同队人机优先让座。单人和本机独立服用 F1–F8，开服者也可从名单请求。") | dict(initial=True),
     "RandomBotNames": boolean(None, "新建人机使用随机呼号，可读取 bf1bot_names.txt。") | dict(initial=True),
 }
 CLASS_WEIGHTS = tuple(key for key in RULE_PARAMETERS if key.startswith("class_weight_"))
@@ -354,7 +356,7 @@ TEST5_RULES = TEST5_INFANTRY | {
 } | {
     "shotgun_reaction_ms": RULE_PARAMETERS["shotgun_reaction_ms"] | dict(default=None, initial=0),
     "smoke_sight": RULE_PARAMETERS["smoke_sight"] | dict(default=None, initial=False,
-        description="按人机投掷记录和玩家投掷方向估算烟区。穿过烟区时，远处暂停开火，近处间歇盲射。"),
+        description="v0.5 按烟雾弹起爆位置判断，视线穿过烟区时步兵人机暂停跟枪和开火。旧版按投掷记录估算。"),
     "OpsCrowding": boolean(None, "仅在行动模式增加拥挤部署点的扣分，保留小队选择、扇区和任务分配。") | dict(initial=False),
     "aa_acquisition_m": integer(None, 0, 1500, "飞机机组优先考虑由敌方占用的防空炮。0 沿用 MSK，旧设置为 800 米。") | dict(initial=0),
     "enable_bl9_howitzer": boolean(None, "允许人机使用凡尔登可操作的特殊固定炮位。") | dict(initial=False),
@@ -368,7 +370,7 @@ TEST5_RULES = TEST5_INFANTRY | {
     "aim_accuracy_pct": integer(None, 0, 100, "100 保留 MSK 落点选择，调低后增加随机偏移。") | dict(initial=100),
     "use_frequency_pct": integer(None, 0, 200, "0 禁用固定设施，100 保留原频率，超过 100 提高使用倾向。") | dict(initial=100),
     "GlobalDriver": boolean(None, "空驾驶位可由同车地面载具乘客接管。") | dict(initial=False),
-    "FixedYield": boolean(None, "步行贴近同队固定设施，按住 E 请求人机离座。") | dict(initial=False),
+    "FixedYield": boolean(None, "步行贴近同队固定设施。单人按住 E，独立服从控制台请求让位。") | dict(initial=False),
     "SampleMovement": boolean(None, "每 5 秒记录人数、移动、乘车和角色出现与离开。") | dict(initial=False),
     "bot_extra_seconds": RESPAWN_PARAMETERS["bot_extra_seconds"] | dict(default=None, initial=0,
         description="仅人机。角色消失后首次获准再次部署时开始等待。首次部署、原地复活不延迟。"),
@@ -379,6 +381,13 @@ TEST5_RULES = TEST5_INFANTRY | {
 }
 TEST5_RULES = {k: spec | dict(rule=True) for k, spec in TEST5_RULES.items()}
 OFFLINE_FIELDS = TEST5_AI_FIELDS | TEST5_TUNING | TEST5_LOADOUT | TEST5_PRIORITY | TEST5_RULES
+# These options require the older MSK instruction layout. Keep the original
+# schema for Test5/Alpha 0.4, but never transfer those keys to a 0.5 host.
+ALPHA5_CONFLICTS = TEST5_AI_FIELDS.keys() | TEST5_TUNING.keys() | {
+    "OpsCrowding", "aa_acquisition_m", "enable_bl9_howitzer", "fixed_aa_pause_ticks",
+    "aim_accuracy_pct", "use_frequency_pct",
+}
+_ALPHA5_OBSOLETE = {"offlineai": {key.casefold() for key in ALPHA5_CONFLICTS}}
 MOD_FIELDS = {
     "Squad": integer(None, 0, 32, "0 由 MSK 自动分队。1–32 指定人机优先加入的小队编号。") | dict(initial=0),
     "AimErrorPercent": integer(None, 0, 400, "0 稳准 / 100 原版 / 400 描边"),
@@ -391,10 +400,14 @@ LEGACY_KEYS = {
     "bots": {key.casefold() for key in (*BOT_SWITCHES, "Count", "Squad", "AimErrorPercent", "MaxVehicleCrewPerTeam")},
     "player": {"unlockall"}, "operations": {key.casefold() for key in OPERATIONS_PARAMETERS},
 }
-ALL_MOD_FIELDS = MOD_FIELDS | OFFLINE_FIELDS
-GAME_KEYS = LEGACY_KEYS | {"network": {"enable60hz"}, "offlineai": {k.lower() for k in OFFLINE_FIELDS}}
+ALL_MOD_FIELDS = MOD_FIELDS | OFFLINE_FIELDS | {
+    "UseDedicatedServer": boolean(None, "使用独立服务器进入对局。单人优化需要本机模拟，自动关闭此项。") | dict(initial=True),
+}
+TEST5_KEYS = LEGACY_KEYS | {"network": {"enable60hz"}, "offlineai": {k.lower() for k in OFFLINE_FIELDS}}
+GAME_KEYS = TEST5_KEYS | {"match": {"mode", "usededicatedserver"}}
 TEST4_KEYS = {"bots": {"count", "bayonetcharge"}, "match": {"mode"}, "operations": GAME_KEYS["operations"]}
-GAME_KEYS_BY_VERSION = {V03: LEGACY_KEYS, TEST4: TEST4_KEYS, TEST5: GAME_KEYS,
+GAME_KEYS_BY_VERSION = {V03: LEGACY_KEYS, TEST4: TEST4_KEYS, TEST5: TEST5_KEYS,
+                        ALPHA5: LEGACY_KEYS | {"network": {"enable60hz"}, "match": GAME_KEYS["match"]},
                         ALPHA: LEGACY_KEYS | {"network": {"enable60hz"}}}
 
 SPOT_PARAMETERS = {
@@ -420,18 +433,26 @@ RESERVED_EXTENSIONS = (
 
 
 ALPHA_SOLO = "BF1BOT_Alpha_Solo"
+ALPHA_SERVER = "BF1BOT_Alpha_Server"
+ALPHA_CLIENT = "BF1BOT_Alpha_Client"
 SOLO_MARKER = ".bf1bot-alpha-solo"
-SOLO_FEATURES = ("test5_ai", "test5_diy", "test5_loadout", "test5_priority", "test5_rules")
+ALPHA_FEATURES = ("test5_ai", "test5_diy", "test5_loadout", "test5_priority", "test5_rules")
 
 
-def _alpha_source():
+def _alpha_source(upstream):
     source = _proxy_source()
-    if source["problem"] or b"Alpha solo v2" not in _proxy_dll_path().read_bytes():
+    if source["problem"]:
+        return None
+    image = _proxy_dll_path().read_bytes()
+    markers = (b"Alpha v0.5 solo verified", b"Alpha v0.5 server verified", b"Alpha v0.5 client verified",
+               b"giant=%u loadout=%u cavalry=%u", b"alpha5 sight trigger=%ld",
+               b"team_hook=%u smoke_hook=%u", b"alpha5 player_elite stage=ready") if upstream == ALPHA5 else (b"Alpha solo v2",)
+    if any(marker not in image for marker in markers):
         return None
     return source["identity"]["sha256"]
 
 
-def _initial_solo_settings(text):
+def _initial_solo_settings(text, *, alpha5=False):
     """An unconfigured MSK Alpha installation ships with Count=0 and no OfflineAI."""
     mod = parse_mod_config(text)
     changes = {}
@@ -439,42 +460,80 @@ def _initial_solo_settings(text):
         changes["bots"] = 63
     if mod["EliteBots"] is None:
         changes["EliteBots"] = True
+    if alpha5 and mod["ElitePlayers"] is None:
+        changes["ElitePlayers"] = True
     return changes
 
 
-def _solo_path(game, *, create=False):
-    folder = game / ALPHA_SOLO
-    marker = folder / SOLO_MARKER
+def _alpha_path(game, *, server=False, client=False, create=False):
+    if client:
+        folder = game / ALPHA_CLIENT
+        marker, identity = folder / ".bf1bot-alpha-client", b"MSK 5161504 Alpha v0.5 client\n"
+    elif server:
+        folder = game / ALPHA_SERVER
+        marker, identity = folder / ".bf1bot-alpha-server", b"MSK 5161504 Alpha v0.5 server\n"
+    else:
+        folder = game / ALPHA_SOLO
+        marker, identity = folder / SOLO_MARKER, b"MSK 5161504 Alpha\n"
     if _safe_entry(folder, directory=True):
-        if not _safe_entry(marker) or marker.read_bytes() != b"MSK 5161504 Alpha\n":
-            raise ConfigError(f"{ALPHA_SOLO} 已被占用。请先移走同名目录。")
+        if not _safe_entry(marker) or marker.read_bytes() != identity:
+            raise ConfigError(f"{folder.name} 已被占用。请先移走同名目录。")
     elif create:
         folder.mkdir()
-        marker.write_bytes(b"MSK 5161504 Alpha\n")
+        marker.write_bytes(identity)
     return folder
 
 
-def _solo_settings(game):
-    folder = _solo_path(game, create=True)
-    # A legacy v0.3 rules/upstream_only flag would suppress all Alpha optimizations.
+def _alpha_seed(game, server):
+    if server:
+        solo = _alpha_path(game)
+        if _safe_entry(solo / MOD_FILE):
+            return solo
+    return game
+
+
+def _alpha5_text(text):
+    return "".join(line for line, (_, match, _) in
+                   zip(text.splitlines(keepends=True), _ini_lines(text, _ALPHA5_OBSOLETE)) if not match)
+
+
+def alpha5_config(config):
+    if not isinstance(config, dict) or not isinstance(config.get("mod_config"), dict):
+        return config  # Preserve validation errors for malformed input.
+    return config | {"mod_config": {k: v for k, v in config["mod_config"].items() if k not in ALPHA5_CONFLICTS}}
+
+
+def _alpha_settings(game, *, server=False, alpha5=False):
+    folder = _alpha_path(game, server=server, create=True)
+    # Seed exactly once. Never share writable configs, logs, backups or progress.
+    seed = _alpha_seed(game, server)
     for name in (MOD_FILE, MAP_FILE, NAME_FILE, "ServerSettings.txt"):
-        source, target = game / name, folder / name
+        source, target = seed / name, folder / name
         if _safe_entry(target):
             continue
+        if server and (name == "ServerSettings.txt" or not _safe_entry(source)):
+            source = game / name
         if name == MOD_FILE:
             data = source.read_bytes() if _safe_entry(source) else b""
-            changes = _initial_solo_settings(_game_document(data))
-            _atomic_write(target, _game_document(data, changes, _update_offline_ai))
+            if alpha5:
+                data = _game_document(data, {"UseDedicatedServer": server}, _update_alpha5)
+            changes = _initial_solo_settings(_game_document(data), alpha5=alpha5)
+            data = _game_document(data, changes, _update_offline_ai)
+            _atomic_write(target, data)
         elif _safe_entry(source):
             _atomic_write(target, source.read_bytes())
     return folder
+
+
+def _update_alpha5(text, changes, *, isolated=True):
+    return update_mod_config(_alpha5_text(text) if isolated else text, changes, upstream=ALPHA5)
 
 
 def _update_offline_ai(text, changes):
     return update_mod_config(text, changes, upstream=TEST5)
 
 
-def _solo_disabled(folder):
+def _alpha_disabled(folder):
     tweaks = folder / TWEAK_FILE
     return _safe_entry(tweaks) and _upstream_only(_read_ini(tweaks))
 
@@ -483,29 +542,104 @@ def install_alpha_solo(game_dir):
     """Prepare and check the same isolated deployment used by the launcher, without starting it."""
     game = _game_path(game_dir)
     compat = resolve_compatibility(game)
-    if compat["upstream"] != ALPHA or compat["mode"] != "native":
-        raise ConfigError(compat["reason"] or "需要完整配对的 MSK v0.4 Alpha。")
+    if compat["upstream"] not in ALPHAS or compat["mode"] != "native":
+        raise ConfigError(compat["reason"] or "需要完整配对的 MSK Alpha。")
     if not compat["capabilities"]["test5_ai"]["available"]:
         raise ConfigError(compat["solo_problem"])
-    folder = _solo_settings(game)
-    _prepare_solo(game, folder, compat, {"data_path": ""})
+    if compat["upstream"] == ALPHA5:
+        with tempfile.TemporaryDirectory(prefix=".bf1bot-upgrade-", dir=game) as temp:
+            _install_import(game, {}, {}, Path(temp), ALPHA5)
+    alpha5 = compat["upstream"] == ALPHA5
+    folder = _alpha_settings(game, alpha5=alpha5)
     config = folder / MOD_FILE
-    changes = _initial_solo_settings(_game_document(config.read_bytes()))
-    if changes or _solo_disabled(folder):
+    text = _game_document(config.read_bytes())
+    cleaned = _alpha5_text(text) if alpha5 else text
+    changes = _initial_solo_settings(cleaned, alpha5=alpha5)
+    if alpha5 and (cleaned != text or parse_mod_config(cleaned)["UseDedicatedServer"] is not False):
+        changes["UseDedicatedServer"] = False
+    if changes or _alpha_disabled(folder):
         # Upgrade older, unconfigured solo copies through the normal backup and rollback path.
         deploy_to_game_dir({"mod_config": changes}, game, {"alpha_solo": True})
+    _prepare_alpha(game, folder, compat, {"data_path": ""})
     current = load_game_config(game, compatibility=compat, solo=True)["config"]["mod_config"]
-    if _solo_disabled(folder) or any(current[k] != v for k, v in changes.items()):
+    if _alpha_disabled(folder) or any(current[k] != v for k, v in changes.items()):
         raise ConfigError("单人配置未能写入，请检查单人目录的写入权限。")
     return current
 
 
-def _prepare_solo(game, folder, compat, status):
+def install_alpha_server(game_dir):
+    """Prepare the dedicated directory without opening any host or network socket."""
+    game = _game_path(game_dir)
+    compat = resolve_compatibility(game)
+    if not compat["capabilities"]["server_ai"]["available"]:
+        raise ConfigError(compat["capabilities"]["server_ai"]["reason"])
+    folder = _alpha_settings(game, server=True, alpha5=True)
+    text = _game_document((folder / MOD_FILE).read_bytes())
+    saved = parse_mod_config(text)
+    changes = {"ElitePlayers": True} if saved["ElitePlayers"] is None else {}
+    if changes or text != _alpha5_text(text) or saved["UseDedicatedServer"] is not True or _alpha_disabled(folder):
+        deploy_to_game_dir({"mod_config": changes}, game, {"headless": True, "alpha_server": True})
+    _prepare_alpha(game, folder, compat, {"data_path": ""})
+    config = parse_mod_config(_game_document((folder / MOD_FILE).read_bytes()))
+    if config["UseDedicatedServer"] is not True or _alpha_disabled(folder):
+        raise ConfigError("独立服务器配置校验失败。")
+    return config
+
+
+def _prepare_alpha_client(game, compat, status, *, local_server=False):
+    """Mirror the native LAN settings. Leave the original MSK pair and saves intact."""
+    folder = _alpha_path(game, client=True, create=True)
+    exe = _prepare_alpha(game, folder, compat, status)
+    names = (MOD_FILE, MAP_FILE, NAME_FILE, "ServerSettings.txt")
+    source = _snapshot(game, names)
+    client = {}
+    if local_server:
+        # The headless process has no local player. Carry only the two
+        # client-facing settings to its companion, keeping the LAN identity.
+        dedicated = _alpha_path(game, server=True) / MOD_FILE
+        if _safe_entry(dedicated):
+            mod = parse_mod_config(_alpha5_text(_game_document(dedicated.read_bytes())))
+            client = {key: mod[key] for key in ("UnlockAll", "Enable60Hz") if mod[key] is not None}
+    # A previously configured LAN root can still carry v0.4-only keys.
+    # Remove them from the v0.5 client copy without editing the LAN source.
+    if source[MOD_FILE] is not None or client:
+        source[MOD_FILE] = _game_document(source[MOD_FILE], client, _update_alpha5)
+    current = _snapshot(folder, names)
+    changes = {name: data for name, data in source.items() if data is not None and data != current[name]}
+    if any(current[name] is not None for name in changes):
+        _create_backup(folder, {name: current[name] for name in changes}, changes, compat=compat)
+    for name, data in changes.items():
+        _atomic_write(folder / name, data)
+    progress = "bf1stats.bin"
+    if not _safe_entry(folder / progress) and _safe_entry(game / progress):
+        _atomic_write(folder / progress, (game / progress).read_bytes())
+    return exe
+
+
+def _launch_alpha(exe, args, mode, *, local_pid=None, player_elites=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BF1BOT_ALPHA_")}
+    env["BF1BOT_ALPHA_" + mode] = "1"
+    if local_pid is not None:
+        env["BF1BOT_ALPHA_LOCAL_PID"] = str(local_pid)
+    elif mode == "CLIENT" and player_elites:
+        env["BF1BOT_ALPHA_PLAYER_ELITE"] = "1"
+    subprocess.Popen(f'"{exe}" {args}', cwd=exe.parent, env=env)
+
+
+def launch_native_client(game, compat, status, args, *, local_pid=None, player_elites=False):
+    if compat["upstream"] == ALPHA5 and compat["capabilities"]["horse_report"]["available"]:
+        exe = _prepare_alpha_client(game, compat, status, local_server=local_pid is not None)
+        _launch_alpha(exe, args, "CLIENT", local_pid=local_pid, player_elites=player_elites)
+    else:
+        os.startfile(str(game / compat["host"]), arguments=args, cwd=str(game))
+
+
+def _prepare_alpha(game, folder, compat, status):
     # The parent always retains the unmodified Alpha pair, including on launch failure.
     # Share read-only dependencies. Each mode owns its config, saves and logs.
-    digest = _alpha_source()
+    digest = _alpha_source(compat["upstream"])
     if not digest or resolve_compatibility(game) != compat:
-        raise ConfigError("单人组件或原版文件已变化，请重新扫描。")
+        raise ConfigError("优化组件或原版文件已变化，请重新扫描。")
     for name in ("Core", "Data", "Patch", "ModData", status["data_path"]):
         if not name or "/" in name or not (game / name).is_dir():
             continue
@@ -517,7 +651,7 @@ def _prepare_solo(game, folder, compat, status):
             else:
                 link.symlink_to(game / name, target_is_directory=True)
         if not link.is_dir() or not link.samefile(game / name):
-            raise ConfigError(f"单人目录的 {name} 已指向其他位置。")
+            raise ConfigError(f"独立目录的 {name} 已指向其他位置。")
     host = compat["host"]
     for name in (host, LSX_FILE, NAV_FILE, "amd_ags_x64.dll", "dbdata.dll", "EAWebKit64.dll",
                  "Engine.BuildInfo_Win64_retail.dll", "Extension.Twinkle.Codec_Win64_retail.dll",
@@ -525,54 +659,57 @@ def _prepare_solo(game, folder, compat, status):
         src, target = game / name, folder / name
         if not _safe_entry(src):
             if name in (host, LSX_FILE, NAV_FILE) or _safe_entry(target):
-                raise ConfigError(f"单人目录与原版不一致，请检查 {name}。")
+                raise ConfigError(f"独立目录与原版不一致，请检查 {name}。")
             continue
         if not _safe_entry(target):
             os.link(src, target)
         if not target.samefile(src):
-            raise ConfigError(f"单人目录的 {name} 与原版不一致，请检查后再启动。")
+            raise ConfigError(f"独立目录的 {name} 与原版不一致，请检查后再启动。")
     upstream = folder / "bf1bot.dll"
     if not _safe_entry(upstream):
         _atomic_write(upstream, (game / PROXY_FILE).read_bytes())
     if identify_upstream(upstream) != (compat["dinput8"] | {"filename": upstream.name}):
-        raise ConfigError("单人目录的 MSK 组件与 Alpha 原版不符。")
+        raise ConfigError("独立目录的 MSK 组件与 Alpha 原版不符。")
     entry = folder / PROXY_FILE
     if identify_host(folder / host) != compat["hosts"][V04]:
-        raise ConfigError("单人宿主与原版不匹配。")
+        raise ConfigError("优化目录宿主与原版不匹配。")
     current = identify_upstream(entry)
     if current["sha256"] != digest:
         backup_name = ALPHA_SOLO_BACKUPS.get(current["sha256"])
         if current["kind"] != "missing" and not backup_name:
-            raise ConfigError("单人组件校验未通过，已保留现有文件。请检查独立目录和控制台版本。")
+            raise ConfigError("优化组件校验未通过，已保留现有文件。请检查独立目录和控制台版本。")
         payload = _proxy_dll_path().read_bytes()
         if hashlib.sha256(payload).hexdigest() != digest:
-            raise ConfigError("安装包中的单人组件已变化，请重新解压。")
+            raise ConfigError("安装包中的优化组件已变化，请重新解压。")
         if backup_name:
             backup = folder / backup_name
             if not _safe_entry(backup):
                 os.link(entry, backup)
             if identify_upstream(backup)["sha256"] != current["sha256"]:
-                raise ConfigError("旧版单人组件备份已被占用，未覆盖。")
+                raise ConfigError("旧版优化组件备份已被占用，未覆盖。")
         if identify_upstream(entry) != current:
-            raise ConfigError("单人组件在更新前已变化，请重新扫描。")
+            raise ConfigError("优化组件在更新前已变化，请重新扫描。")
         _atomic_write(entry, payload)
         if identify_upstream(entry)["sha256"] != digest:
-            raise ConfigError("写入的单人组件校验未通过。")
+            raise ConfigError("写入的优化组件校验未通过。")
     return folder / host
 
 
 def resolve_compatibility(game_dir):
     result = _resolve_pair(game_dir)
     features = result["capabilities"]
-    if result["upstream"] == ALPHA and result["mode"] == "native":
-        if _alpha_source():
-            for key in SOLO_FEATURES:
-                features[key] = dict(available=True, reason="", solo_only=True)
+    if result["upstream"] in ALPHAS and result["mode"] == "native":
+        if _alpha_source(result["upstream"]):
+            for key in ALPHA_FEATURES:
+                features[key] = dict(available=True, reason="", isolated=True, solo_only=result["upstream"] != ALPHA5)
         else:
             problem = _proxy_source()["problem"] or "安装包中的组件不支持 Alpha 单人优化。请完整解压修复包。"
             result["solo_problem"] = problem
-            for key in SOLO_FEATURES:
+            for key in ALPHA_FEATURES:
                 features[key] = dict(available=False, reason=problem)
+    server = result["upstream"] == ALPHA5 and features["test5_ai"].get("isolated") is True
+    features["server_ai"] = dict(available=server, reason="" if server else result.get("solo_problem", "独立服优化需要完整的 MSK v0.5 Alpha 和配套控制台。"))
+    features["horse_report"] = dict(available=server, reason="" if server else "马匹受击修正需要 MSK v0.5 和配套控制台。")
     features["Count"] = features["bots"]
     for name in TEST5_AI_FIELDS:
         features[name] = features["test5_ai"]
@@ -580,16 +717,21 @@ def resolve_compatibility(game_dir):
         features[name] = features["test5_rules"]
     for name in TEST5_PRIORITY:
         features[name] = features["test5_priority"]
-    if result["upstream"] != ALPHA:
+    if result["upstream"] not in ALPHAS:
         for key in CAVALRY_FIELDS:
-            features[key] = dict(available=False, reason="仅适用于 Alpha 单人骑兵交战。")
-        features["AimErrorBoost"] = dict(available=False, reason="仅适用于 Alpha 单人步兵。")
-        features["SimulationCores"] = dict(available=False, reason="仅适用于 Alpha 单人模拟线程。")
-        features["EngineProcessors"] = dict(available=False, reason="仅 Alpha 单人支持引擎线程设置。")
+            features[key] = dict(available=False, reason="仅适用于 Alpha 优化的骑兵交战。")
+        features["AimErrorBoost"] = dict(available=False, reason="仅适用于 Alpha 优化的步兵。")
+        features["SimulationCores"] = dict(available=False, reason="仅适用于 Alpha 优化的模拟线程。")
+        features["EngineProcessors"] = dict(available=False, reason="需要 Alpha 单人或独立服优化。")
     for name in TEST5_LOADOUT:
         features[name] = features["test5_loadout"]
+    if result["upstream"] != ALPHA5:
+        features["ElitePlayers"] = dict(available=False, reason="部署界面直接选精英兵需要 MSK v0.5 和配套优化。")
     for name in TEST5_TUNING:
         features[name] = features["test5_diy"]
+    if result["upstream"] == ALPHA5:
+        for name in ALPHA5_CONFLICTS:
+            features[name] = dict(available=False, reason="此项只适用于旧版 MSK。")
     for name in BOT_SWITCHES:
         if name != "BayonetCharge":
             features[name] = features["bot_switches"]
@@ -1398,8 +1540,8 @@ def update_mod_config(text, mod_config, *, upstream=V03):
         if key.casefold() in allowed["bots"] and mod[key] is not None and mod[key] != current[key]:
             bots[key.casefold()] = (key, str(mod[key]))
     text = _update_ini_section(text, {}, "bots", bots, allowed=GAME_KEYS)
-    for section, key in (("Player", "UnlockAll"), ("Network", "Enable60Hz")):
-        if section.lower() in allowed and mod[key] is not None and mod[key] != current[key]:
+    for section, key in (("Player", "UnlockAll"), ("Network", "Enable60Hz"), ("Match", "UseDedicatedServer")):
+        if key.lower() in allowed.get(section.lower(), ()) and mod[key] is not None and mod[key] != current[key]:
             text = _update_ini_section(text, {}, section.lower(), {key.lower(): (key, str(int(mod[key])))},
                                        header=section, allowed=GAME_KEYS)
     if "offlineai" in allowed:
@@ -2031,8 +2173,8 @@ def _check_profile_mods(profile, expected, selected, *, postspawn):
             except ValueError:
                 current_graph = False
             if not current_graph:
-                raise ConfigError(f"{profile.name} 无法确认已应用 PostSpawn 人机资源。请用「准备精英兵资源.bat」"
-                                  "导出本版 BF1-Bot-Elite-Deploy.fbmod，在 Frosty 中重新应用。")
+                raise ConfigError(f"{profile.name} 无法确认已应用 PostSpawn 人机资源。"
+                                  "请在 Frosty 中重新应用匹配的 BF1-Bot-Elite-Deploy.fbmod。")
         if category != RELEASE_CATEGORY:
             value = str(value).strip()  # Preserve the legacy reader's numeric coercion and whitespace handling.
         try:
@@ -2167,7 +2309,7 @@ def _find_elite_profile(game, expected):
         raise ConfigError(f"有多个可用的自定义方案（{'、'.join(p.name for p in matches)}）。请在 Frosty 中将要使用的方案另存并应用为 {names[0]}。")
     if first_error is not None:
         raise first_error
-    raise ConfigError(f"未找到已应用的 {names[0]}。请使用发布包里的精英兵资源，或运行「准备精英兵资源.bat」生成资源，然后在 Frosty Mod Manager 中应用对应的包。")
+    raise ConfigError(f"未找到已应用的 {names[0]}。请在 Frosty Mod Manager 中应用该方案对应的资源包。")
 
 
 def elite_launch_profile(game):
@@ -2290,7 +2432,7 @@ def respawn_launch_args(game, *, solo=None):
     upstream = active_upstream(game)
     if upstream in NATIVE_VERSIONS:
         path = (solo if solo else Path(game)) / MOD_FILE
-        if (upstream != TEST5 and not (upstream == ALPHA and solo)) or not _safe_entry(path):
+        if (upstream != TEST5 and not (upstream in ALPHAS and solo)) or not _safe_entry(path):
             return ""
         mod = parse_mod_config(_game_document(path.read_bytes()))
         if not mod["RespawnEnabled"] or not resolve_compatibility(game)["capabilities"]["test5_rules"]["available"]:
@@ -2313,7 +2455,7 @@ def _launch_arguments(game, status, native, *, solo=None):
     if not status["ready"]:
         raise ConfigError(f"启动方案不可用：{status['reason']}")
     args = respawn_launch_args(game, solo=solo)
-    if solo is not None and native and active_upstream(game) == ALPHA:
+    if solo is not None and native and active_upstream(game) in ALPHAS:
         path = solo / MOD_FILE
         if _safe_entry(path):
             count = parse_mod_config(_game_document(path.read_bytes()))["EngineProcessors"]
@@ -2338,19 +2480,20 @@ def launch_args(game, frontline=False, profile=None):
     return launch_selection(game, key)[1]
 
 
-def load_game_config(game_dir, *, compatibility=None, solo=False):
+def load_game_config(game_dir, *, compatibility=None, solo=False, server=False):
     with diagnostics.Operation("game_load", "validate", game_dir="<GAME_DIR>") as op:
         game_dir = _game_path(game_dir)
         op.stage, op.category = "parse", "config_parse_error"
         compat = resolve_compatibility(game_dir) if compatibility is None else compatibility
         if compat["upstream"] in NATIVE_VERSIONS:
             source_dir = game_dir
-            if solo and compat["upstream"] == ALPHA and compat["capabilities"]["test5_ai"]["available"]:
-                folder = _solo_path(game_dir)
-                if _safe_entry(folder / MOD_FILE):
-                    source_dir = folder
+            if (server or solo) and compat["capabilities"]["test5_ai"].get("isolated"):
+                folder = _alpha_path(game_dir, server=server)
+                source_dir = folder if _safe_entry(folder / MOD_FILE) else _alpha_seed(game_dir, server)
             mod, maps = source_dir / MOD_FILE, source_dir / MAP_FILE
             text = _game_document(mod.read_bytes()) if _safe_entry(mod) else ""
+            if compat["upstream"] == ALPHA5:
+                text = _alpha5_text(text)
             config = default_config()
             # Preserve dormant class selections for presets without activating proxy features.
             tweaks = source_dir / TWEAK_FILE
@@ -2360,8 +2503,13 @@ def load_game_config(game_dir, *, compatibility=None, solo=False):
                 config["bot_names"] = read_names(source_dir / NAME_FILE)
             config.update(mod_config=parse_mod_config(text), operations=parse_operations(text),
                           map_list=parse_map_list(_read_ini(maps)) if _safe_entry(maps) else {"mode": None})
-            if solo and compat["upstream"] == ALPHA and source_dir == game_dir:
-                config["mod_config"].update(_initial_solo_settings(text))
+            if (solo or server) and compat["upstream"] in ALPHAS and source_dir == game_dir:
+                config["mod_config"].update(_initial_solo_settings(text, alpha5=compat["upstream"] == ALPHA5))
+            if (solo or server) and compat["upstream"] == ALPHA5:
+                config["mod_config"]["UseDedicatedServer"] = server
+                for name in ("EliteBots", "ElitePlayers"):
+                    if config["mod_config"][name] is None:
+                        config["mod_config"][name] = True
             row_count = 0
         else:
             config, row_count = _parse_config_from_files(game_dir / PATCH_FILE, game_dir / SPOT_FILE,
@@ -2380,6 +2528,7 @@ def get_schema():
     return {
         "version": _baseline()["version"],  # Existing API clients read the patch baseline here.
         **version_metadata(),
+        "updates_in_tools": (REPO / "tools/一键检查更新.bat").is_file(),
         "offline_hosts": HOSTS,
         "baseline_rows": len(_baseline()["patches"]),
         "default_patch_count": len(_baseline()["patches"]) + sum(len(e["patches"]) for e in extensions.values() if e["default"]),
@@ -2606,7 +2755,7 @@ def _offline_mod_files(archive):
     roots = {(path.parent, version) for version, required in OFFLINE_MOD_REQUIRED.items()
              for path in entries if path.name == required[0] and all(path.parent / name in entries for name in required)}
     if len(roots) != 1:
-        raise ConfigError("压缩包须包含唯一且完整的 v0.3 或 v0.4 测试4 / 测试5 / Alpha 离线模组目录。")
+        raise ConfigError("压缩包须包含唯一且完整的 v0.3 或 v0.4 测试4 / 测试5 / Alpha 或 v0.5 Alpha 离线模组目录。")
     root, version = roots.pop()
     allowed = set(OFFLINE_MOD_REQUIRED[version]) | {LSX_FILE}
     if version == V03:
@@ -2650,6 +2799,38 @@ def _test5_defaults(data):
 
 
 def _install_import(game_dir, prepared, before, work, version):
+    # Include both incompatible save files in the same rollback transaction as the DLLs.
+    if version == ALPHA5:
+        solo = _alpha_path(game_dir)
+        prior = identify_upstream(game_dir / PROXY_FILE)["kind"]
+        local = identify_upstream(solo / "bf1bot.dll")["kind"]
+        if local not in ("missing", *ALPHAS):
+            raise ConfigError("单人目录中的 bf1bot.dll 无法认证，已保留原文件。")
+        if local == ALPHA:
+            source = prepared.get(game_dir / PROXY_FILE, game_dir / PROXY_FILE)
+            staged = work / "solo-upstream.dll"
+            shutil.copyfile(source, staged)
+            if identify_upstream(staged)["kind"] != ALPHA5:
+                raise ConfigError("单人升级文件与 v0.5 原件不一致。")
+            prepared[solo / "bf1bot.dll"], before[solo / "bf1bot.dll"] = staged, True
+            for name in ("bf1stats.bin", "bf1bot_test5.log"):
+                if _safe_entry(solo / name):
+                    prepared[solo / name], before[solo / name] = None, True
+        if prior in (ALPHA, TEST4, TEST5) and _safe_entry(game_dir / "bf1stats.bin"):
+            prepared[game_dir / "bf1stats.bin"], before[game_dir / "bf1stats.bin"] = None, True
+        for root, dedicated in ((game_dir, True), (solo, False)):
+            target = root / MOD_FILE
+            if not _safe_entry(target):
+                continue
+            original = prepared.get(target, target).read_bytes()
+            if dedicated and parse_mod_config(_game_document(original))["UseDedicatedServer"] is not None:
+                continue
+            updated = _game_document(original, {"UseDedicatedServer": dedicated},
+                                     lambda text, values: _update_alpha5(text, values, isolated=not dedicated))
+            if updated != original:
+                staged = work / ("host-v05.txt" if dedicated else "solo-v05.txt")
+                staged.write_bytes(updated)
+                prepared[target], before[target] = staged, True
     # Keep original files on the same volume until all replacements succeed.
     restored = []
     saved = work / "original"
@@ -2668,13 +2849,15 @@ def _install_import(game_dir, prepared, before, work, version):
         module = game_dir / ("bf1bot.dll" if version == V03 else PROXY_FILE)
         if (identify_upstream(module)["kind"] != version or
                 identify_host(game_dir / HOSTS[host_family(version)])["kind"] != required_host(version) or
-                version in (TEST5, ALPHA) and identify_upstream(game_dir / LSX_FILE)["kind"] != "lsx"):
+                version in (TEST5, *ALPHAS) and identify_upstream(game_dir / LSX_FILE)["kind"] != "lsx"):
             raise ConfigError("上游和宿主写入后身份复核失败。")
-        if version == ALPHA and resolve_compatibility(game_dir)["mode"] != "native":
+        if version == ALPHA5 and local == ALPHA and identify_upstream(solo / "bf1bot.dll")["kind"] != version:
+            raise ConfigError("单人组件写入后身份复核失败。")
+        if version in ALPHAS and resolve_compatibility(game_dir)["mode"] != "native":
             raise ConfigError("导入后 Alpha 配套检查失败。")
-        if (version == ALPHA and any(saved.iterdir())) or (
+        if (version in ALPHAS and any(saved.iterdir())) or (
                 version == TEST5 and ((saved / PROXY_FILE).exists() or (saved / MOD_FILE).exists())):
-            prefix = "bf1bot_before_alpha_" if version == ALPHA else "bf1bot_before_test5_"
+            prefix = "bf1bot_before_alpha_" if version in ALPHAS else "bf1bot_before_test5_"
             recovery = game_dir / (prefix + uuid.uuid4().hex)
             saved.rename(recovery)
             return str(recovery)
@@ -2696,15 +2879,22 @@ def _install_import(game_dir, prepared, before, work, version):
 
 
 def import_offline_mod(zip_path, game_dir):
-    """Validate and stage the original mod before replacing any game files."""
+    """Stage an original archive or an extracted Alpha directory before replacing game files."""
     diagnostics.add_game_dir(game_dir)
     with WRITE_LOCK, diagnostics.Operation("game_import_mod", "validate", game_dir="<GAME_DIR>") as op:
         if not isinstance(zip_path, str) or not zip_path.strip():
-            raise ConfigError("请选择 v0.3 或 v0.4 测试4 / 测试5 / Alpha 原版离线模组压缩包。")
+            raise ConfigError("请选择 v0.3 或 v0.4 测试4 / 测试5 / Alpha 或 v0.5 Alpha 原版离线模组压缩包。")
         source = Path(zip_path.strip().strip('"')).expanduser().resolve()
-        if not _safe_entry(source):
+        folder = source.is_dir()
+        if folder:
+            if not _safe_entry(source, directory=True) or not _safe_entry(source / MOD_FILE):
+                raise ConfigError("请选中包含 config.txt 的 Alpha 原包目录。")
+            pair = _resolve_pair(source)
+            if pair["mode"] != "native" or pair["upstream"] not in ALPHAS:
+                raise ConfigError(pair["reason"] or "请选中完整的 Alpha 原包目录。")
+        elif not _safe_entry(source):
             raise ConfigError("找不到所选压缩包。", category="not_found")
-        if source.suffix.lower() != ".zip" or source.stat().st_size > OFFLINE_MOD_MAX_BYTES:
+        elif source.suffix.lower() != ".zip" or source.stat().st_size > OFFLINE_MOD_MAX_BYTES:
             raise ConfigError("请选择有效的原版离线模组 .zip 压缩包。")
         game_dir = _game_path(game_dir)
         op.stage = "parse"
@@ -2713,8 +2903,14 @@ def import_offline_mod(zip_path, game_dir):
         with tempfile.TemporaryDirectory(prefix=".bf1bot-import-", dir=game_dir) as temp:
             work = Path(temp)
             try:
-                with zipfile.ZipFile(source) as archive:
-                    family, files = _offline_mod_files(archive)
+                with (nullcontext() if folder else zipfile.ZipFile(source)) as archive:
+                    if folder:
+                        family = V04
+                        files = {PurePosixPath(name): source / name for name in (*OFFLINE_MOD_REQUIRED[V04], LSX_FILE)}
+                        if sum(path.stat().st_size for path in files.values()) > OFFLINE_MOD_MAX_BYTES:
+                            raise ConfigError("原版目录体积超出上限。")
+                    else:
+                        family, files = _offline_mod_files(archive)
                     host_name = HOSTS[family]
                     entry = identify_upstream(game_dir / PROXY_FILE)
                     bot = identify_upstream(game_dir / "bf1bot.dll")
@@ -2738,7 +2934,7 @@ def import_offline_mod(zip_path, game_dir):
                         target = game_dir / ("bf1bot.dll" if rel.name == PROXY_FILE and family == V03 else rel.name)
                         exists = _safe_entry(target)
                         if exists and rel.as_posix().casefold() in settings:
-                            if rel.name == MOD_FILE and version in (TEST5, ALPHA):
+                            if rel.name == MOD_FILE and version in (TEST5, *ALPHAS):
                                 original = target.read_bytes()
                                 migrated = _test5_defaults(original)
                                 if migrated != original:
@@ -2748,17 +2944,21 @@ def import_offline_mod(zip_path, game_dir):
                                     continue
                             preserved.append(rel.as_posix())
                             continue
+                        if folder and rel.name == NAV_FILE and exists and version == ALPHA5 and not navigation_error(target, version):
+                            # The existing Alpha navigation file is also hard-linked into the solo folder.
+                            preserved.append(target.name)
+                            continue
                         staged = work / rel.name
-                        with archive.open(info) as handle, staged.open("xb") as out:
+                        with (info.open("rb") if folder else archive.open(info)) as handle, staged.open("xb") as out:
                             shutil.copyfileobj(handle, out, 1024 * 1024)
                         if rel.name == PROXY_FILE:
                             version = identify_upstream(staged)["kind"]
                             if host_family(version) != family:
                                 raise ConfigError(f"压缩包 {rel.name} 的 SHA-256 与 {family} 不符。")
-                            if version in (TEST5, ALPHA) and PurePosixPath(LSX_FILE) not in files:
+                            if version in (TEST5, *ALPHAS) and PurePosixPath(LSX_FILE) not in files:
                                 raise ConfigError(f"{version} 压缩包缺少 {LSX_FILE}。")
                             if family == V04 and exists and entry["kind"] != version:
-                                if version != ALPHA and (entry["kind"], version) != (TEST4, TEST5):
+                                if entry["kind"] == ALPHA5 or (version not in ALPHAS and (entry["kind"], version) != (TEST4, TEST5)):
                                     raise ConfigError("不允许用旧版压缩包覆盖当前上游。")
                             elif exists:
                                 preserved.append(target.name)
@@ -2767,7 +2967,7 @@ def import_offline_mod(zip_path, game_dir):
                             if identify_host(staged)["kind"] != required_host(version):
                                 raise ConfigError(f"压缩包 {host_name} 的 SHA-256 与 {version} 不符。")
                             if exists and host["kind"] != required_host(version):
-                                if version != ALPHA or host["kind"] != V04:
+                                if version not in ALPHAS or host["kind"] != V04:
                                     raise ConfigError("不能用旧版宿主覆盖当前 Alpha。")
                             elif exists:
                                 preserved.append(target.name)
@@ -2786,10 +2986,14 @@ def import_offline_mod(zip_path, game_dir):
             problem = navigation_error(prepared.get(game_dir / NAV_FILE, game_dir / NAV_FILE), version)
             if problem:
                 raise ConfigError(problem)
+            nav = game_dir / NAV_FILE
+            if version == ALPHA5 and nav in prepared and before[nav] and not navigation_error(nav, version):
+                del prepared[nav], before[nav]
+                preserved.append(NAV_FILE)
             proxy = game_dir / PROXY_FILE
             if version == V03 and entry["kind"] == V03:
                 prepared[proxy], before[proxy] = None, True
-            if version == ALPHA and bot["kind"] in (V03, TEST4, TEST5, ALPHA):
+            if version in ALPHAS and bot["kind"] in (V03, TEST4, TEST5, *ALPHAS):
                 previous_bot = game_dir / "bf1bot.dll"
                 prepared[previous_bot], before[previous_bot] = None, True
             op.stage = "snapshot"
@@ -2798,7 +3002,7 @@ def import_offline_mod(zip_path, game_dir):
             previous_build = _install_import(game_dir, prepared, before, work, version)
         written = sorted(path.relative_to(game_dir).as_posix() for path in prepared)
         op.emit("Offline mod imported", renamed=version == V03, files=len(written))
-        return dict(game_dir=str(game_dir), files=written, renamed=version == V03, upstream=version, preserved=sorted(preserved),
+        return dict(game_dir=str(game_dir), files=written, renamed=version == V03, upstream=version, preserved=sorted(set(preserved).difference(written)),
                     vanilla_backup=backup["path"], created_backup=backup["created"], previous_build=previous_build)
 
 
@@ -3085,7 +3289,7 @@ def _map_update(before, settings):
     return _ini_update_bytes(before, settings, change)
 
 
-def _native_files(game, config, raw, write_config, upstream, names_text=None):
+def _native_files(game, config, raw, write_config, upstream, names_text=None, *, alpha5=False):
     settings = dict(mod_config=config["mod_config"] if write_config else {},
                     operations={k: config["operations"][k] for k in raw.get("operations", {})})
     names = []
@@ -3101,7 +3305,7 @@ def _native_files(game, config, raw, write_config, upstream, names_text=None):
         desired[NAME_FILE] = names_text.encode("utf-8")
     if MOD_FILE in before:
         def update(text, values):
-            return update_game_config(text, values, upstream=upstream)
+            return update_game_config(_alpha5_text(text) if alpha5 else text, values, upstream=upstream)
         changed = _game_document(before[MOD_FILE], settings, update)
         if changed or before[MOD_FILE] is not None:
             desired[MOD_FILE] = changed
@@ -3117,7 +3321,7 @@ def deploy_to_game_dir(config, game_dir, options=None):
 
 def _deploy(config, game_dir, options, *, launch_profile=None, remember=None):
     with diagnostics.Operation("game_deploy", "validate", game_dir="<GAME_DIR>") as op:
-        options = _object({} if options is None else options, {"write_mod_config", "copy_proxy_dll", "restore_gameplay", "alpha_solo"}, "options")
+        options = _object({} if options is None else options, {"write_mod_config", "copy_proxy_dll", "restore_gameplay", "alpha_solo", "headless", "alpha_server"}, "options")
         for name, value in options.items():
             _check_field(value, boolean(False, ""), name)
         compat = resolve_compatibility(game_dir)
@@ -3141,16 +3345,26 @@ def _deploy(config, game_dir, options, *, launch_profile=None, remember=None):
         if launch_profile is not None and not copy_proxy:
             check_launch_proxy_layout(game_dir, compat)
         solo = options.get("alpha_solo", False)
-        alpha = compat["upstream"] == ALPHA
+        alpha = compat["upstream"] in ALPHAS
         if solo and not (alpha and native and compat["capabilities"]["test5_ai"]["available"]):
             raise ConfigError("Alpha 单人优化组件未就绪，请重新扫描。")
         # Both builds use the same OfflineAI settings, never the same binary.
-        config_version = TEST5 if solo else compat["upstream"]
+        headless = options.get("headless", False)
+        if headless and (solo or not compat["capabilities"]["UseDedicatedServer"]["available"]):
+            raise ConfigError("独立开服仅支持 MSK v0.5 Alpha。")
+        server = options.get("alpha_server", headless)
+        if server and (not headless or not compat["capabilities"]["server_ai"]["available"]):
+            raise ConfigError("独立服优化只能用于配套的 MSK v0.5 独立开服。")
+        isolated = solo or server
+        config_version = TEST5 if isolated else compat["upstream"]
+        alpha5 = isolated and compat["upstream"] == ALPHA5
+        if alpha5:
+            config = alpha5_config(config)
         preview = _checked_preview(config, upstream=config_version)
         cfg = preview["config"]
         if native:
             for name in OFFLINE_FIELDS:
-                if (alpha and not solo) or not compat["capabilities"][name]["available"]:
+                if (alpha and not isolated) or not compat["capabilities"][name]["available"]:
                     cfg["mod_config"][name] = None
         write_config = options.get("write_mod_config", native or launch_profile is not None)
         install_hint = None if copy_proxy else proxy["proxy_install_hint"]
@@ -3171,12 +3385,19 @@ def _deploy(config, game_dir, options, *, launch_profile=None, remember=None):
                 raise ConfigError("所选资源方案不支持已启用的人机或玩家精英兵。")
         op.emit("Deployment preflight passed")
         op.stage = "snapshot"
-        target = _solo_settings(game_dir) if solo else game_dir
+        target = _alpha_settings(game_dir, server=server, alpha5=alpha5) if isolated else game_dir
         if native:
             names = preview["files"].get(NAME_FILE) if compat["capabilities"]["test5_priority"]["available"] else None
-            before, desired = _native_files(target, cfg, config, write_config, config_version, names)
+            before, desired = _native_files(target, cfg, config, write_config, config_version, names, alpha5=alpha5)
+            if compat["upstream"] == ALPHA5 and (solo or headless):
+                # Always enforce the simulation owner, even on a launch with no edits.
+                if MOD_FILE not in before:
+                    before.update(_snapshot(target, [MOD_FILE]))
+                data = desired.get(MOD_FILE, before[MOD_FILE])
+                desired[MOD_FILE] = _game_document(data, {"UseDedicatedServer": headless},
+                                                  lambda text, values: _update_alpha5(text, values, isolated=isolated))
             # Older packages copied v0.3's opt-out into the isolated Alpha folder.
-            if solo and _solo_disabled(target):
+            if isolated and _alpha_disabled(target):
                 before.update(_snapshot(target, [TWEAK_FILE]))
                 desired[TWEAK_FILE] = _ini_update_bytes(
                     before[TWEAK_FILE], {"upstream_only": ("upstream_only", "0")},
@@ -3238,7 +3459,7 @@ def _deploy(config, game_dir, options, *, launch_profile=None, remember=None):
                 if hashlib.sha256(desired[PROXY_FILE]).hexdigest() != supplied["sha256"]:
                     raise ConfigError("待部署的代理已变化。")
         op.stage = "backup"
-        if not solo:
+        if not isolated:
             ensure_vanilla_backup(game_dir)
         backup_id = _create_backup(target, before, desired, compat=compat)
         op.fields["backup_id"] = backup_id
@@ -3268,21 +3489,27 @@ def _deploy(config, game_dir, options, *, launch_profile=None, remember=None):
             result = dict(game_dir=str(game_dir), backup_id=backup_id, written=changed, row_count=preview["row_count"],
                           elite_profile=elite_profile, proxy_install_hint=install_hint, compatibility=after,
                           capabilities=after["capabilities"])
+            if alpha5 and launch_profile is None:
+                _prepare_alpha(game_dir, target, after, {"data_path": ""})
             if launch_profile is not None:
                 current = launch_profile_status(game_dir, launch_profile, native=native)
                 if current != selected:
                     raise ConfigError("部署后资源方案与预检不一致。")
-                name, args = _launch_arguments(game_dir, current, native, solo=target if solo else None)
+                name, args = _launch_arguments(game_dir, current, native, solo=target if isolated else None)
+                if headless:
+                    args = ("-server " + args).rstrip()
                 if remember is not None:
                     remember(str(game_dir), "game", launch_profile=launch_profile)
                 op.stage = "launch"
-                if solo:
-                    exe = _prepare_solo(game_dir, target, after, current)
-                    subprocess.Popen(f'"{exe}" {args}', cwd=target, env={**os.environ, "BF1BOT_ALPHA_SOLO": "1"})
-                else:
+                if isolated:
+                    exe = _prepare_alpha(game_dir, target, after, current)
+                    _launch_alpha(exe, args, "SERVER" if server else "SOLO")
+                elif headless:
                     os.startfile(str(game_dir / after["host"]), arguments=args, cwd=str(game_dir))
+                else:
+                    launch_native_client(game_dir, after, current, args)
                 if alpha:
-                    op.emit("Alpha launch submitted", launch_mode="solo" if solo else "host",
+                    op.emit("Alpha launch submitted", launch_mode="solo" if solo else "server" if headless else "host",
                             executable=after["host"], game_build=after["game_build"], patch_version=RELEASE_VERSION)
                 result.update(launched=True, host=after["host"], profile=name, arguments=args)
         except (OSError, ValueError) as exc:
@@ -3301,7 +3528,8 @@ def deploy_and_launch(config, game_dir, options=None, *, profile="auto", remembe
     game = _game_path(game_dir)
     if not is_valid_launch_profile_key(profile):
         raise ConfigError("未知的启动方案。")
-    with WRITE_LOCK, _game_launch_guard(game, strict=True):
+    dedicated = isinstance(options, dict) and options.get("headless") is True and options.get("alpha_server", True) is True
+    with WRITE_LOCK, _game_launch_guard(game, strict=True, dedicated=dedicated):
         return _deploy(config, game, options, launch_profile=profile, remember=remember)
 
 
@@ -3343,7 +3571,7 @@ def list_backups(game_dir):
     return results
 
 
-def rollback_backup(game_dir, backup_id, *, alpha_solo=False):
+def rollback_backup(game_dir, backup_id, *, alpha_solo=False, alpha_server=False):
     with diagnostics.Operation("game_rollback", "validate", game_dir="<GAME_DIR>") as op:
         game_dir = _game_path(game_dir)
         if not isinstance(backup_id, str) or not BACKUP_ID.fullmatch(backup_id):
@@ -3352,10 +3580,13 @@ def rollback_backup(game_dir, backup_id, *, alpha_solo=False):
         original = game_dir
         with WRITE_LOCK:
             compat = resolve_compatibility(original)
-            if alpha_solo:
-                if alpha_solo is not True or not compat["capabilities"]["test5_ai"].get("solo_only"):
-                    raise ConfigError("请选择已验证的 Alpha 单人目录。")
-                game_dir = _solo_path(original)
+            isolated = alpha_solo or alpha_server
+            if not isinstance(alpha_server, bool) or not isinstance(alpha_solo, bool) or alpha_solo and alpha_server:
+                raise ConfigError("请只选择一个备份目录。")
+            if isolated:
+                if not compat["capabilities"]["test5_ai"].get("isolated") or (alpha_server and not compat["capabilities"]["server_ai"]["available"]):
+                    raise ConfigError("请选择已验证的 Alpha 优化目录。")
+                game_dir = _alpha_path(original, server=alpha_server)
             root = game_dir / BACKUP_ROOT
             op.stage = "backup"
             if not _safe_entry(root, directory=True):
@@ -3375,7 +3606,7 @@ def rollback_backup(game_dir, backup_id, *, alpha_solo=False):
             if metadata.get("upstream") != compat["upstream"] and ("upstream" in metadata or compat["upstream"] in NATIVE_VERSIONS):
                 raise ConfigError("备份上游身份与当前目录不符。")
             allowed = {MOD_FILE, MAP_FILE}
-            if alpha_solo:
+            if isolated:
                 allowed.add(TWEAK_FILE)
             if compat["capabilities"]["test5_priority"]["available"]:
                 allowed.add(NAME_FILE)
@@ -3388,8 +3619,10 @@ def rollback_backup(game_dir, backup_id, *, alpha_solo=False):
             before = _snapshot(game_dir, restore)
             if MOD_FILE in restore and before[MOD_FILE] is not None:
                 prior = _game_document(restore[MOD_FILE])
-                allowed = GAME_KEYS if alpha_solo else GAME_KEYS_BY_VERSION.get(compat["upstream"], LEGACY_KEYS)
+                allowed = GAME_KEYS if isolated else GAME_KEYS_BY_VERSION.get(compat["upstream"], LEGACY_KEYS)
                 merged = _game_document(before[MOD_FILE], prior, lambda text, old: restore_gameplay(text, old, allowed=allowed))
+                if isolated and compat["upstream"] == ALPHA5:
+                    merged = _game_document(merged, {"UseDedicatedServer": alpha_server}, _update_alpha5)
                 if merged or restore[MOD_FILE] is not None:
                     restore[MOD_FILE] = merged
                 if restore[MOD_FILE] != before[MOD_FILE]:
@@ -3421,6 +3654,8 @@ def _solo_combat_report(last):
     damage = f"上次读取 · 输出 {total*dealt/100:g}% · 承伤 {total*taken/100:g}% · 人机互伤 {total*bots/100:g}%"
     sight = f"上次读取 · 误差 {aim}% · 增强{'开' if boost else '关'}"
     current = last.rsplit(b"solo tuning ", 1)[-1]
+    if b"team_hook=" in last:
+        current = current.rsplit(b"test5 elite stage=world_reset", 1)[-1]
     samples = re.findall(rb"solo applied outgoing=(\d+) incoming=(\d+) bots=(\d+) unmatched=(\d+) "
                          rb"last=([\d.]+)/([\d.]+) aim_native=([\d.]+) aim_calls=(\d+) adjusted=(\d+)([^\r\n]*)", current)
     if not samples:
@@ -3442,8 +3677,24 @@ def _solo_combat_report(last):
             damage += f"。{label}配对 {observed} 次，尚未确认实际扣血"
     if int(skipped):
         damage += f"。另有 {skipped} 次未确认目标，已跳过"
-    sight += (f"。MSK 误差系数 {native}，步兵开火指令 {firing} 次，其中额外偏移 {spread} 次。"
-              "一次指令不等于一发子弹，不能据此推算命中率")
+    sight += f"。MSK 误差系数 {native}"
+    if abs(float(native) * 100 - aim) >= 1:
+        sight += "，与配置不一致，请重启对应模式"
+    observed = re.findall(rb"alpha5 sight trigger=(\d+) types=(\d+) clouds=(\d+) crossed=(\d+) smoke=(\d+) "
+                          rb"first=(\d+) pause=(\d+) shotgun=(\d+) rider=(\d+) failed=(\d+)",
+                          current)
+    if observed:
+        pressed, types, clouds, crossed, smoke, first, pause, shotgun, rider, failed = map(int, observed[-1])
+        sight += (f"。检测到扳机输入 {pressed} 次，放行 {firing} 次，其中额外偏移 {spread} 次。"
+                  f"确认松开扳机 · 烟雾 {smoke} 次、首次瞄准 {first} 次、连射间隔 {pause} 次、"
+                  f"霰弹枪 {shotgun} 次、骑兵限额 {rider} 次。识别烟弹 {types} 种，起爆 {clouds} 次，视线穿烟 {crossed} 次")
+        if failed:
+            sight += f"。有 {failed} 次松开扳机后回读失败"
+    elif b"alpha5 host roster=" in last:
+        sight += f"，额外偏移 {spread} 次。尚无扳机回读记录，无法确认停火"
+    else:
+        sight += f"，步兵开火指令 {firing} 次，其中额外偏移 {spread} 次"
+    sight += "。按输入帧统计，不能据此推算命中率"
     return dict(aim_log=sight, damage_log=damage)
 
 
@@ -3458,37 +3709,104 @@ def test5_last_run(game, *, diy=False, loadout=False, rules=False, report=None):
         last = stream.read(size-start)
         # A long Alpha match can fill the entire tail with periodic samples.
         # Include its actual client start before filtering by PID.
-        if game.name == ALPHA_SOLO:
+        if game.name in (ALPHA_SOLO, ALPHA_SERVER):
             blocks = [last]
             head = last
-            while start and not re.search(rb"pid=\d+\] Alpha solo v2 stage=(client|bootstrap|rejected)", head):
+            while start and not re.search(rb"pid=\d+\] Alpha (?:solo v2|server v5) stage=(client|server|bootstrap|rejected)", head):
                 length = min(start, 524288)
                 start -= length
                 stream.seek(start)
                 blocks.append(stream.read(length))
                 head = blocks[-1] + head[:64]
             last = b"".join(reversed(blocks))
-    if game.name == ALPHA_SOLO:
+    if game.name in (ALPHA_SOLO, ALPHA_SERVER):
         # A bootstrap process exits before MSK creates the actual game window.
-        stages = list(re.finditer(rb"pid=(\d+)\] Alpha solo v2 stage=(bootstrap|client|rejected)", last))
+        stages = list(re.finditer(rb"pid=(\d+)\] Alpha (?:solo v2|server v5) stage=(bootstrap|client|server|rejected)", last))
         if stages:
             stage = stages[-1]
             if stage[2] == b"rejected":
-                return "单人启动参数未通过检查，请使用新版控制台。"
+                return "启动参数未通过检查，请使用新版控制台。"
             if stage[2] == b"bootstrap":
                 return "仅检测到引导进程，尚未确认游戏进程加载。"
             prefix = b"pid=" + stage[1] + b"]"
             last = b"\n".join(line for line in last[stage.start():].splitlines() if prefix in line)
             if b"stage=module_loaded" not in last:
-                return "游戏进程尚未确认加载 MSK 模组，请查看单人日志。"
+                return "尚未确认加载 MSK 模组，请查看对应目录的日志。"
+            # The proxy loads before MSK can accept or reject the host.
+            # An older server's failure must not mask a subsequent launch.
+            dedicated = game / "dedicated.log"
+            if game.name == ALPHA_SERVER and _safe_entry(dedicated):
+                with dedicated.open("rb") as stream:
+                    stream.seek(max(0, dedicated.stat().st_size - 4096))
+                    lines = stream.read().splitlines()
+                if lines and lines[-1].startswith(b"[BF1 Server " + stage[1] + b"] Runtime did not start"):
+                    status = ("上次独立服启动失败，MSK 未进入地图。请用新版控制台重新部署独立服，"
+                              "启动记录见 BF1BOT_Alpha_Server/dedicated.log。")
+                    if report is not None:
+                        report.update(aim_log=status, damage_log=status, rules_log=status,
+                                      loadout_log=status, cavalry_log=status)
+                    return status
         elif b"Alpha solo v1" in last:
             return "旧版日志无法确认游戏进程，请用修订版重新启动单人。"
     last = last.rsplit(b"test5 AI start ", 1)[-1]
     if b"disabled: upstream_only" in last:
         return "原生模式，旧设置启用了仅运行原版模组"
-    if rules and b"test5 rules v5:" not in last and b"test5 AI summary:" in last:
+    if b"cannot make pages writable (win32=5); nothing written" in last:
+        status = "上次 MSK 代码页拒绝写入，增强瞄准误差、伤害倍率和让座均未加载。请部署新版并重启对应模式。"
+        if report is not None:
+            report.update(aim_log=status, damage_log=status, rules_log=status)
+        return status
+    if b"alpha5 host failed" in last:
+        status = "上次离线主机接口校验失败，战斗和座位规则未启动。"
+        if report is not None:
+            report.update(aim_log=status, damage_log=status, rules_log=status)
+        return status
+    host = re.search(rb"alpha5 host roster=1 damage=([01]) aim=([01]) seats=([01]) panel=([01]) giant=([01])"
+                     rb"(?: loadout=([01]) cavalry=([01]) vehicles=([01]) names=([01]) smoke=([01]) reaction=(\d+))?", last)
+    latest_rules = re.findall(rb"alpha5 rules team=([01]) seats=([01]) drive=([01]) fixed=([01]) delay=(\d+) "
+                              rb"grace=(\d+) respawn=(\d+) smoke=([01]) reaction=(\d+)", last)
+    hooks = re.search(rb"team_hook=([01]) smoke_hook=([01])", last)
+    has_loadout = b"test5_loadout installed=3" in last
+    if host:
+        damage, aim, seats, panel, giant, has_loadout, cavalry_on, vehicles, names, smoke, reaction = map(int, host.groups(b"0"))
+        if latest_rules:
+            team, seats, drive, fixed, delay, grace, respawn, smoke, reaction = map(int, latest_rules[-1])
+        labels = [("伤害", damage), ("开火偏移", aim), ("换座", seats), ("巨兽上下车", giant)]
+        if latest_rules:
+            labels.extend([("自由换边", team), ("自动接替驾驶", drive), ("固定设施让位", fixed)])
+        if host[6] is not None:
+            labels.extend([("精英与配装", has_loadout), ("骑兵", cavalry_on), ("载具占用", vehicles), ("随机名", names)])
+            if smoke:
+                labels.append(("烟雾", smoke))
+            if reaction:
+                labels.append((f"霰弹延迟 {reaction} 毫秒", reaction))
+        if game.name == ALPHA_SERVER:
+            labels.append(("开服端控制", panel))
+        host_status = "上次加载 · " + " · ".join(name + ("已加载" if active else "未启用") for name, active in labels)
+        if latest_rules:
+            host_status += f"。驾驶等待 {delay} 毫秒，空位预留 {grace} 毫秒，人机额外重生等待 {respawn} 秒"
+        if hooks and hooks[2] == b"0":
+            host_status += "。烟雾起爆接口未加载"
+        samples = re.findall(rb"test5 perf roster bots=\d+ registered=(\d+)", last.rsplit(b"stage=world_reset", 1)[-1])
+        if samples:
+            counts = list(map(int, samples))
+            host_status += f"。本图最近采样有 {counts[-1]} 名人机，最高 {max(counts)} 名"
+        if report is not None:
+            report.update(_solo_combat_report(last))
+            if not damage:
+                report["damage_log"] = "上次士兵伤害接口未加载，倍率没有应用。"
+            if not aim:
+                report["aim_log"] = "上次开火偏移接口未加载，仅使用 MSK 基础误差。"
+            report["loadout_log"] = "配装已加载，等待读取记录。" if has_loadout else "上次精英部署和配装过滤未加载，请部署配套组件并重启。"
+            report["cavalry_log"] = "骑兵已加载，等待交战记录。" if cavalry_on else "上次骑兵专项未加载。"
+            report["rules_log"] = host_status
+            actions = re.findall(rb"alpha5 behemoth action=(11|12) confirmed=([01])", last)
+            if actions:
+                action, ok = actions[-1]
+                report["rules_log"] += "。最近一次巨兽" + ("登车" if action == b"11" else "下车") + ("已确认" if ok == b"1" else "未成功")
+    if not host and rules and b"test5 rules v5:" not in last and b"test5 AI summary:" in last:
         return "规则版已安装，等待本版首次加载"
-    if report is not None and b"test5 rules v5:" in last:
+    if report is not None and (host or b"test5 rules v5:" in last):
         samples = re.findall(rb"test5 sample bots=(\d+) alive=(\d+) mounted=(\d+) moving=(\d+) still=(\d+) appeared=(\d+) disappeared=(\d+)", last)
         if samples:
             bots, alive, mounted, moving, still, entered, exited = map(int, samples[-1])
@@ -3500,11 +3818,13 @@ def test5_last_run(game, *, diy=False, loadout=False, rules=False, report=None):
             report["combat_log"] = f"上次采样 · 玩家打出 {outgoing} 次，受到 {incoming} 次，人机互伤 {bots} 次，其他 {other} 次"
         if b"test5 rules unavailable:" in last:
             report["rules_log"] = "上次校验失败，载具、固定设施、伤害与人机等待规则未加载。"
-        elif b"test5 rules active " in last:
-            report["rules_log"] = "上次已读取规则" + ("，已为玩家保留载具" if b"stage=reserved " in last else "")
-            if game.name == ALPHA_SOLO:
-                report.update(_solo_combat_report(last))
-                report["cavalry_log"] = None
+        elif (host and cavalry_on) or b"test5 rules active " in last:
+            if not host:
+                report["rules_log"] = "上次已读取规则" + ("，已为玩家保留载具" if b"stage=reserved " in last else "")
+            if game.name in (ALPHA_SOLO, ALPHA_SERVER):
+                if not host:
+                    report.update(_solo_combat_report(last))
+                    report["cavalry_log"] = None
                 cavalry = last.rsplit(b"solo cavalry ", 1)
                 if len(cavalry) == 2:
                     world = cavalry[1].rsplit(b"test5 elite stage=world_reset", 1)[-1]
@@ -3512,19 +3832,30 @@ def test5_last_run(game, *, diy=False, loadout=False, rules=False, report=None):
                     if rider:
                         peak, redirected, blocked, fire, lowered, delayed = map(int, rider[-1])
                         focus = "未限制同时追踪人数" if cavalry[1].startswith(b"limit=0 ") else f"同时追踪峰值 {peak} 人"
+                        subject = "真人骑兵合计" if game.name == ALPHA_SERVER else "你骑马时"
+                        rejected = "超限跟踪采样" if host else "跳过选取目标"
                         report["cavalry_log"] = (
-                            f"你骑马时 · {focus}，跳过选你为目标 {redirected} 次，拦下额外开火指令 {blocked} 次。"
+                            f"{subject} · {focus}，{rejected} {redirected} 次，拦下额外开火指令 {blocked} 次。"
                             f"剩余 {fire} 次开火指令中，{lowered} 次压低瞄点，{delayed} 次延迟跟枪。"
-                            if peak or redirected or blocked or fire else "本图暂未记录到你骑马时被步兵人机追踪。")
-    if report is not None and b"test5 priority v4:" in last:
+                            if peak or redirected or blocked or fire else "本图暂未记录到真人骑兵被步兵人机追踪。")
+    if report is not None and (host or b"test5 priority v4:" in last):
         status = []
         if b"test5 priority unavailable" in last:
             status.append("接入失败，保留 MSK 行为")
-        elif b"test5_priority installed=" in last:
-            status.append("已加载")
-            if b"test5 roster local=1" in last:
+        elif host or b"test5_priority installed=" in last:
+            if hooks and hooks[1] == b"0":
+                status.append("换边接口未加载")
+            elif latest_rules:
+                status.append("自由换边已开启" if latest_rules[-1][0] == b"1" else "自由换边已关闭")
+            else:
+                status.append("已加载")
+            if game.name == ALPHA_SERVER:
+                counts = re.findall(rb"test5 server roster humans=(\d+)", last)
+                status.append(f"上次记录 {int(counts[-1])} 名真人" if counts else "等待服务端名单")
+            elif b"test5 roster local=1" in last:
                 status.append("已识别本地玩家")
-            change = last.rsplit(b"test5 team from=", 1)
+            records = last.rsplit(b"test5 elite stage=world_reset", 1)[-1] if hooks else last
+            change = records.rsplit(b"test5 team from=", 1)
             if len(change) == 2:
                 request = change[1]
                 checked = re.search(rb"test5 team check target=(\d+) actual=(\d+) teams=(\d+)/(\d+) confirmed=(\d)", request)
@@ -3532,12 +3863,18 @@ def test5_last_run(game, *, diy=False, loadout=False, rules=False, report=None):
                     target, actual, a, b, ok = map(int, checked.groups())
                     status.append(f"已确认换边至队伍 {actual}，双方 {a} 对 {b}" if ok else
                                   f"换边未保持，目标队伍 {target}，现处队伍 {actual}")
+                elif b"reason=roster" in request.splitlines()[0]:
+                    status.append("名单已变化，请刷新后重新申请换边")
                 elif b"confirmed=0" in request.splitlines()[0]:
                     status.append("最近一次换边失败，仍在原队")
                 elif b"test5 team check unavailable" in request:
                     status.append("换边后名单有变，未能复核")
                 else:
                     status.append("已请求换边，待队伍名单确认")
+            elif host and not hooks:
+                status.append("旧组件缺少已部署换边，请用新版控制台重新启动对应模式")
+            elif latest_rules and latest_rules[-1][0] == b"1":
+                status.append("本图尚未收到换边请求")
             if re.search(rb"test5 takeover [^\n]*confirmed=1", last):
                 status.append("已确认接替驾驶")
             if b"confirmed=1 refill=1" in last:
@@ -3545,17 +3882,19 @@ def test5_last_run(game, *, diy=False, loadout=False, rules=False, report=None):
         else:
             status.append("未启用")
         report["priority_log"] = "上次启动 · " + " · ".join(status)
-    if report is not None and loadout and b"test5_loadout installed=3" in last:
+    if report is not None and loadout and has_loadout:
         recent = last.rsplit(b"test5 loadout v3:", 1)[-1]
         loaded = re.search(rb"elite=(\d+) limit=(\d+) cooldown=(\d+) weapons=(\d+) gadgets=(\d+)", recent)
         if loaded:
             mask, limit, delay, weapons, gadgets = map(int, loaded.groups())
-            info = [f"精英每队 {limit} 人，冷却 {delay} 秒" if mask else "精英关闭",
+            info = [f"人机精英每队 {limit} 人，冷却 {delay} 秒" if mask else "人机精英关闭",
                     f"禁用武器 {weapons} 项、道具 {gadgets} 项"]
-            if (weapons or gadgets) and b"stage=filtered " in recent:
+            world = recent.rsplit(b"test5 elite stage=world_reset", 1)[-1]
+            if b"stage=tripwire_blocked" in world:
+                info.append("已拦截绊雷")
+            if (weapons or gadgets) and b"stage=filtered " in (world if host else recent):
                 info.append("已筛除禁用候选")
             if mask:
-                world = recent.rsplit(b"test5 elite stage=world_reset", 1)[-1]
                 modes = re.findall(rb"test5 elite mode=([A-Za-z0-9_]+)", last.rsplit(b"test5 elite stage=world_reset", 1)[-1])
                 requests = re.findall(rb"test5 elite team=\d+ bot=\d+ stage=submit result=(\d+)", world)
                 counts = re.findall(rb"test5 elite count active=(\d+)/(\d+) pending=(\d+) total=(\d+)/(\d+)(?: accepted=(\d+))?", world)
@@ -3600,6 +3939,23 @@ def test5_last_run(game, *, diy=False, loadout=False, rules=False, report=None):
                     mode = modes[-1].decode("ascii")
                     info.insert(0, MODE_TITLES.get(mode, mode))
             report["loadout_log"] = "上次游戏读取 · " + " · ".join(info)
+    if host and report is not None:
+        if b"alpha5 player_elite stage=unavailable" in last:
+            report["loadout_log"] += "。玩家精英兵未加载，请核对 v0.5 组件。"
+        elif b"alpha5 player_elite stage=ready" in last:
+            cards = re.findall(rb"alpha5 player_elite stage=(menu|simulation) team=([12]) ready=0x([0-9a-f]+) rejected=0x([0-9a-f]+)", last)
+            if cards:
+                stage, side, ready, rejected = cards[-1]
+                where = "部署菜单" if stage == b"menu" else "主机"
+                count = bin(int(ready, 16)).count("1")
+                status = f"{where}队伍 {int(side)} 已识别 {count} 个职业"
+                if int(rejected, 16):
+                    status += "，部分职业校验未通过"
+            else:
+                status = "已加载，尚未读取地图职业"
+            report["loadout_log"] += "。玩家精英兵 · " + status
+    if host:
+        return host_status
     match = re.search(rb"test5 AI summary: applied=(\d+)", last)
     if loadout and b"test5 loadout unavailable" in last:
         return "配装检查未通过，使用 MSK 配装"
@@ -3742,9 +4098,14 @@ def inspect_game_dir(game_dir):
                 backups=list_backups(game_dir),
             )
             if compat["capabilities"]["test5_ai"]["available"]:
-                run_dir = _solo_path(game_dir) if compat["upstream"] == ALPHA else game_dir
-                if compat["upstream"] == ALPHA:
+                run_dir = _alpha_path(game_dir) if compat["upstream"] in ALPHAS else game_dir
+                if compat["upstream"] in ALPHAS:
                     result["solo_backups"] = list_backups(run_dir) if run_dir.is_dir() else []
+                if compat["capabilities"]["server_ai"]["available"]:
+                    server_dir = _alpha_path(game_dir, server=True)
+                    result["server_backups"] = list_backups(server_dir) if server_dir.is_dir() else []
+                    server_report = result["server_report"] = {}
+                    server_report["test5_last_run"] = test5_last_run(server_dir, diy=True, loadout=True, rules=True, report=server_report)
                 result["test5_last_run"] = test5_last_run(run_dir, diy=compat["capabilities"]["test5_diy"]["available"],
                     loadout=compat["capabilities"]["test5_loadout"]["available"],
                     rules=compat["capabilities"]["test5_rules"]["available"], report=result)
@@ -3752,13 +4113,15 @@ def inspect_game_dir(game_dir):
                 mod_path = game_dir / MOD_FILE
                 if _safe_entry(mod_path):
                     gameplay = _game_document(mod_path.read_bytes())
-                    result["native_config"] = parse_mod_config(gameplay)
+                    result["native_config"] = parse_mod_config(_alpha5_text(gameplay) if compat["upstream"] == ALPHA5 else gameplay)
                     result["native_switches"] = result["native_config"]["bots_switches"]
                     result["operations"] = parse_operations(gameplay)
                 tweaks = game_dir / TWEAK_FILE
                 text = _read_ini(tweaks) if _safe_entry(tweaks) else ""
                 if compat["capabilities"]["test5_rules"]["available"]:
                     result["legacy_rules"] = test5_legacy_rules(text)
+                    if compat["upstream"] == ALPHA5:
+                        result["legacy_rules"] = {k: v for k, v in result["legacy_rules"].items() if k not in ALPHA5_CONFLICTS}
                 aa = next((_win32_uint(m[3]) for section, m, _ in _ini_lines(text)
                            if section == "aircraft" and m and m[2].lower() == "aa_acquisition_m"), 800)
                 result["aa_acquisition_m"] = max(300, min(1500, aa))

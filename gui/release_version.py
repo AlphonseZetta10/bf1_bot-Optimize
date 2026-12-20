@@ -11,7 +11,7 @@ import subprocess
 
 UPSTREAM_COMPATIBILITY = ("BF1BOT_3779779 Pre-Alpha v0.3 (proxy), "
                           "BF1BOT_5161504 Pre-Alpha v0.4 test4/test5 (native), test5 (optional offline AI), "
-                          "BF1BOT_5161504 Alpha v0.4 (native)")
+                          "BF1BOT_5161504 Alpha v0.4/v0.5 (native, optional solo AI, v0.5 dedicated server AI)")
 # The original unnumbered configuration files use this layout.
 CONFIG_SCHEMA_VERSION = 1
 NUMBER = r"(?:0|[1-9][0-9]*)"

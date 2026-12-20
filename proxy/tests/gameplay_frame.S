@@ -14,6 +14,11 @@ run_game_frame:
         movaps [rsp+0xc0+i*16],\reg
         .set i,i+1
     .endr
+    /* The Alpha v0.5 builder and infantry selector have frame-local inputs. */
+    .irp off,0x30,0x50,0x58,0x60,0x80
+        mov rax,[rip+frame_locals+\off]
+        mov [rsp+\off],rax
+    .endr
     mov rax,[rip+frame_roster]
     mov [rsp+0x38],rax
     mov rax,[rip+frame_manager]
@@ -56,3 +61,9 @@ capture:
         pop \reg
     .endr
     ret
+
+.data
+.balign 8
+.global frame_locals
+frame_locals:
+    .zero 0x88

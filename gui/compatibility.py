@@ -9,20 +9,22 @@ import sys
 
 
 _header = Path(__file__).with_name("upstreams.h").read_text(encoding="ascii")
-_values = dict(re.findall(r'^#define (V0[34]_\w+) "([^"]+)"$', _header, re.M))
+_values = dict(re.findall(r'^#define (V0[345]_\w+) "([^"]+)"$', _header, re.M))
 # Test 4 and 5 share the same executable. Only the upstream DLL identifies the build.
 V03, V04 = "v0.3", "v0.4"
 TEST4, TEST5 = "v0.4-test4", "v0.4-test5"
 ALPHA = "v0.4-alpha"
-NATIVE_VERSIONS = (TEST4, TEST5, ALPHA)
+ALPHA5 = "v0.5-alpha"
+ALPHAS = (ALPHA, ALPHA5)
+NATIVE_VERSIONS = (TEST4, TEST5, *ALPHAS)
 LSX_FILE = "2042LSX.dll"
 LSX_HASH = _values["V04_LSX"]
 HOSTS = {V03: _values["V03_HOST"], V04: _values["V04_HOST"]}
 HOST_HASH = {V03: _values["V03_EXE"], V04: _values["V04_EXE"], ALPHA: _values["V04_ALPHA_EXE"]}
 DLL_HASH = {V03: _values["V03_DLL"], TEST4: _values["V04_DLL"], TEST5: _values["V04_TEST5_DLL"],
-            ALPHA: _values["V04_ALPHA_DLL"]}
+            ALPHA: _values["V04_ALPHA_DLL"], ALPHA5: _values["V05_ALPHA_DLL"]}
 NAV_FILE = "navigation.bf1pack"
-NAV_ENTRIES = {V03: 3598, TEST4: 3853, TEST5: 3897, ALPHA: 3897}
+NAV_ENTRIES = {V03: 3598, TEST4: 3853, TEST5: 3897, ALPHA: 3897, ALPHA5: 3897}
 NAV_HEADER = struct.Struct("<8sIIIIQ")
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,8 +34,8 @@ def host_family(upstream):
 
 
 def required_host(upstream):
-    # Alpha kept the filename and navigation catalog but changed both binaries.
-    return ALPHA if upstream == ALPHA else host_family(upstream)
+    # Alpha v0.4 and v0.5 share the same host. Only the DLL distinguishes them.
+    return ALPHA if upstream in ALPHAS else host_family(upstream)
 
 
 def navigation_error(path, upstream):
@@ -159,7 +161,7 @@ def resolve_compatibility(game_dir):
     state, reason = "ready", ""
     if dll == "missing":
         state, reason = "missing_upstream", "缺少 dinput8.dll，请导入配套上游包或运行一键安装。"
-    elif dll == "proxy" and bot == ALPHA:
+    elif dll == "proxy" and bot in ALPHAS:
         state, reason = "unsupported_layout", "Alpha 需要原生入口。请运行新版一键安装，备份旧优化入口。"
     elif dll == "proxy" and bot == TEST5 and not tuned:
         state, reason = "unsupported_layout", "请使用与当前测试5 优化入口配套的控制台，旧版代理不支持测试5。"
@@ -169,16 +171,16 @@ def resolve_compatibility(game_dir):
         state, reason = "unknown_upstream", "无法认证 dinput8.dll，已阻止自动部署和启动。"
     elif not paired:
         state, reason = "host_mismatch", f"缺少配套 {host} 或其 SHA-256 不符，禁止混用宿主。"
-        if upstream == ALPHA or hosts[V04]["kind"] == ALPHA:
+        if upstream in ALPHAS or hosts[V04]["kind"] == ALPHA:
             reason = "Alpha 的 bf1_no_drm.exe 和 dinput8.dll 必须来自同一份 Alpha 原包，请完整导入。"
 
-    elif upstream in (TEST5, ALPHA) and identify_upstream(game / LSX_FILE)["kind"] != "lsx":
+    elif upstream in (TEST5, *ALPHAS) and identify_upstream(game / LSX_FILE)["kind"] != "lsx":
         state, reason = "companion_mismatch", f"请从 {upstream} 原包恢复配套的 {LSX_FILE}。"
-    elif mixed and dll != ALPHA and (dll not in NATIVE_VERSIONS or bot != V03):
+    elif mixed and dll not in ALPHAS and (dll not in NATIVE_VERSIONS or bot != V03):
         state, reason = "mixed_upstream", "检测到两种上游，已阻止旧版代理和补丁部署。"
     elif dll == V03 and bot not in ("missing", V03):
         state, reason = "unknown_upstream", "无法认证相邻 bf1bot.dll，已阻止自动部署和启动。"
-    if mixed and dll != ALPHA and not reason:
+    if mixed and dll not in ALPHAS and not reason:
         state = "mixed_upstream"
     if paired and (not reason or dll == "missing" and bot == V03):
         problem = navigation_error(game / NAV_FILE, upstream)
@@ -189,8 +191,8 @@ def resolve_compatibility(game_dir):
     native = launch and upstream in NATIVE_VERSIONS
     unavailable = reason or ("测试5 的代码位置已变，v0.3 热补丁和代理扩展未启用。" if upstream == TEST5 else
                              "测试4 未验证 v0.3 的热补丁和高级设置。" if native else "请检查 bf1bot.dll 身份。")
-    if upstream == ALPHA and not reason:
-        unavailable = "Alpha 使用原生配置。旧优化的精英兵、装备限制、自由换边和载具换座设置已保留，当前不加载。"
+    if upstream in ALPHAS and not reason:
+        unavailable = "此项属于旧版补丁。Alpha 的人机优化请在单人或优化独立服中设置。"
     capabilities = {}
     def add(names, enabled, why):
         for name in names:
@@ -202,15 +204,16 @@ def resolve_compatibility(game_dir):
          "aircraft", "respawn", "diagnostics", "vehicle_claims", "bot_names", "weapon_extensions",
          "mortar_enabled", "oneclick"), legacy, unavailable)
     add(("UnlockAll", "Squad", "bot_switches", "AimErrorPercent", "MaxVehicleCrewPerTeam"),
-        legacy or (native and upstream in (TEST5, ALPHA)), unavailable)
-    add(("friends",), native and upstream == ALPHA,
-        reason or "好友联机需要配套的 MSK v0.4 Alpha 原版文件。")
+        legacy or (native and upstream in (TEST5, *ALPHAS)), unavailable)
+    add(("friends",), native and upstream in ALPHAS,
+        reason or "好友联机需要配套的 MSK Alpha 原版文件。")
+    add(("UseDedicatedServer",), native and upstream == ALPHA5, reason or "独立服务器需要 MSK v0.5 Alpha。")
     add(("test5_ai",), native and tuned, reason or "需要测试5 专用 AI 优化入口。")
     add(("test5_rules",), native and revision >= 5, reason or "需要测试5 兵种与载具规则版。")
     add(("test5_priority",), native and revision >= 4, reason or "需要测试5 小队与载具版。")
     add(("test5_loadout",), native and revision >= 3, reason or "需要安装测试5 人机配装版。")
     add(("test5_diy",), native and revision >= 2, reason or "数值微调需要新版测试5 人机优化入口。")
-    add(("Enable60Hz",), native and upstream in (TEST5, ALPHA), reason or "服务器刷新率需要测试5 或 Alpha。")
+    add(("Enable60Hz",), native and upstream in (TEST5, *ALPHAS), reason or "服务器刷新率需要测试5 或 Alpha。")
     add(("copy_proxy_dll",), paired and bot == V03 and dll in ("proxy", "missing") and state != "navigation_mismatch",
         unavailable if not legacy else "请先运行一键安装。")
     return dict(state=state, upstream=upstream if upstream in DLL_HASH else None,
@@ -223,7 +226,16 @@ def resolve_compatibility(game_dir):
 # These hashes authorize *backup* of existing entries during installation only.
 # Only the exact TEST5 upstream and the package's own proxy may be installed.
 ALPHA_SOLO_BACKUPS = {
+    "a2d77b0a67a60f93ac98cf1da7e6b490322396160b7566f2c3b95457bb849450": "dinput8.dll.alpha-v080-player.bak",
+    "dc7071af12095055b3af84780ec9516d192d62ae51985fce00ecf7e5f069c2ad": "dinput8.dll.alpha-v080-sight.bak",
+    "04987b4ffdc66c2f8c02e43790141a12c0d12938726969b6d10cf2b117e6af55": "dinput8.dll.alpha-v080-startup.bak",
+    "b8a5e4d503eeb8d4383fbec40ffee287847a28f7b05f2731f049f434aafd6918": "dinput8.dll.alpha-v080-loadout.bak",
+    "27414418f85e797c93921374d272bff3daaf168fc5926c3d7972f193c6e3fb9f": "dinput8.dll.alpha-v080-horse.bak",
+    "c0e0ec277588be482c2b509e9b278820e6db705077759899c5b2ddbafc84695c": "dinput8.dll.alpha-v080-host.bak",
+    "8dd42e2bfa81a2866366886748b06973a9fefb1b1bbcf672f58462a761db2457": "dinput8.dll.alpha-dedicated.bak",
+    "c841978938b535a3ce42f462998e5b190df3d6809d42815dddbd26333b860ff1": "dinput8.dll.alpha-v080.bak",
     "74b93a39e852593fc8838c712145c303ba75bc76b5026f45d5754bfb21f7c3de": "dinput8.dll.alpha-v079-dev.bak",
+    "c018f42a87f775ec5260c9646a4db898abf565298812ce6585ee4e75a44a297a": "dinput8.dll.alpha-v079-release.bak",
     "aeeafb8ce56f5c1aaae30857fc3458a32d25695966bba4c33dc1896c0bcac550": "dinput8.dll.alpha-v078.bak",
     "6d02577e208ddc245e0ecc6bb0226c29b03d442fd8a9bb5edd5be0bf76d51148": "dinput8.dll.alpha-v077.bak",
     "dd359d1074737e6d1c489e278d245a82920a49a9bd7723d23d9de162710d11a8": "dinput8.dll.alpha-v075.bak",
@@ -254,7 +266,7 @@ PREVIOUS_PROXIES = {
 }
 
 
-def installation_info(game_dir):
+def installation_info(game_dir, alpha_original=None):
     game = Path(game_dir)
     result = resolve_compatibility(game)
     # A legacy entry can mask a complete test 5 host, even when BF1OFFLINE.exe is gone.
@@ -262,7 +274,7 @@ def installation_info(game_dir):
     new_host = result["hosts"][V04]["kind"]
     if new_host == ALPHA:
         problem = "Alpha 需要自己的 dinput8.dll，不能沿用测试5 入口。"
-    elif new_host == V04 and result["dinput8"]["kind"] != ALPHA and result["bf1bot"]["kind"] != ALPHA:
+    elif new_host == V04 and result["dinput8"]["kind"] not in ALPHAS and result["bf1bot"]["kind"] not in ALPHAS:
         if identify_upstream(game / LSX_FILE)["kind"] != "lsx":
             problem = "请从测试5 原包恢复配套的 2042LSX.dll。"
         else:
@@ -271,11 +283,26 @@ def installation_info(game_dir):
     if new_host == ALPHA:
         alpha_problem = ("请从 Alpha 原包恢复配套的 2042LSX.dll。" if identify_upstream(game / LSX_FILE)["kind"] != "lsx"
                          else navigation_error(game / NAV_FILE, ALPHA))
+    alpha_version = next((result[key]["kind"] for key in ("dinput8", "bf1bot")
+                          if result[key]["kind"] in ALPHAS), None)
+    if alpha_version is None and new_host == ALPHA:
+        # The shared host is insufficient to pick a replacement for a missing entry.
+        solo = game / "BF1BOT_Alpha_Solo"
+        if solo.is_dir() and not (getattr(solo.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            candidate = identify_upstream(solo / "bf1bot.dll")["kind"]
+            if candidate in ALPHAS:
+                alpha_version = candidate
+        if alpha_version is None and alpha_original:
+            candidate = identify_upstream(alpha_original)["kind"]
+            if candidate in ALPHAS:
+                alpha_version = candidate
+    if alpha_version is None:
+        alpha_version = ALPHA
     return dict(result, legacy_hash=DLL_HASH[V03], test5_hash=DLL_HASH[TEST5],
-                alpha_hash=DLL_HASH[ALPHA], alpha_assets=alpha_problem is None, alpha_problem=alpha_problem,
+                alpha_hash=DLL_HASH[alpha_version], alpha_version=alpha_version, alpha_assets=alpha_problem is None, alpha_problem=alpha_problem,
                 test5_assets=problem is None, test5_problem=problem,
                 previous_proxy=result["dinput8"]["sha256"] in PREVIOUS_PROXIES)
 
 
 if __name__ == "__main__":
-    print(json.dumps(installation_info(sys.argv[1])))
+    print(json.dumps(installation_info(*sys.argv[1:])))

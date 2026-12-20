@@ -4165,31 +4165,39 @@ static bool legacy_host(void) {
 }
 
 /* Alpha is opt-in per process. The shared game directory is always native.
-   Reject all command lines except the three options our solo launcher uses. */
-static bool alpha_solo;
-#define MSK_SITE(test5,alpha) (alpha_solo ? (alpha) : (test5))
+   The separate v0.5 LAN client only handles the horse report policy. */
+static bool alpha_ai,alpha5,alpha_server,alpha_client;
+#define MSK_SITE(test5,alpha,v5) (alpha5 ? (v5) : alpha_ai ? (alpha) : (test5))
 
-/* The Alpha launcher re-execs the same host with its LAN defaults. Only
-   the second process owns a game session. Keep unknown and join flags out. */
-enum AlphaPhase { ALPHA_REJECT, ALPHA_BOOT, ALPHA_GAME };
+/* Only explicitly isolated MSK hosts can load the AI. The dedicated entry
+   has its own directory, environment flag, command and upstream version. */
+enum AlphaPhase { ALPHA_REJECT, ALPHA_BOOT, ALPHA_GAME, ALPHA_SERVER };
 static enum AlphaPhase alpha_phase;
 
 static enum AlphaPhase alpha_command(const WCHAR *exe, const WCHAR *cmd, const WCHAR *mode) {
-  static const WCHAR tail[]=L"\\BF1BOT_Alpha_Solo\\bf1_no_drm.exe";
-  size_t n=wcslen(exe), suffix=ARRAYSIZE(tail)-1;
+  const WCHAR *tail=alpha_client ? L"\\BF1BOT_Alpha_Client\\bf1_no_drm.exe" :
+    alpha_server ? L"\\BF1BOT_Alpha_Server\\bf1_no_drm.exe" : L"\\BF1BOT_Alpha_Solo\\bf1_no_drm.exe";
+  size_t n=wcslen(exe),suffix=wcslen(tail);
   if (wcscmp(mode,L"1") || n<=suffix || _wcsicmp(exe+n-suffix,tail)) return ALPHA_REJECT;
   if (*cmd!=L'"' || _wcsnicmp(cmd+1,exe,n) || cmd[n+1]!=L'"') return ALPHA_REJECT;
   cmd+=n+2;
+  /* MSK may spawn its own headless child next to the LAN client. */
+  bool headless=alpha_server || (alpha_client && !wcsncmp(cmd,L" -server",8));
+  if (headless) {
+    if (wcsncmp(cmd,L" -server",8) || (cmd[8] && cmd[8]!=L' ')) return ALPHA_REJECT;
+    cmd+=8;
+  }
   static const WCHAR *numbers[]={
     L"-Server.OutgoingFrequency", L"-Server.OutgoingRate",
     L"-Client.IncomingFrequency", L"-Client.IncomingRate",
     L"-Server.OutgoingHighFrequencyCap", L"-Server.OutgoingHighFrequency",
-    L"-Game.MaxPlayerCount", L"-Game.MaxSpectatorCount", L"-Network.MaxClientCount"
+    L"-Game.MaxPlayerCount", L"-Game.MaxSpectatorCount", L"-Network.MaxClientCount",
+    L"-Server.OutgoingHighFrequencyRate", L"-Client.IncomingHighFrequencyRate"
   };
   static const WCHAR *booleans[]={
     L"-SyncedBFSettings.IsRanked", L"-Online.ClientIsPresenceEnabled", L"-Online.ServerIsPresenceEnabled"
   };
-  bool backend=false,frequency=false,msk=false,processors=false;
+  bool backend=false,frequency=false,msk=false,processors=false,joining=false;
   while (*cmd) {
     if (*cmd!=L' ') return ALPHA_REJECT;
     cmd+=wcsspn(cmd,L" ");
@@ -4213,6 +4221,22 @@ static enum AlphaPhase alpha_command(const WCHAR *exe, const WCHAR *cmd, const W
     if (!width) return ALPHA_REJECT;
     cmd+=width;
 #define VALUE(s) (width==wcslen(s) && !wcsncmp(value,s,width))
+    if (KEY(L"-Client.ServerIp")) {
+      if (!alpha_client || headless || joining || width>21 ||
+          wcsspn(value,L"0123456789.:")!=width) return ALPHA_REJECT;
+      joining=true;
+      continue;
+    }
+    if (KEY(L"-Game.Level")) {
+      if (!headless || wcsspn(value,L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/")!=width)
+        return ALPHA_REJECT;
+      continue;
+    }
+    if (KEY(L"-Network.UseFrameManager") && VALUE(L"true")) continue;
+    if ((KEY(L"-SyncedBFSettings.EnableMapVoting") || KEY(L"-SyncedGame.AllowClientSideDamageArbitration")) &&
+        VALUE(L"false")) continue;
+    if ((KEY(L"-BFServer.NoInteractivityTimeoutTime") || KEY(L"-BFServer.NoInteractivityPreroundTimeoutTime")) &&
+        VALUE(L"0")) continue;
     if (KEY(L"-Thread.ProcessorCount")) {
       if (processors || !(VALUE(L"4") || VALUE(L"8") || VALUE(L"12") ||
                           VALUE(L"16") || VALUE(L"20") || VALUE(L"24"))) return ALPHA_REJECT;
@@ -4252,17 +4276,25 @@ static enum AlphaPhase alpha_command(const WCHAR *exe, const WCHAR *cmd, const W
 #undef VALUE
 #undef KEY
   }
+  if (headless && (!msk || (backend && frequency))) return ALPHA_SERVER;
   if (!msk) return ALPHA_BOOT;
   return backend && frequency ? ALPHA_GAME : ALPHA_REJECT;
 }
 
 static bool alpha_host(void) {
   WCHAR mode[2];
-  if (GetEnvironmentVariableW(L"BF1BOT_ALPHA_SOLO",mode,ARRAYSIZE(mode))!=1 ||
-      wcscmp(mode,L"1") || !host_matches(V04_ALPHA_EXE)) return false;
+  alpha_server=GetEnvironmentVariableW(L"BF1BOT_ALPHA_SERVER",mode,ARRAYSIZE(mode))==1 && mode[0]==L'1';
+  alpha_client=GetEnvironmentVariableW(L"BF1BOT_ALPHA_CLIENT",mode,ARRAYSIZE(mode))==1 && mode[0]==L'1';
+  if (alpha_server || alpha_client) {
+    if ((alpha_server && alpha_client) || GetEnvironmentVariableW(L"BF1BOT_ALPHA_SOLO",NULL,0)) return false;
+    wcscpy(mode,L"1");
+  } else if (GetEnvironmentVariableW(L"BF1BOT_ALPHA_SOLO",mode,ARRAYSIZE(mode))!=1 || mode[0]!=L'1') return false;
+  if (!host_matches(V04_ALPHA_EXE)) return false;
   alpha_phase=alpha_command(g_exepath,GetCommandLineW(),mode);
   wcscpy(wcsrchr(g_logpath,L'\\')+1,L"bf1bot_test5.log");
-  plog("Alpha solo v2 stage=%s",alpha_phase==ALPHA_BOOT ? "bootstrap" :
+  if (alpha_client) plog("Alpha v0.5 LAN client stage=%d",alpha_phase);
+  else if (alpha_server) plog("Alpha server v5 stage=%s",alpha_phase==ALPHA_SERVER ? "server" : "rejected");
+  else plog("Alpha solo v2 stage=%s",alpha_phase==ALPHA_BOOT ? "bootstrap" :
        alpha_phase==ALPHA_GAME ? "client" : "rejected");
   return alpha_phase!=ALPHA_REJECT;
 }
@@ -4289,6 +4321,8 @@ static void alpha_row(PATCH *p) {
   }
   p->rva+=ALPHA_AI_SHIFT;
 }
+
+#include "alpha5_ai.inc"
 
 static bool test5_host(void) {
   const WCHAR *name = wcsrchr(g_exepath, L'\\');
@@ -4358,14 +4392,14 @@ static void test5_int(BYTE *operand, int32_t number) {
   memcpy(operand, &number, sizeof(number));
 }
 
-static bool tune_test5(HMODULE mod, DWORD size, int *count, const Test5Settings *v) {
+static bool tune_test5(HMODULE mod, DWORD size, int *count, const DWORD *keys, const Test5Settings *v) {
   int sites = *count;
   for (int i = 0; i < sites; ++i) {
     PATCH *p = g_patches + i;
     BYTE *data = p->repl;
-    switch (p->rva - MSK_SITE(0,ALPHA_AI_SHIFT)) {
+    switch (keys[i]) {
 #define SCALAR(site, slot, key) case site: \
-      if (!test5_scalar(mod, size, count, p, slot+MSK_SITE(0,ALPHA_AI_SHIFT), (float)v->key)) return false; \
+      if (!test5_scalar(mod, size, count, p, test5_data_site(slot,ALPHA_AI_SHIFT), (float)v->key)) return false; \
       break;
       SCALAR(0xf6aad, 0xf6704, ThrowRange)
       SCALAR(0xf6d72, 0xf6704, ThrowRange)
@@ -4383,7 +4417,8 @@ static bool tune_test5(HMODULE mod, DWORD size, int *count, const Test5Settings 
       case 0xf7202: test5_int(data + 2, v->ThrowRecovery); break;
       case 0xf4313: data[2] = (BYTE)v->AmmoBelow; break;
       case 0xf4e25: test5_int(data + 2, v->SupportCooldown); break;
-      case 0x14c3fc: case 0x14c9d2: data[1] = (BYTE)v->MortarCap; break;
+      case 0x14c9d2: data[alpha5 ? 2 : 1] = (BYTE)v->MortarCap; break;
+      case 0x14c3fc: data[1] = (BYTE)v->MortarCap; break;
       case 0x14c9da: data[2] = (BYTE)v->MortarCap; break;
       case 0x14db0f: test5_int(data + 4, v->MortarDismount); break;
       case 0x14c256: test5_int(data + 2, v->MortarFail); break;
@@ -4417,6 +4452,7 @@ static bool apply_test5(HMODULE mod, DWORD size, const WCHAR *config) {
   bool enabled;
   BYTE value[4];
   Test5Settings settings;
+  DWORD keys[MAXPATCH];
   if (!test5_options(config, &settings)) return false;
 #define GROUP_KEY(s) L##s
 #define GROUP(name) enabled = GetPrivateProfileIntW(L"OfflineAI", GROUP_KEY(#name), 1, config) == 1;
@@ -4425,13 +4461,15 @@ static bool apply_test5(HMODULE mod, DWORD size, const WCHAR *config) {
     if (!enabled || (site == 0x14d8e6 && !settings.exit_empty)) break; \
     PATCH *p = &g_patches[count++]; \
     *p = (PATCH){.rva=site, .len=sizeof(from)-1, .why=label, .expect=from, .repl=to}; \
-    if (alpha_solo) alpha_row(p); \
+    keys[count-1]=site; \
+    if (alpha5) { if (!alpha5_row(p)) return false; } \
+    else if (alpha_ai) alpha_row(p); \
     memset(p->mask, 1, p->len); \
     memset(p->hasrepl, 1, p->len); \
     if (!patch_preflight(mod, size, p) || p->applied) return false; \
   } while (0);
 #define CHECK(site, expected) do { \
-    DWORD at=site+MSK_SITE(0,ALPHA_POOL_SHIFT); \
+    DWORD at=test5_data_site(site,ALPHA_POOL_SHIFT); \
     if (at + sizeof(value) > size || !read_exact((BYTE *)mod + at, value, sizeof(value)) || \
         memcmp(value, expected, sizeof(value))) { \
       plog("test5: constant mismatch at 0x%X", at); \
@@ -4443,23 +4481,43 @@ static bool apply_test5(HMODULE mod, DWORD size, const WCHAR *config) {
 #undef ROW
 #undef GROUP
 #undef GROUP_KEY
-  if (!tune_test5(mod, size, &count, &settings)) return false;
+  if (!tune_test5(mod, size, &count, keys, &settings)) return false;
   if (count && !patch_commit_rows(mod, g_patches, count)) return false;
   plog("test5 AI summary: applied=%d", count);
   return true;
 }
 
+#include "alpha5_player.inc"
 #include "test5_loadout.inc"
 #include "solo_performance.inc"
 #include "test5_priority.inc"
 #include "test5_rules.inc"
 #include "alpha_layout.inc"
+#include "alpha5_host.inc"
 
 /* Opt out only for this Alpha single-player launch. No configuration writes. */
 static bool alpha_baseline(void) {
   WCHAR flag[2];
-  return alpha_solo && alpha_phase==ALPHA_GAME &&
+  return alpha_ai && alpha_phase==ALPHA_GAME &&
     GetEnvironmentVariableW(L"BF1BOT_ALPHA_BASELINE",flag,ARRAYSIZE(flag))==1 && flag[0]==L'1';
+}
+
+/* MSK Alpha v0.5 dedicated mode disables client damage arbitration. The
+   5161504 horse client normally sends a prediction even under that setting.
+   This site is after hit feedback and before serialization. Neither the
+   server handlers nor the damage applied to horses or riders are changed. */
+R2_DECL(a5_horse_report);
+static bool alpha5_horse_report(Addr host) {
+  if (!spot_bytes(host+0x18a687f,"\xe8\x8c\x50\x00\x00",5) ||
+      !spot_bytes(host+0x18a0854,"\x48\x8b\x05\x05\x56\xf0\x01",7) ||
+      !spot_bytes(host+0x15f52ac,"\x80\x78\x57\x00\x0f\x85\xcd\x00\x00\x00",10))
+    return false;
+  GameplayHook report={0x18a6837,5,1,"\x0f\x2e\xfe\x74\x48",R2_VENEER(a5_horse_report),
+                       host+0x37a5e60,{0x18a683c,0x18a6884},{0}};
+  Addr previous=repair_mod;
+  bool ok=gameplay_install(host,1,&report,1,"alpha5 horse report");
+  repair_mod=previous;
+  return ok;
 }
 
 static void start_test5(HMODULE mod) {
@@ -4481,8 +4539,14 @@ static void start_test5(HMODULE mod) {
     return;
   }
   IMAGE_NT_HEADERS64 nt;
-  if (alpha_solo) plog("Alpha solo v2 stage=module_loaded");
-  if (!mapped_pe(mod, &nt) || (alpha_solo && !alpha_layout((Addr)mod)) ||
+  if (alpha_server) plog("Alpha server v5 stage=module_loaded");
+  else if (alpha_ai) plog("Alpha solo v2 stage=module_loaded");
+  if (alpha5) {
+    if (!mapped_pe(mod,&nt) || !a5_host_start((Addr)mod,(Addr)GetModuleHandleW(NULL),config))
+      plog("alpha5 host failed: see component status");
+    return;
+  }
+  if (!mapped_pe(mod, &nt) || (alpha_ai && !alpha_layout((Addr)mod)) ||
       !apply_test5(mod, nt.OptionalHeader.SizeOfImage, config))
     plog("test5 AI failed: see preflight or commit error");
   else {
@@ -4545,24 +4609,43 @@ static void init_mod(void) {
     OutputDebugStringW(L"BF1BOT: proxy path unavailable; System32 passthrough");
     return;
   }
-  alpha_solo = alpha_host();
-  bool test5 = !alpha_solo && test5_host();
-  if (!alpha_solo && !test5 && !legacy_host()) return;
+  alpha_ai = alpha_host();
+  if ((alpha_server || alpha_client) && !alpha_ai) return;
+  bool test5 = !alpha_ai && test5_host();
+  if (!alpha_ai && !test5 && !legacy_host()) return;
   HANDLE f = CreateFileW(g_modpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                          FILE_FLAG_OPEN_REPARSE_POINT, NULL);
   if (f == INVALID_HANDLE_VALUE) return;
-  if (same_file(f) || !file_matches_sha256(f, alpha_solo ? V04_ALPHA_DLL : test5 ? V04_TEST5_DLL : V03_DLL)) {
+  alpha5 = alpha_ai && file_matches_sha256(f,V05_ALPHA_DLL);
+  if (same_file(f) || ((alpha_server || alpha_client) && !alpha5) || (!alpha5 && !file_matches_sha256(f, alpha_ai ? V04_ALPHA_DLL : test5 ? V04_TEST5_DLL : V03_DLL))) {
     CloseHandle(f);
     return;
   }
+  if (alpha_client) plog("Alpha v0.5 client verified");
+  else if (alpha_server) plog("Alpha v0.5 server verified");
+  else if (alpha5) plog("Alpha v0.5 solo verified");
   HMODULE m = LoadLibraryW(g_modpath);
   DWORD err = m ? 0 : GetLastError();
   CloseHandle(f);
-  if (alpha_solo && alpha_phase==ALPHA_BOOT) {
+  if (m && alpha5 && alpha_phase!=ALPHA_SERVER && !alpha_baseline() &&
+      (alpha_client || (alpha_phase==ALPHA_GAME && !upstream_only())) &&
+      !alpha5_horse_report((Addr)GetModuleHandleW(NULL)))
+    plog("alpha5 horse report unavailable: client layout or installation failed");
+  if (alpha_client) {
+    if (m && alpha5) {
+      WCHAR flag[2];
+      bool players=a5_local_controls() ||
+        (GetEnvironmentVariableW(L"BF1BOT_ALPHA_PLAYER_ELITE",flag,ARRAYSIZE(flag))==1 && flag[0]==L'1');
+      if (players && alpha_phase!=ALPHA_SERVER && !a5_player_start((Addr)GetModuleHandleW(NULL),true,false))
+        plog("alpha5 player_elite stage=unavailable client layout or installation failed");
+    }
+    return;
+  }
+  if (alpha_ai && alpha_phase==ALPHA_BOOT) {
     plog("Alpha bootstrap module=%s error=%lu",m ? "loaded" : "failed",err);
     return;
   }
-  if (alpha_solo || test5) { start_test5(m); return; }
+  if (alpha_ai || test5) { start_test5(m); return; }
   /* The certified upstream still initializes in stock mode. No patch log,
      readiness probe, worker, scheduler or observer is started. */
   if (upstream_only()) return;
@@ -4601,7 +4684,11 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
     DisableThreadLibraryCalls(hinst);
     g_self = (HMODULE)hinst;
     init_mod();
-  } else if (reason==DLL_PROCESS_DETACH && end_period) end_period(1);
+  } else if (reason==DLL_PROCESS_DETACH) {
+    if (end_period) end_period(1);
+    if (t5_panel) UnmapViewOfFile(t5_panel);
+    if (t5_panel_file) CloseHandle(t5_panel_file);
+  }
   return TRUE;
 }
 

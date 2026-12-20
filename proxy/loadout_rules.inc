@@ -202,8 +202,18 @@ static bool weapon_is_banned(const char *path) {
   return path_in_list(path,banned_weapons,weapon_count);
 }
 
+static bool is_tripwire(const char *path) {
+  const char *leaf=strrchr(path,'/');
+  return leaf && (!_stricmp(leaf+1,"U_TripWireBomb") || !_stricmp(leaf+1,"U_TripWireGas") ||
+                  !_stricmp(leaf+1,"U_TripWireBurn"));
+}
+
 static bool gadget_is_banned(const char *path) {
-  return path_in_list(path,banned_gadgets,gadget_count);
+  if (path_in_list(path,banned_gadgets,gadget_count)) return true;
+  if (gadget_count && is_tripwire(path))
+    for (unsigned i=0;i<gadget_count;i++)
+      if (!_stricmp(banned_gadgets[i],"TripWire")) return true;
+  return false;
 }
 
 /* Native candidate veto: TRUE rejects the candidate and the builder tries the

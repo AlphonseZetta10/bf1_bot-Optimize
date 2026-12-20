@@ -90,10 +90,10 @@ const PARAM_LABELS = {
 };
 
 const MOD_SWITCH_LABELS = {
-  EngineProcessors: "引擎处理器数量（单人实验）",
+  EngineProcessors: "引擎处理器数量（实验）",
   SimulationCores: "按负载优先调度模拟线程",
   AimErrorBoost: "增强步兵瞄准误差",
-  CavalryFocusLimit: "同时追踪上限（人）",
+  CavalryFocusLimit: "同时集火上限（人）",
   HorseAimPercent: "瞄向马身的概率（%）",
   CavalryLagMs: "跟枪延迟（毫秒）",
   ArmorResponse: "反装甲响应", Squad: "人机小队编号", TeamPriority: "满员换边", DriverDelay: "接替驾驶等待（毫秒）", PreferFastCores: "优先使用高性能核心", SeatPriority: "人机让座与补位", RandomBotNames: "随机人机名", AutoBoard: "自动登车",
@@ -136,7 +136,7 @@ Object.assign(PARAM_LABELS, MOD_SWITCH_LABELS, TICKETS, {
   match_mode: "游戏模式", mode: "地图轮换模式", bots: "人机数量", target_score: "征服目标分数",
   GrenadeTiming: "投掷节奏与密集接敌", TeamSupport: "普通医疗与补弹", MortarLimits: "迫击炮限额与间隔",
   FixedMG: "固定机枪使用", VaultTiming: "翻越判定与重试",
-  Enable60Hz: "服务器刷新率", AimErrorPercent: "瞄准误差（%）", UnlockAll: "玩家装备解锁", MaxVehicleCrewPerTeam: "每队载具乘员上限",
+  UseDedicatedServer: "使用独立服务器进入对局", Enable60Hz: "服务器刷新率", AimErrorPercent: "瞄准误差（%）", UnlockAll: "玩家装备解锁", MaxVehicleCrewPerTeam: "每队载具乘员上限",
   defender_reinforcements: "防守方增援", bot_names: "人机名单", mortar_enabled: "允许部署迫击炮",
 });
 
@@ -330,7 +330,7 @@ function setQuickRule(config, id, on, base) {
 
 const $ = id => document.getElementById(id);
 const app = {
-  tab: "quick", playMode: "solo", config: null, base: null, schema: null, presets: [], equipment: null, busy: false,
+  tab: "quick", playMode: "solo", serverOptimized:true, serverRoster:null, config: null, base: null, schema: null, presets: [], equipment: null, busy: false,
   gameDir: "", inspect: null, compatibility: null, capabilities: {}, options: null, restoreGameplay: false,
   online: false, initialized: false, preview: null, revision: 0, logRequest: 0, timer: null,
   controls: [], labels: new Map(), scene: "", invalid: new Set(),
@@ -404,7 +404,7 @@ function set(path, value, config = app.config) {
 }
 function available(...keys) {
   return Boolean(app.compatibility && app.compatibility.mode !== "blocked" &&
-    keys.every(k => app.capabilities[k]?.available === true && (!app.capabilities[k].solo_only || app.playMode === "solo")));
+    keys.every(k => app.capabilities[k]?.available === true && (!app.capabilities[k].isolated || app.playMode === "solo" || alphaServer())));
 }
 function reason(...keys) {
   return keys.map(key => app.capabilities[key]?.reason).find(Boolean) ||
@@ -424,6 +424,7 @@ function supported(path) {
   if (group === "mod_config") {
     if (!available("mod_config")) return false;
     if (key === "bots") return available("bots", "Count");
+    if (key === "UseDedicatedServer") return playMode() === "host" && available(key);
     if (key === "match_mode") return available(key);
     if (subkey === "BayonetCharge") return available(subkey);
     return subkey ? available("bot_switches", subkey) : available(key);
@@ -434,7 +435,7 @@ function supported(path) {
   return legacy(group);
 }
 function versionName(version) {
-  return ({"v0.4-alpha":"v0.4 Alpha", "v0.4-test5":"v0.4 测试5", "v0.4-test4":"v0.4 测试4", "v0.3":"v0.3", proxy:"项目代理", unknown:"无法认证", unsafe:"文件异常", missing:"缺失"})[version] || "未检测";
+  return ({"v0.5-alpha":"v0.5 Alpha", "v0.4-alpha":"v0.4 Alpha", "v0.4-test5":"v0.4 测试5", "v0.4-test4":"v0.4 测试4", "v0.3":"v0.3", proxy:"项目代理", unknown:"无法认证", unsafe:"文件异常", missing:"缺失"})[version] || "未检测";
 }
 function dirty() {
   return app.invalid.size > 0 || app.restoreGameplay || signatureOf(app.config) !== signatureOf(app.base);
@@ -567,6 +568,7 @@ function search() {
 }
 
 function labelFor(path, spec) {
+  if (alphaServer() && path === "mod_config.FixedYield") return "控制台请求固定设施让位";
   const key = path.split(".").at(-1);
   const suffix = key.endsWith("_ticks") ? "tick" : key.endsWith("_seconds") ? "秒" :
     key.endsWith("_m") ? "米" : key.endsWith("_ms") ? "毫秒" : "";
@@ -605,7 +607,7 @@ function field(path, spec = get(path, app.schema), title = labelFor(path, spec))
     input.type = "number";
     input.min = spec.min;
     input.max = spec.max;
-    input.step = spec.type === "int" ? "1" : "any";
+    input.step = String(spec.step ?? (spec.type === "int" ? "1" : "any"));
     input.required = !nullable;
     input.placeholder = rule ? "默认 " + spec.initial : nullable ? (nativeMode() ? "由 MSK 决定" : "保留原值") : spec.min + "–" + spec.max;
   } else input.type = "text";
@@ -949,16 +951,20 @@ const OFFLINE_KEYS = {...tuningGroups,...tuningInfo,ExitEmpty:true};
 const priorityKeys = ["TeamPriority","SeatPriority","RandomBotNames","DriverDelay","PreferFastCores"];
 const cavalryKeys = ["CavalryFocusLimit","HorseAimPercent","CavalryLagMs"];
 const loadoutKeys = ["EliteBots","ElitePerTeam","EliteCooldown","EliteMask","banned_weapons","banned_gadgets"];
-const ruleKeys = () => Object.keys(app.schema.mod_config).filter(k => app.schema.mod_config[k]?.rule);
+const ruleKeys = () => Object.keys(app.schema.mod_config).filter(k => app.schema.mod_config[k]?.rule && supported("mod_config."+k));
+const oldTuningKeys = () => Object.keys(OFFLINE_KEYS).filter(k => supported("mod_config."+k));
 const loadoutPath = path => path.startsWith("mod_config.") && (loadoutKeys.includes(path.slice(11)) ||
   available("test5_rules") && app.schema.mod_config[path.slice(11)]?.live === true);
 function applyTime() {
   const items = changes();
-  if (alphaSolo()) {
-    const combat = ["AimErrorPercent","AimErrorBoost",...cavalryKeys,...damageKeys].map(k => "mod_config." + k);
-    const live = items.filter(item => combat.includes(item.path)).length;
-    if (live) return live === items.length ? "部署后本版单人对局自动更新，重新扫描可看记录" :
-      "部署后本版单人伤害与瞄准自动更新，配装随重生更新，其他设置下次启动生效";
+  if (alphaAI()) {
+    const combat = ["AimErrorPercent","AimErrorBoost",...cavalryKeys,...damageKeys];
+    if (alpha5Host()) combat.push("TeamPriority","SeatPriority","DriverDelay","GlobalDriver","FixedYield",
+      "vehicle_spawn_grace_ms","bot_extra_seconds","smoke_sight","shotgun_reaction_ms",
+      "SampleMovement","observe_combat",...Object.keys(app.schema.vehicle_claims));
+    const live = items.filter(item => item.path.startsWith("mod_config.") && combat.includes(item.path.slice(11))).length;
+    if (live) return live === items.length ? "部署后当前对局自动更新，重新扫描可看记录" :
+      "部署后战斗规则自动更新，配装随重生更新，启动参数下次开局生效";
   }
   const count = items.filter(item => loadoutPath(item.path)).length;
   if (!count) return "部署后下次启动生效";
@@ -969,11 +975,12 @@ function applyTime() {
 function buildCombat() {
   app.priorityResult = null;
   app.cavalryResult = null;
+  const host = alpha5Host();
   const root = $("combatSettings");
   root.replaceChildren();
-  $("combatUnavailable").hidden = app.compatibility?.upstream === "v0.4-alpha" || available("test5_ai") || legacy("modules", "rules");
-  if (available("test5_diy")) buildTuning(root);
-  else if (available("test5_ai")) {
+  $("combatUnavailable").hidden = available("friends") || available("test5_ai") || legacy("modules", "rules");
+  if (available("test5_diy","GrenadeTiming")) buildTuning(root);
+  else if (available("test5_ai","GrenadeTiming")) {
     const ai = card("测试5 · 离线人机优化");
     ai.append(make("p", "", "五组默认开启。选择关闭可单独恢复原生行为，部署后下次启动生效。冷却按服务器 tick 计算。"),
       groupFields("mod_config", ["GrenadeTiming","TeamSupport","MortarLimits","FixedMG","VaultTiming"]));
@@ -981,27 +988,33 @@ function buildCombat() {
   }
   $("combatReason").textContent = reason("modules", "rules");
   if (legacy("rules") || legacy("modules") || supported("mod_config.AimErrorPercent")) {
-    const core = card("战斗行为与难度");
+    const core = card(host ? "步兵瞄准与烟雾" : "战斗行为与难度");
+    app.sightSettings = core;
     root.append(core);
     const main = fieldGroup();
     if (supported("mod_config.AimErrorPercent")) main.append(field("mod_config.AimErrorPercent"));
     if (available("test5_rules")) {
       main.append(field("mod_config.shotgun_reaction_ms"),field("mod_config.smoke_sight"));
-      main.append(make("p","","首枪反应窗只影响 8 米内刚发现你的霰弹枪人机。烟雾遮挡按投掷记录估算，烟幕后远处暂停开火、近处间歇盲射。"));
+      main.append(make("p","",host ?
+        "霰弹枪首枪延迟只影响 8 米内的真人目标。烟雾弹起爆后，步兵人机视线穿过烟区就会暂停跟枪和开火。" :
+        "首枪反应窗只影响 8 米内刚发现你的霰弹枪人机。烟雾遮挡按投掷记录估算，远处暂停开火，近处间歇盲射。"));
     }
     if (legacy("rules")) main.append(field("rules.shotgun_reaction_ms"), field("rules.smoke_sight"));
     core.append(main);
-    if (alphaSolo() && supported("mod_config.AimErrorBoost")) {
+    if (alphaAI() && supported("mod_config.AimErrorBoost")) {
       const note = make("p","");
       core.append(field("mod_config.AimErrorBoost"),note,
-        make("small","",app.inspect?.aim_log || "单人进图后重新扫描，查看上次步兵瞄准采样。"));
+        battleReading("aim_log","等待步兵开火记录。"), button(host ? "刷新开火与烟雾记录" : "刷新瞄准记录", refreshBattleReport, "link"));
       app.controls.push(() => {
         const pct = get("mod_config.AimErrorPercent") ?? 100;
         const boost = settingValue("mod_config.AimErrorBoost") && pct > 100;
+        const extra = pct - 100;
         note.textContent = "基础误差为原版的 " + Number((pct/100).toFixed(2)) + " 倍。" +
+          (boost && host ? "发现新目标后等待约 " + Math.floor(extra*140/100) + "–" + Math.floor(extra*220/100) +
+            " 毫秒再开火，跟枪放慢，每轮连射间隔约 " + Math.floor(extra*1.5) + " 毫秒。" : "") +
           (boost ? "步兵发出开火指令时，每人另有独立偏移，每 0.35 秒更新。数值越高，偏移范围越大。" :
             "开启增强并将误差调到 100% 以上，可让人机更容易打偏。") +
-          "部署后单人对局自动更新。";
+          "部署后当前对局自动更新。";
       });
     } else if (nativeMode()) core.append(make("p", "", "瞄准误差越大，人机通常越容易打偏。100% 是旧版基准，当前版本的实际倍率还需进图验证。"));
     if (available("test5_diy")) {
@@ -1029,17 +1042,18 @@ function buildCombat() {
       root.append(movement);
     }
   }
-  if (alphaSolo() && supported("mod_config.CavalryFocusLimit")) {
+  if (alphaAI() && supported("mod_config.CavalryFocusLimit")) {
     const cavalry = card("人机对骑兵的瞄准与集火");
+    app.cavalrySettings = cavalry;
     const summary = make("p", "");
     const reset = enabled => {
       for (const key of cavalryKeys) putSetting("mod_config." + key, enabled ? app.schema.mod_config[key].initial : 0);
       edit();
     };
-    app.cavalryResult = make("small", "", app.inspect?.cavalry_log || "进图骑马后可刷新记录，查看针对你的步兵火力。");
+    app.cavalryResult = make("small", "", battleReport()?.cavalry_log || "进图后可刷新记录，查看步兵人机对真人骑兵的追踪情况。");
     app.controls.push(() => {
       const [limit, horse, lag] = cavalryKeys.map(key => settingValue("mod_config." + key));
-      summary.textContent = (limit ? "每名骑兵最多被 " + limit + " 名步兵人机同时追踪，多出的人机会继续找其他目标。" : "不限制集火人数。") +
+      summary.textContent = (limit ? "每名骑兵最多被 " + limit + " 名步兵人机同时集火。" : "不限制集火人数。") +
         (horse ? "约 " + horse + "% 的射击轮次瞄向马身。" : "不额外压低瞄点。") +
         (lag ? "骑兵横向移动时，跟枪落后约 " + lag + " 毫秒。" : "不额外延迟跟枪。");
     });
@@ -1051,15 +1065,19 @@ function buildCombat() {
   }
   if (nativeMode() && available("bot_switches")) {
     if (supported("mod_config.Squad") && app.schema.mod_config.Squad) {
-      const squads = card("小队分配");
+      const squads = card(host ? "换边与小队分配" : "小队分配");
+      app.teamSettings = squads;
       squads.append(make("p", "", "推荐填 0，让人机自动分到多个小队。填 1 会集中申请苹果小队，满员后其他人机可能没有小队。单独指定过编号的人机优先遵循各自设置。"),
         field("mod_config.Squad"), button("恢复自动分队", () => { putSetting("mod_config.Squad", 0); edit(); }));
       if (available("test5_priority")) {
-        const result = make("small", "", app.inspect?.priority_log || "首次开局后可在此查看识别结果。");
+        const result = make("small", "", battleReport()?.priority_log || "首次开局后可在此查看识别结果。");
         app.priorityResult = result;
-        squads.append(groupFields("mod_config", ["TeamPriority","RandomBotNames"]),
-          make("p", "", "部署前点「更换队伍」，或在未出生时按 F10。对方满员时与一名未上车的人机互换。必要时会退出原小队。换边后稍等一秒，再刷新查看结果。"),
+        squads.append(field("mod_config.TeamPriority",undefined,host ? "自由换边（F10）" : "满员换边"),
+          make("p", "", host ? "按 F10 或在游戏中申请换队。步行和乘车时也能换边，当前角色会退出并重新部署。优先与对面普通人机互换。" +
+            (alphaServer() ? "本机请从控制台加入。多人时先在「快速开局」刷新真人名单并绑定自己的槽位。开服者可直接为选中玩家提交换边请求。" : "") :
+            "部署前点「更换队伍」，或在未出生时按 F10。对方满员时与一名未上车的人机互换。"),
           result, button("刷新换边记录", refreshBattleReport, "link"));
+        squads.append(field("mod_config.RandomBotNames"));
       }
       root.append(squads);
     }
@@ -1305,10 +1323,10 @@ function buildRules() {
   $("rulesReason").textContent = reason("rules", "vehicle_claims", "modules", "spot");
   if (available("test5_rules")) {
     const previous = Object.entries(app.inspect?.legacy_rules || {}).filter(([k,v]) =>
-      get("mod_config."+k) == null && v !== settingValue("mod_config."+k));
+      supported("mod_config."+k) && get("mod_config."+k) == null && v !== settingValue("mod_config."+k));
     if (previous.length) {
       const old = card("找到了旧版玩法设置");
-      old.append(make("p","","仅填补尚未设置的项目，保留你在测试 5 改过的值。点导入后先看变更，部署才会写入游戏。"),
+      old.append(make("p","","仅填补当前模式尚未设置的项目。点导入后先看变更，部署才会写入游戏。"),
         make("small","",previous.map(([k,v]) => labelFor("mod_config."+k,get("mod_config."+k,app.schema))+" "+displayValue("mod_config."+k,v)).join(" · ")),
         button("导入旧版设置（"+previous.length+" 项）", () => {
           const pending=previous.filter(([k]) => get("mod_config."+k) == null);
@@ -1339,12 +1357,13 @@ function buildRules() {
   }
   if (legacy("rules") || available("test5_rules")) {
     const panel = card("士兵伤害倍率");
+    app.damageSettings = panel;
     const preview = make("div", "damage");
     preview.setAttribute("aria-label", "预计伤害倍率");
     preview.setAttribute("role", "status");
     panel.append(groupFields(available("test5_rules") ? "mod_config" : "rules", damageKeys), preview);
-    if (alphaSolo()) panel.append(make("p","","上方预览为全局与分项相乘。只让自己输出双倍时，玩家造成伤害填 200%，其余三项填 100%。部署后在本版单人对局自动更新。"),
-      make("small","",app.inspect?.damage_log || "进图并命中人机后重新扫描，查看上次处理记录。"));
+    if (alphaAI()) panel.append(make("p","",alphaServer() ? "倍率作用于两队的真人与人机交战及人机互伤。真人之间保留原始伤害。部署后对局自动更新。" : "上方预览为全局与分项相乘。只让自己输出双倍时，玩家造成伤害填 200%，其余三项填 100%。部署后在本版单人对局自动更新。"),
+      battleReading("damage_log","等待士兵受击记录。"), button("刷新伤害记录", refreshBattleReport, "link"));
     app.controls.push(() => {
       const r = available("test5_rules") ? Object.fromEntries(damageKeys.map(k => [k, settingValue("mod_config."+k)])) : app.config.rules;
       preview.replaceChildren(...damageKeys.slice(1).map((k, i) => {
@@ -1362,7 +1381,9 @@ function buildRules() {
     }
     if (available("test5_priority")) {
       panel.append(field("mod_config.SeatPriority"), field("mod_config.DriverDelay"),
-        make("p", "", "按 F1–F8 选择座位。若同队人机占座，它会尝试让座，再坐到你原来的位置。满载时人机会先下车。你从驾驶位换到空座后，默认等 1500 毫秒再让同车人机接手。此项与附近步兵自动登车分开设置，重启离线游戏后生效。"));
+        make("p", "", alpha5Host() ? "F1–F8 换座，F9 上下己方巨兽。只有同队人机会让座。从驾驶位换到空座后，同车人机按上方等待时间接替。" +
+          (alphaServer() ? "通过本机加入后可用快捷键，开服者也能从真人名单请求操作。" : "") :
+          "按 F1–F8 选择座位。若同队人机占座，它会尝试让座，再坐到你原来的位置。满载时人机会先下车。"));
     }
     panel.append(make("p", "", "每队分别限制载具乘员人数。未指定的行为由 MSK 决定，关闭自动登车不会关闭载具驾驶。"));
     if (supported("mod_config.MaxVehicleCrewPerTeam")) panel.append(field("mod_config.MaxVehicleCrewPerTeam"));
@@ -1372,21 +1393,22 @@ function buildRules() {
   }
   if (available("test5_priority")) {
     const cpu = card("处理器调度");
-    if (alphaSolo() && supported("mod_config.SimulationCores")) {
+    if (alphaAI() && supported("mod_config.SimulationCores")) {
       const tune = large => {
-        const tuning = {Enable60Hz:false, EngineProcessors:0, PreferFastCores:false, SimulationCores:true, VaultTiming:true,
-          VaultFail:24, VaultProbe:12};
+        const tuning = {Enable60Hz:false, EngineProcessors:0, PreferFastCores:false, SimulationCores:true};
+        if (available("VaultTiming")) Object.assign(tuning,{VaultTiming:true,VaultFail:24,VaultProbe:12});
         if (large) tuning.bots = Math.max(128, get("mod_config.bots") ?? 0);
         for (const [key,value] of Object.entries(tuning)) putSetting("mod_config." + key, value);
         edit();
       };
       cpu.append(button("按当前人数优化", () => tune(false)),
         button("应用 128+ 人机设置", () => tune(true)),
-        make("p", "", "首次使用建议保留当前人数。128+ 会把不足 128 的人数补到 128。两项均使用 30 Hz 单人服务器、自动线程数，关闭全进程优选。翻越失败后等 24 步再寻路，探测间隔 12 步，拥堵处改道可能稍慢。保存并重启单人游戏生效。"),
+        make("p", "", "128+ 会把不足 128 的人数补到 128。两项均使用 30 Hz、自动线程数和模拟线程优选，关闭全进程优选。" +
+          (available("VaultTiming") ? "翻越失败后等 24 步再寻路，探测间隔 12 步。" : "") + "部署后重启当前模式生效。"),
         field("mod_config.SimulationCores"), make("p", "", "模拟线程持续繁忙时，优先使用性能核或缓存更大的核心。负载下降后自动撤回。核心无明显差异时由 Windows 调度。下方全进程优选开启时优先于此项。"));
     }
-    if (alphaSolo() && supported("mod_config.EngineProcessors")) {
-      cpu.append(field("mod_config.EngineProcessors"), make("p", "", "0 让引擎自动检测。按 4 递增，最高 24。仅影响单人下次启动，实际并行度取决于引擎。若卡顿加重，改回 0 并重启。"));
+    if (alphaAI() && supported("mod_config.EngineProcessors")) {
+      cpu.append(field("mod_config.EngineProcessors"), make("p", "", "0 让引擎自动检测。按 4 递增，最高 24。仅影响当前模式下次启动，实际并行度取决于引擎。若卡顿加重，改回 0 并重启。"));
     }
     cpu.append(field("mod_config.PreferFastCores"), make("p", "", "默认关闭。开启后，Windows 会尝试优先使用大缓存或高性能核心。同构处理器保持原有调度，重启离线游戏生效。"));
     if (available("test5_rules")) cpu.append(groupFields("mod_config", ["high_precision_timer","boost_priority","disable_power_throttling"]),
@@ -1394,20 +1416,22 @@ function buildRules() {
     root.append(cpu);
   }
   if (available("test5_rules")) {
-    const fixed = card("固定设施与迫击炮");
-    fixed.append(groupFields("mod_config", ["aim_accuracy_pct","use_frequency_pct","FixedYield","aa_acquisition_m","fixed_aa_pause_ticks","enable_bl9_howitzer"]),
-      make("p", "", "精度 100 沿用 MSK，调低后增加随机偏移。固定设施频率 0 禁用，100 沿用 MSK，最高 200。步行到同队设施 3 米内按住 E，可请求一名人机离座。"));
-    fixed.append(make("p","","飞机机组优先范围填 0 沿用 MSK。防空炮每 32 个模拟 tick 中停火 0–31 个，数值越大，持续火力越低。"));
+    const old = available("aim_accuracy_pct");
+    const fixed = card(old ? "固定设施与迫击炮" : "固定设施与驾驶位");
+    fixed.append(groupFields("mod_config", ["aim_accuracy_pct","use_frequency_pct","FixedYield","aa_acquisition_m","fixed_aa_pause_ticks","enable_bl9_howitzer"].filter(k => available(k))),
+      make("p", "", "步行到同队设施 3 米内按住 E，可请求一名人机离座。" + (alphaServer() ? "开服者也可在真人名单中请求。" : "")));
+    if (old) fixed.append(make("p","","迫击炮精度和固定设施频率 100 沿用 MSK。防空炮每 32 个模拟 tick 中停火 0–31 个。"));
+    const grace = old ? card("部署与出生点") : fixed;
+    grace.append(field("mod_config.vehicle_spawn_grace_ms",undefined,old ? undefined : "空驾驶位预留（毫秒）"),
+      make("p","",old ? "同队人机发现新的空闲部署点后开始计时。" : "同队人机首次尝试接手空驾驶位时开始计时。5000 毫秒保留 5 秒，0 关闭。"));
+    if (available("OpsCrowding")) grace.append(field("mod_config.OpsCrowding"),make("p","","行动模式下优先考虑友军较少的出生点。"));
     root.append(fixed);
-    const grace=card("部署与出生点");
-    grace.append(field("mod_config.vehicle_spawn_grace_ms"), make("p","","建议先试 5000 毫秒。同队人机发现新的空闲部署点后，会为你留出 5 秒。"));
-    grace.append(field("mod_config.OpsCrowding"),make("p","","行动模式下，人机会优先考虑周围友军较少的可用出生点。"));
-    root.append(grace);
+    if (old) root.append(grace);
     buildVehicles(root,"mod_config");
     const monitor = card("对局采样");
-    monitor.append(field("mod_config.SampleMovement"),make("p","",app.inspect?.movement_log || "记录人机数量、移动和角色变化，不记录姓名或位置。开启后重启游戏。"),
-      field("mod_config.observe_combat"),make("p","",app.inspect?.combat_log || "每 5 秒分别统计玩家打出、受到、人机互伤与其他受击。次数不代表击杀数。"),
-      make("small","",app.inspect?.rules_log || "开局后重新扫描游戏目录，可查看上次规则加载结果。"));
+    monitor.append(field("mod_config.SampleMovement"),battleReading("movement_log","记录人机数量、移动和角色变化，不记录姓名或位置。开启后重启游戏。"),
+      field("mod_config.observe_combat"),battleReading("combat_log","每 5 秒分别统计玩家打出、受到、人机互伤与其他受击。次数不代表击杀数。"),
+      battleReading("rules_log","开局后刷新，查看对应模式上次加载结果。"),button("刷新对局记录",refreshBattleReport,"link"));
     root.append(monitor);
   }
   if (legacy("vehicle_claims")) buildVehicles(root);
@@ -1467,12 +1491,23 @@ function eliteNames(mask) {
   const bits = app.schema.elite_masks;
   return Object.keys(ELITES).filter(key => (mask & bits[key]) !== 0).sort((a,b) => bits[a] - bits[b]);
 }
+function battleReading(key, empty) {
+  const node = make("small","battle-reading");
+  node.setAttribute("role","status");
+  const refresh = () => { node.textContent = battleReport()?.[key] || empty; };
+  app.readings.push(refresh);
+  refresh();
+  return node;
+}
 function refreshBattleReport() {
   return single(async () => {
-    const info = await api("POST","/api/game-dir/inspect",{game_dir:app.gameDir});
-    if (app.inspect) Object.assign(app.inspect, {loadout_log:info.loadout_log, priority_log:info.priority_log, cavalry_log:info.cavalry_log});
-    if (app.cavalryResult) app.cavalryResult.textContent = info.cavalry_log || "等待本版单人对局采样。";
-    $("loadoutStatus").textContent = info.loadout_log || info.test5_last_run || "暂无游戏读取记录。";
+    app.inspect = await api("POST","/api/game-dir/inspect",{game_dir:app.gameDir});
+    const info = battleReport() ?? {};
+    for (const refresh of app.readings) refresh();
+    renderStatus();
+    renderInspection();
+    if (app.cavalryResult) app.cavalryResult.textContent = info.cavalry_log || "等待当前对局采样。";
+    $("loadoutStatus").textContent = battleReport()?.loadout_log || battleReport()?.test5_last_run || "暂无游戏读取记录。";
     const priority = app.priorityResult;
     if (priority) priority.textContent = info.priority_log || "暂无换边记录。";
   }, "读取对局记录…");
@@ -1481,16 +1516,23 @@ function buildElites() {
   const limits = $("eliteLimits"), classes = $("eliteClasses");
   limits.replaceChildren();
   classes.replaceChildren();
+  const players = available("ElitePlayers");
+  $("playerEliteHint").hidden = !players;
   $("loadoutReport").hidden = !available("test5_loadout");
   if (available("test5_loadout")) {
     const status = $("loadoutStatus");
-    status.textContent = app.inspect?.loadout_log || "暂无游戏读取记录。开局后可刷新核对。";
+    status.textContent = battleReport()?.loadout_log || "暂无游戏读取记录。开局后可刷新核对。";
     $("loadoutRefresh").onclick = refreshBattleReport;
     const maskPath = "mod_config.EliteMask";
     app.labels.set(maskPath,"允许出场的精英兵");
     const enabled = nativeChoice("mod_config.EliteBots", "人机精英兵");
-    const note = make("p","","人机使用地图内置精英职业，无需 Frosty。点「部署配置」后从下次获准出生开始分配。进图后点「刷新游戏记录」核对出场人数。");
-    $("eliteSides").replaceChildren(enabled,note);
+    if (players) {
+      $("eliteSides").replaceChildren(nativeChoice("mod_config.ElitePlayers", "玩家精英兵"), enabled);
+      $("playerEliteHint").textContent = "重启后，在部署界面选精英职业和步兵出生点。下方名额、冷却和职业限制只管人机。" +
+        (alphaServer() ? "本机加入自动同步。好友加入时需勾选「房主已开启玩家精英兵」。" : "");
+    } else {
+      $("eliteSides").replaceChildren(enabled,make("p","","人机使用地图内置精英职业。部署配置后，下次出生生效。"));
+    }
     limits.append(tuneNumber("ElitePerTeam",["每队名额","人","首次建议每队 1 人。"]),
                   tuneNumber("EliteCooldown",["名额冷却","秒","已确认的精英兵离场后开始计时。未能出场不扣冷却。"]));
     for (const [key,title] of Object.entries(ELITES)) {
@@ -1513,8 +1555,9 @@ function buildElites() {
       const active = settingValue("mod_config.EliteBots");
       const count = eliteNames(settingValue(maskPath)).length;
       const brief = !active ? "关闭" : !count ? "未选职业" : "每队最多 " + settingValue("mod_config.ElitePerTeam") + " 人";
-      $("eliteProfile").textContent = brief + " · 已选 " + count + " 种";
-      $("eliteBrief").textContent = "人机精英兵 · " + brief + " →";
+      $("eliteProfile").textContent = "人机" + brief + (active ? " · 已选 " + count + " 种" : "");
+      const player = players ? "玩家" + (settingValue("mod_config.ElitePlayers") ? "开启" : "关闭") + " · " : "";
+      $("eliteBrief").textContent = "精英兵 · " + player + "人机" + brief + " →";
       const empty = settingValue("mod_config.bots") === 0;
       $("eliteWarning").hidden = !active || (count > 0 && !empty);
       $("eliteWarning").textContent = empty ? "人机数量是 0。请先到「快速开局」增加人机数量，再部署。" : "至少选一个职业才能部署精英兵。";
@@ -1576,7 +1619,7 @@ function eliteConflict(profile) {
 }
 function renderElites(profile) {
   const loadout = available("test5_loadout");
-  $("eliteTitle").textContent = loadout ? "人机精英兵" : "精英兵";
+  $("eliteTitle").textContent = loadout && !available("ElitePlayers") ? "人机精英兵" : "精英兵";
   $("eliteCard").hidden = $("eliteBrief").hidden = available("test5_diy") && !loadout;
   if (available("test5_diy")) return;
   const kit = app.config.elite_kits;
@@ -1647,8 +1690,26 @@ function friendEndpoint() {
       ["0","127"].includes(parts[0]) || Number(parts[0]) >= 224 || port < 1 || port > 65535) return null;
   return match[1] + ":" + port;
 }
-function alphaSolo() {
-  return app.capabilities?.test5_ai?.solo_only === true && available("test5_ai");
+function alphaServer(mode = app.playMode, enabled = app.serverOptimized) {
+  return mode === "server" && enabled && app.capabilities?.server_ai?.available === true;
+}
+function alphaAI() {
+  return app.capabilities?.test5_ai?.isolated === true && available("test5_ai");
+}
+function alpha5Host() {
+  return alphaAI() && app.compatibility.upstream === "v0.5-alpha";
+}
+function draftKey(mode = app.playMode, enabled = app.serverOptimized) {
+  return mode === "solo" ? "solo" : alphaServer(mode, enabled) ? "server" : "online";
+}
+function draftName() {
+  return {solo:"单人配置", server:"独立服配置", online:"联机配置"}[draftKey()];
+}
+function isolatedOptions() {
+  return alphaServer() ? {alpha_server:true} : alphaAI() ? {alpha_solo:true} : {};
+}
+function battleReport() {
+  return alphaServer() ? app.inspect?.server_report : app.inspect;
 }
 function soloProblem() {
   return playMode() === "solo" && app.compatibility?.solo_problem;
@@ -1659,15 +1720,31 @@ function playMode() {
 function renderFriends() {
   $("friendCard").hidden = !available("friends");
   const mode = playMode();
-  for (const [key, id] of [["solo","playSolo"],["host","playHost"],["join","playJoin"]]) {
+  const dedicated = available("UseDedicatedServer");
+  $("playServer").hidden = !dedicated;
+  $("serverGuide").hidden = !dedicated || mode !== "server";
+  $("serverTuned").disabled = !available("server_ai");
+  $("serverTuned").setAttribute("aria-pressed", String(alphaServer()));
+  $("serverNative").setAttribute("aria-pressed", String(!alphaServer()));
+  $("serverTools").hidden = !alphaServer();
+  $("serverHint").textContent = alphaServer() ?
+    "独立服首次继承单人调校，之后单独保存设置和进度。下方按钮只开服。服务端就绪后可加入本机，好友通过房主地址连接。" :
+    (available("server_ai") ? "原生开服使用根目录的联机配置。人机优化仅在选择「开启人机优化」时生效。" : reason("server_ai"));
+  $("dedicatedHint").hidden = !dedicated;
+  $("friendCard").classList.toggle("with-server", dedicated);
+  for (const [key, id] of [["solo","playSolo"],["host","playHost"],["server","playServer"],["join","playJoin"]]) {
     $(id).setAttribute("aria-pressed", String(mode === key));
   }
   $("soloGuide").hidden = mode !== "solo";
-  $("soloGuide").textContent = soloProblem() ? "请完整解压到新目录并重新运行「一键安装.bat」。" : alphaSolo() ?
+  $("soloGuide").textContent = soloProblem() ? "请完整解压到新目录并重新运行「一键安装.bat」。" : dedicated && alphaAI() ?
+    "单人由本机模拟，设置和进度独立保存。切换到独立服后可单独调参。" : alphaAI() ?
     "单人使用独立配置。原游戏资源即可启用人机调校、医疗与补弹、精英兵、换边、换座和装备禁用。" :
     "按本机设置开局，不连接好友。每次打开控制台默认选中此项。";
+  if (available("horse_report") && mode === "solo") $("soloGuide").textContent += " 已启用马匹受击修正。";
   $("hostGuide").hidden = mode !== "host";
   $("joinGuide").hidden = mode !== "join";
+  $("joinEliteOption").hidden = mode !== "join" || app.capabilities?.ElitePlayers?.available !== true;
+  if ($("joinEliteOption").hidden) $("joinElitePlayers").checked = false;
   if (mode === "join") {
     const address = friendEndpoint();
     const invalid = Boolean($("friendAddress").value.trim()) && !address;
@@ -1678,18 +1755,20 @@ function renderFriends() {
       "也可以只填 IPv4，默认端口 25200。加入时不部署本机对局设置。";
   }
 }
-function choosePlayMode(mode) {
-  const key = m => m === "solo" ? "solo" : "online";
-  if (app.drafts && key(mode) !== key(app.playMode)) {
-    app.drafts[key(app.playMode)] = {config:app.config, base:app.base, restoreGameplay:app.restoreGameplay, scene:app.scene};
+function choosePlayMode(mode, optimized = app.serverOptimized) {
+  const before = draftKey(), next = draftKey(mode, optimized);
+  if (app.drafts && next !== before) {
+    app.drafts[before] = {config:app.config, base:app.base, restoreGameplay:app.restoreGameplay, scene:app.scene};
     app.playMode = mode;
-    Object.assign(app, app.drafts[key(mode)]);
-    source(alphaSolo() ? "单人配置" : "联机配置", app.gameDir);
+    app.serverOptimized = optimized;
+    Object.assign(app, app.drafts[next]);
+    source(draftName(), app.gameDir);
     renderInspection();
     buildControls();
     runPreview().catch(disconnected);
   }
   app.playMode = mode;
+  app.serverOptimized = optimized;
   renderStatus();
   updateActions();
   if (mode === "join") $("friendAddress").focus();
@@ -1714,16 +1793,59 @@ async function listAddresses() {
     throw error;
   }
 }
+function serverActions() {
+  const player = app.serverRoster.players.find(p => p.slot === Number($("serverPlayer").value));
+  const labels = {1:player.deployed || player.mounted ? "换边并重新部署" : "请求换边", 2:"固定设施让位", 11:"登上己方巨兽", 12:"离开战争巨兽", 13:"绑定本机快捷键"};
+  const entries = player.actions.map(n => [String(n), labels[n] || "请求座位 " + (n - 2)]);
+  if (!entries.length) entries.push(["", "当前状态无可用操作"]);
+  options($("serverAction"), entries, entries[0][0]);
+  $("submitServerRequest").disabled = !player.actions.length;
+}
+async function refreshServerPlayers(submit = false) {
+  const body = {game_dir:app.gameDir};
+  if (submit) {
+    const player = app.serverRoster.players.find(p => p.slot === Number($("serverPlayer").value));
+    Object.assign(body, {pid:app.serverRoster.pid, slot:player.slot, ticket:player.ticket, action:Number($("serverAction").value)});
+  }
+  $("serverRequests").hidden = true;
+  const result = await api("POST", "/api/game/server-controls", body);
+  app.serverRoster = result;
+  const entries = result.players.map(p => [String(p.slot), "玩家槽位 " + p.slot + " · " + (p.team ? "队伍 " + p.team : "未分队") +
+    " · " + (p.giant ? "巨兽" : p.mounted ? "乘车" : p.deployed ? "步行" : "未部署") + (p.shortcuts ? " · 本机快捷键" : "")]);
+  $("serverPlayerHint").textContent = (result.submitted ? "请求已提交，请刷新核对游戏内结果。" : "") +
+    (entries.length ? "仅显示真人。多人时选中自己的槽位并绑定本机快捷键。F10 换边会重新部署。离场、重生或换位后请刷新名单。" : "当前服务器没有真人玩家。");
+  if (entries.length) {
+    const key = String(body.slot);
+    options($("serverPlayer"), entries, entries.some(e => e[0] === key) ? key : entries[0][0]);
+    serverActions();
+    $("serverRequests").hidden = false;
+  }
+}
+async function joinLocalServer() {
+  const result = await api("POST", "/api/game/join-local", {game_dir:app.gameDir, profile:app.options.profile_key});
+  if (!result.launched) throw new LocalConnectionError("未收到本机加入回执。");
+  toast("已提交加入本机独立服请求。");
+}
 async function joinFriend() {
   const address = friendEndpoint();
   if (!scanned() || !address || playMode() !== "join") throw new Error("请先确认 Alpha 目录与房主地址。");
-  const result = await api("POST", "/api/game/join", {game_dir:app.gameDir, profile:app.options.profile_key, address});
+  const request = {game_dir:app.gameDir, profile:app.options.profile_key, address};
+  if (!$("joinEliteOption").hidden && $("joinElitePlayers").checked) request.player_elites = true;
+  const result = await api("POST", "/api/game/join", request);
   if (!result.launched) throw new LocalConnectionError("未收到启动回执，请检查游戏窗口。");
   toast("已向游戏提交加入请求，连接结果请在游戏内查看。");
 }
+function alphaClient() {
+  return available("horse_report") && ["host", "join"].includes(playMode());
+}
 function previewCommand(profile) {
-  const parts = [alphaSolo() ? "BF1BOT_Alpha_Solo/" + app.compatibility.host : app.compatibility.host];
+  const folder = alphaServer() ? "BF1BOT_Alpha_Server/" : alphaClient() ? "BF1BOT_Alpha_Client/" :
+    alphaAI() ? "BF1BOT_Alpha_Solo/" : "";
+  const parts = [folder + app.compatibility.host];
+  if (playMode() === "server") parts.push("-server");
   if (profile.data_path) parts.push('-dataPath "' + profile.data_path + '"');
+  const jobs = app.config && alphaAI() && settingValue("mod_config.EngineProcessors");
+  if (jobs) parts.push("-Thread.ProcessorCount", jobs, "-Thread.MaxProcessorCount", jobs, "-Thread.MinFreeProcessorCount", 0);
   const respawn = available("test5_rules") ? {enabled:settingValue("mod_config.RespawnEnabled"),
     seconds:settingValue("mod_config.RespawnSeconds"), apply_to_bots:true} : app.config.respawn;
   if ((legacy("respawn") || available("test5_rules")) && !stock() && respawn.enabled && respawn.apply_to_bots) {
@@ -1745,7 +1867,7 @@ function renderStatus() {
   const tuned = available("test5_ai");
   const pending = (!tuned && nativeMode()) || (c?.mode === "legacy_v03" && !legacy("hooks"));
   const nativeBots = nativeMode() && available("bot_switches");
-  const alpha = nativeMode() && c.upstream === "v0.4-alpha";
+  const alpha = nativeMode() && available("friends");
   const patch = legacy("hooks") && !stock() && c.dinput8.kind === "proxy";
   $("upstream").textContent = mixed ? "混装" : versionName(c?.upstream);
   $("upstreamInfo").textContent = mixed ? versionName(c.upstream) + " 入口" :
@@ -1772,16 +1894,17 @@ function renderStatus() {
     $("patchInfo").textContent = "请重新安装完整补丁";
   }
   if (tuned && !blocked) {
-    const last = app.inspect?.test5_last_run;
-    $("upstreamInfo").textContent = alpha ? "Alpha 单人优化" : "测试5 专用入口";
-    $("patchLight").dataset.tone = last?.includes("未通过") ? "bad" : last?.startsWith("上次加载 ") ? "good" : "warn";
-    $("patchState").textContent = "离线人机优化";
-    $("patchInfo").textContent = last || (alpha ? "单人组件已校验，等待进图" : "已安装，等待启动验证");
+    const last = battleReport()?.test5_last_run;
+    $("upstreamInfo").textContent = alphaServer() ? "Alpha 独立服优化" : alpha ? "Alpha 单人优化" : "测试5 专用入口";
+    $("patchLight").dataset.tone = /未通过|拒绝写入|校验失败|启动失败/.test(last) ? "bad" : last?.includes("未启用") ? "warn" : last?.startsWith("上次加载 ") ? "good" : "warn";
+    $("patchState").textContent = alphaServer() ? "独立服人机优化" : "离线人机优化";
+    $("patchInfo").textContent = last || (alphaServer() ? "等待独立服启动验证" : alpha ? "单人组件已校验，等待进图" : "已安装，等待启动验证");
   }
   $("patchInfo").title = pending ? reason("patch_table", "hooks") : $("patchInfo").textContent;
   const note = !c ? "首次使用请在「高级与日志」填写游戏目录，扫描后即可配置对局。" :
     conflict ? (c.reason || reason("launch")) :
-    sourceError || app.loadError || (alphaSolo() ? "单人设置和进度单独保存。开房和加入好友使用原版 Alpha，不加载单人优化。" :
+    sourceError || app.loadError || (alphaServer() ? "独立服配置保存在 BF1BOT_Alpha_Server。每位玩家都需通过修正版控制台加入，才能应用马匹受击修正。" : alphaAI() ? (available("server_ai") ? "" : "单人设置和进度单独保存。联机时不加载单人优化。") :
+    alphaClient() ? "联机客户端已启用马匹受击修正。启动时同步联机设置，进度单独保存在 BF1BOT_Alpha_Client。" :
     alpha && playMode() !== "solo" ? "联机使用原版 Alpha。房主可以调整原生参数，加入好友时不部署配置。" :
     alpha ? "Alpha 可调整对局、人机数量、瞄准误差、载具和刷新率。旧版精英兵、装备限制、自由换边与换座设置已保留，当前不生效。" : mixed && nativeMode() ? "当前以 v0.4 运行。两份上游原件均已安全保留，部署只更新原生配置，不会互相覆盖。" :
     app.inspect?.proxy_install_hint || "");
@@ -1798,7 +1921,7 @@ function renderStatus() {
   const complete = profile?.external_six_class && profile.ready && mods.length === 6;
   $("resourceInfo").textContent = !profile ? "等待扫描" : !profile.ready ? "检查未通过" :
     complete ? "6 / 6 项完整" : mods.length ? mods.length + " 项模组" : profile.profile ? "已识别目录" : "不加载 ModData";
-  $("profileStatus").textContent = app.profileError || (alphaSolo() && !profile?.profile ? "无需 Frosty，使用内置精英兵" : profile ? "仅在本机记忆" : "");
+  $("profileStatus").textContent = app.profileError || (alphaAI() && !profile?.profile ? "无需 Frosty，使用内置精英兵" : profile ? "仅在本机记忆" : "");
   const problem = profile?.reason || eliteConflict(profile);
   $("launchCommand").textContent = paired && profile?.ready ? previewCommand(profile) : "等待宿主与资源方案通过检查";
   message("profileWarning", problem || (profile?.custom && !profile.mods_json_present ? "未检测到 mods.json，仅校验目录结构。" : ""));
@@ -1810,9 +1933,28 @@ function renderStatus() {
 function buildQuick() {
   const shortcut = $("tuningShortcut");
   shortcut.hidden = !available("test5_diy");
+  const host = alpha5Host();
+  $("tab-quick").classList.toggle("host-settings", host);
+  $("goSight").hidden = $("goTeams").hidden = $("goLoadout").hidden = $("goDamage").hidden = !host;
   if (!shortcut.hidden) {
-    $("goTuning").onclick = () => switchTab("combat");
+    $("goTuning").textContent = host ? "骑兵专项" : "调整人机 →";
+    $("goSight").onclick = () => switchTab("combat", app.sightSettings);
+    $("goTeams").onclick = () => switchTab("combat", app.teamSettings);
+    $("goTuning").onclick = () => switchTab("combat", host ? app.cavalrySettings : null);
+    $("goLoadout").onclick = () => switchTab("combat", $("eliteCard"));
+    $("goDamage").onclick = () => switchTab("rules", app.damageSettings);
+    $("tuningHelp").textContent = host ? "伤害、瞄准、烟雾和 F10 换边部署后自动更新。精英与禁用清单下次配装生效。" :
+      "在「医疗与补弹」调大搜索半径可让医疗兵更主动。部署后下次启动生效。";
     app.controls.push(() => {
+      if (host) {
+        const elite = settingValue("mod_config.EliteBots") && settingValue("mod_config.EliteMask");
+        const count = banned("banned_weapons").length + banned("banned_gadgets").length;
+        const enabled = key => settingValue("mod_config." + key) ? "开" : "关";
+        $("tuningBrief").textContent = draftName() + " · F10 换边" + enabled("TeamPriority") + " · 烟雾遮挡" + enabled("smoke_sight") +
+          " · 玩家精英" + enabled("ElitePlayers") +
+          (elite ? " · 人机精英每队 " + settingValue("mod_config.ElitePerTeam") + " 人" : " · 人机精英关") + " · 禁用 " + count + " 项";
+        return;
+      }
       const count = Object.keys(tuningGroups).filter(key => settingValue("mod_config."+key)).length;
       $("tuningBrief").textContent = count + " 组使用优化 · 可调 " + Object.keys(tuningInfo).length + " 个数值";
     });
@@ -1821,6 +1963,10 @@ function buildQuick() {
   if (available("test5_loadout")) {
     $("addBots").onclick = () => { putSetting("mod_config.bots",63); edit(); };
     app.controls.push(() => { $("noBots").hidden = get("mod_config.bots") !== 0; });
+  }
+  $("dedicatedChoice").replaceChildren();
+  if (available("UseDedicatedServer") && !alphaAI()) {
+    $("dedicatedChoice").append(nativeChoice("mod_config.UseDedicatedServer", "使用独立服务器进入对局"));
   }
   const root = $("matchFields");
   root.replaceChildren();
@@ -1846,9 +1992,10 @@ function buildQuick() {
   $("scenarios").replaceChildren();
   if (nativeMode() && supported("mod_config.bots") && supported("mod_config.match_mode")) {
     const withBots = available("bot_switches", "AimErrorPercent");
-    $("sceneHint").textContent = withBots ? "第一行调整模式与人数，第二行调整人机行为" : "只调整游戏模式和人数";
+    $("sceneHint").textContent = withBots ? "上方选模式与人数，下方选人机行为" : "只调整游戏模式和人数";
     for (const [mode, bots] of [["Rush0", 16], ["Conquest0", 63], ["Breakthrough0", 95]]) {
-      const node = button(MODE_LABELS[mode] + " · " + bots + " 人机", () => {
+      const label = host && mode === "Breakthrough0" ? "行动" : MODE_LABELS[mode];
+      const node = button(label + " · " + bots + " 人机", () => {
         Object.assign(app.config.mod_config, {match_mode:mode, bots});
         clearInvalid("mod_config.bots");
         edit();
@@ -1907,7 +2054,8 @@ function buildQuick() {
           const included = new Set(existing.map(s => s.toLowerCase()));
           if (enable) previous.set("ids", included);
           const selected = enable ? existing.concat(rule.ids.filter(s => !included.has(s.toLowerCase()))) :
-            existing.filter(s => !wanted.has(s.toLowerCase()) || previous.get("ids")?.has(s.toLowerCase()));
+            existing.filter(s => !(wanted.has(s.toLowerCase()) || (id === "trip" && s.toLowerCase() === "tripwire")) ||
+              previous.get("ids")?.has(s.toLowerCase()));
           putSetting("mod_config.banned_gadgets", selected.join(","));
         }
         if (!enable) previous.clear();
@@ -1917,7 +2065,7 @@ function buildQuick() {
       node.dataset.search = rule.label;
       app.controls.push(() => {
         const ids = new Set(banned("banned_gadgets").map(s => s.toLowerCase()));
-        const checks = [...paths.map(path => get(path) === false), ...Array.from(wanted, k => ids.has(k))];
+        const checks = [...paths.map(path => get(path) === false), ...Array.from(wanted, k => ids.has(k) || (id === "trip" && ids.has("tripwire")))];
         const all = checks.every(Boolean);
         node.setAttribute("aria-pressed", String(all));
         node.textContent = rule.label + (!all && checks.some(Boolean) ? " · 部分" : "");
@@ -1969,6 +2117,7 @@ function refreshQuick() {
   message("ruleHint", foot ? "纯步兵已同时限制飞行载具与固定设施。" : "");
 }
 function buildControls() {
+  app.readings = [];
   app.controls = [];
   app.invalid.clear();
   app.labels.clear();
@@ -2017,6 +2166,7 @@ function displayValue(path, value) {
   if (custom && key in tuningInfo) return value + " " + tuningInfo[key][1];
   if (custom && key in tuningGroups) return value ? "使用优化" : "MSK 原版";
   if (path === "mod_config.Squad") return value === 0 ? "自动分队" : "第 " + value + " 小队";
+  if (path === "mod_config.UseDedicatedServer") return value ? "独立服务器" : "房主模拟";
   if (path === "mod_config.Enable60Hz") return value ? "60 Hz" : "30 Hz";
   if (path === "mod_config.UnlockAll") return value ? "全解" : "按等级解锁";
   if (path === "bot_names") return value.length + " 个名字";
@@ -2035,6 +2185,12 @@ function deploymentConfig() {
     if (b !== null && supported(path)) set(path, b, draft);
   }
   return draft;
+}
+function previewConfig() {
+  if (!alpha5Host()) return app.config;
+  const mod = Object.fromEntries(Object.entries(app.config.mod_config)
+    .filter(([k]) => k === "bots_switches" || supported("mod_config."+k)));
+  return {...app.config,mod_config:mod};
 }
 function writesGameplay() {
   return app.restoreGameplay || changes().some(({path, b}) =>
@@ -2099,7 +2255,7 @@ function updateActions() {
   $("savePreset").disabled = !valid;
   $("btnDeployGame").disabled = !deploy || playMode() === "join";
   const mode = playMode(), joining = mode === "join";
-  $("launchLabel").textContent = joining ? "启动并加入好友" : mode === "host" ? "部署并启动房主端" : "一键部署并启动";
+  $("launchLabel").textContent = joining ? "启动并加入好友" : mode === "server" ? "部署并启动独立服务器" : mode === "host" ? "部署并启动房主端" : "一键部署并启动";
   $("listAddresses").disabled = !checked || !app.online || app.busy;
   const readyToStart = joining ? app.online && checked && !app.busy && friendEndpoint() : deploy;
   $("btnDeployLaunch").disabled = !readyToStart || !available("launch", "deploy_and_launch") || !app.compatibility.host || profile?.ready !== true ||
@@ -2147,7 +2303,7 @@ async function runPreview() {
     const bad = app.invalid.values().next().value;
     const data = bad ? {valid:false, errors:[bad.getAttribute("aria-label") + " 需要填写 " + bad.min + "–" + bad.max +
       (bad.step === "1" ? " 的整数。" : " 范围内的数值。")]} :
-      await api("POST", "/api/preview", {config:app.config, game_dir:app.gameDir, ...(alphaSolo() ? {alpha_solo:true} : {})});
+      await api("POST", "/api/preview", {config:previewConfig(), game_dir:app.gameDir, ...isolatedOptions()});
     if (revision !== app.revision) return;
     if (typeof data.valid !== "boolean" || (!data.valid && !Array.isArray(data.errors)) ||
         (data.valid && (!Number.isInteger(data.row_count) || typeof data.files?.["config.txt"] !== "string" ||
@@ -2168,7 +2324,8 @@ function nativeScene(id) {
   if (available("test5_priority")) {
     if (id === "intense_battlefield" && available("test5_rules")) return ["高氛围烟雾混战", "开放载具和支援，烟雾偏好 85%，开启烟雾遮挡，瞄准误差 120%。"];
     if (id === "intense_battlefield") return ["载具混战", "启用各类载具、投掷、支援与迫击炮，瞄准误差 120%。"];
-    if (id === "stock_gameplay") return ["关闭附加优化", "关闭五组优化、精英兵、随机名、让座和换边，清空禁用清单。保留人数、模式、小队、原生开关和五组微调数值，附加规则恢复初始值。"];
+    if (id === "stock_gameplay") return ["关闭附加优化", "关闭精英兵、随机名、让座和换边，清空禁用清单。保留人数、模式、小队和原生开关，附加规则恢复初始值。" +
+      (available("GrenadeTiming") ? "五组优化关闭，保留微调数值。" : "")];
   }
   return nativeScenes[id];
 }
@@ -2237,20 +2394,23 @@ function applyPreset(preset) {
     }
   }
   if (restore && available("test5_priority")) {
-    if (alphaSolo()) {
+    if (alphaAI()) {
       Object.assign(next.mod_config, {EngineProcessors:0, SimulationCores:false, AimErrorBoost:false});
       for (const k of cavalryKeys) next.mod_config[k] = 0;
     }
-    for (const k of [...Object.keys(tuningGroups), ...priorityKeys.filter(k => k !== "DriverDelay"), "EliteBots"]) next.mod_config[k] = false;
+    for (const k of [...Object.keys(tuningGroups), ...priorityKeys.filter(k => k !== "DriverDelay"), "EliteBots", "ElitePlayers"]) {
+      if (supported("mod_config."+k)) next.mod_config[k] = false;
+    }
     next.mod_config.banned_weapons = next.mod_config.banned_gadgets = "";
   }
   if (preset.id === "default" && available("test5_diy")) {
-    const keys = Object.keys(OFFLINE_KEYS);
+    const keys = oldTuningKeys();
     if (available("test5_loadout")) keys.push(...loadoutKeys);
+    if (available("ElitePlayers")) keys.push("ElitePlayers");
     if (available("test5_priority")) keys.push(...priorityKeys, "Squad");
-    if (alphaSolo()) keys.push("EngineProcessors", "SimulationCores", "AimErrorBoost", ...cavalryKeys);
+    if (alphaAI()) keys.push("EngineProcessors", "SimulationCores", "AimErrorBoost", ...cavalryKeys);
     for (const k of keys) {
-      const presetValue = app.schema.mod_config[k].initial ?? true;
+      const presetValue = k === "EliteBots" && app.compatibility.upstream === "v0.5-alpha" ? true : app.schema.mod_config[k].initial ?? true;
       const path = "mod_config." + k;
       next.mod_config[k] = settingValue(path, app.base) === presetValue ? get(path, app.base) : presetValue;
     }
@@ -2271,13 +2431,14 @@ function applyPreset(preset) {
 }
 async function savePreset(name, description) {
   if (!name) throw new Error("请填写预设名称。");
-  const config = deepClone(app.config);
+  const config = deepClone(previewConfig());
   if (available("test5_diy")) {
-    for (const k of Object.keys(OFFLINE_KEYS)) config.mod_config[k] = settingValue("mod_config." + k);
+    for (const k of oldTuningKeys()) config.mod_config[k] = settingValue("mod_config." + k);
     if (available("test5_rules")) for (const k of ruleKeys()) config.mod_config[k] = settingValue("mod_config." + k);
     if (available("test5_priority")) for (const k of [...priorityKeys,"Squad"]) config.mod_config[k] = settingValue("mod_config." + k);
-    if (alphaSolo()) for (const k of ["EngineProcessors","SimulationCores","AimErrorBoost",...cavalryKeys]) config.mod_config[k] = settingValue("mod_config." + k);
+    if (alphaAI()) for (const k of ["EngineProcessors","SimulationCores","AimErrorBoost",...cavalryKeys]) config.mod_config[k] = settingValue("mod_config." + k);
     if (available("test5_loadout")) for (const k of loadoutKeys) config.mod_config[k] = settingValue("mod_config." + k);
+    if (available("ElitePlayers")) config.mod_config.ElitePlayers = settingValue("mod_config.ElitePlayers");
   }
   const preset = await api("POST", "/api/presets", {name, description, config});
   app.presets.push(preset);
@@ -2311,7 +2472,8 @@ async function deletePreset() {
 function adopt(state) {
   const draft = config => ({config, base:deepClone(config), restoreGameplay:false, scene:""});
   app.drafts = state.solo_config ? {solo:draft(state.solo_config), online:draft(state.config)} : null;
-  app.config = alphaSolo() && state.solo_config ? state.solo_config : state.config;
+  if (state.server_config) app.drafts.server = draft(state.server_config);
+  app.config = app.drafts ? app.drafts[draftKey()].config : state.config;
   app.loadError = state.load_error || "";
   const game = state.config_source === "game";
   if (!game && app.inspect?.native_config) {
@@ -2324,7 +2486,7 @@ function adopt(state) {
   app.scene = "";
   let label = {game:"游戏目录", package_defaults:"补丁包默认", baseline:"内置默认", repo:app.configDir + "/"}[state.config_source];
   if (!game && app.inspect?.native_config) label += " + 游戏玩法";
-  source(app.drafts ? (alphaSolo() ? "单人配置" : "联机配置") : label, game ? app.gameDir : label);
+  source(app.drafts ? draftName() : label, game ? app.gameDir : label);
 }
 async function readOptions() {
   const opts = await api("GET", "/api/launch-options");
@@ -2372,10 +2534,12 @@ function renderInspection() {
       info.proxy_downgrade_blocked ? "已安装更新版本，禁止降级代理" : info.proxy_update_available ? "部署时将同步代理" : "",
       info.settings_warning, app.loadError].filter(Boolean).join(" · ");
   const proxy = app.proxy;
-  $("proxyStatus").textContent = available("test5_diy") ? (alphaSolo() ? "Alpha 单人优化 · 伤害与瞄准部署后自动更新" : "测试5 专用人机优化") + " · 配装类下次配装时读取，其他项重启后生效。" : nativeMode() ? "使用 MSK 原生入口，已隔离 v0.3 代理和旧日志。" : [info?.proxy_version && "游戏目录代理 " + info.proxy_version,
+  $("proxyStatus").textContent = alpha5Host() ?
+    draftName() + " · 战斗、换边、座位和载具限制部署后自动更新。配装在下次分配时生效，整局重生、随机名和进程设置需重启对应模式。" :
+    available("test5_diy") ? (alphaAI() ? draftName() + " · 伤害、瞄准和骑兵部署后自动更新" : "测试5 专用人机优化") + " · 配装类下次配装时读取，其他项重启后生效。" : nativeMode() ? "使用 MSK 原生入口，已隔离 v0.3 代理和旧日志。" : [info?.proxy_version && "游戏目录代理 " + info.proxy_version,
     proxy.problem || (proxy.needs_recompile ? "本地代理缺失或需重新编译" : "本地代理 " + (proxy.version || "已生成")),
     proxy.gcc_available ? "编译器可用" : "未发现本地编译器"].filter(Boolean).join(" · ");
-  $("patchLog").textContent = available("test5_ai") ? (info?.test5_last_run || "等待启动验证") : nativeMode() ? "" : patchSummary(info?.patch_log);
+  $("patchLog").textContent = available("test5_ai") ? (battleReport()?.test5_last_run || "等待启动验证") : nativeMode() ? "" : patchSummary(info?.patch_log);
   const files = info ? Object.entries(info.files) : [];
   $("fileList").replaceChildren(...files.map(([name, f]) => make("small","", name + " · " + (f.exists ? fmtBytes(f.size) : "缺失"))));
   const vanilla = app.vanilla;
@@ -2385,7 +2549,7 @@ function renderInspection() {
     "尚无纯净备份。首次写入前将自动创建。";
   const backups = $("backupsList");
   backups.replaceChildren();
-  for (const backup of (alphaSolo() ? info?.solo_backups : info?.backups) ?? []) {
+  for (const backup of (alphaServer() ? info?.server_backups : alphaAI() ? info?.solo_backups : info?.backups) ?? []) {
     const item = make("div","split backup");
     const names = [...backup.files, ...backup.absent];
     const description = make("div", "", backup.id + " · " + (backup.upstream ? versionName(backup.upstream) : "上游未记录"));
@@ -2410,6 +2574,9 @@ async function inspect(dir) {
   if (app.initialized) app.proxy = await api("POST", "/api/proxy/status");
   if (app.gameDir !== result.game_dir || result.compatibility.upstream !== app.compatibility?.upstream) {
     app.playMode = "solo";
+    app.serverOptimized = true;
+    app.serverRoster = null;
+    $("serverRequests").hidden = true;
     $("friendAddress").value = "";
     $("localAddress").replaceChildren();
     $("localAddress").hidden = $("copyAddress").hidden = true;
@@ -2428,6 +2595,8 @@ async function scan(dir, load = false, force = false) {
   if (!dir) throw new Error("请填写游戏根目录。");
   const changed = app.gameDir !== dir;
   if (!force && (load || changed) && dirty() && !window.confirm("读取目录配置会替换当前编辑，继续吗？")) return;
+  const pending = changed ? [] : Object.entries(app.drafts ?? {}).filter(([key,d]) =>
+    key !== draftKey() && (d.restoreGameplay || signatureOf(d.config) !== signatureOf(d.base)));
   invalidate();
   await inspect(dir);
   try {
@@ -2437,6 +2606,7 @@ async function scan(dir, load = false, force = false) {
     } else if (changed || force || !dirty()) {
       adopt(await api("GET","/api/state"));
     }
+    for (const [key, d] of pending) if (app.drafts?.[key]) app.drafts[key] = d;
   } catch (error) {
     app.loadError = error.message;
     renderInspection();
@@ -2448,8 +2618,8 @@ async function scan(dir, load = false, force = false) {
 }
 async function importMod() {
   const game_dir = $("gameDirInput").value.trim(), zip_path = $("modZipInput").value.trim();
-  if (!game_dir || !zip_path) throw new Error("请填写游戏目录与 ZIP 路径。");
-  if (!window.confirm("请先退出游戏。将导入离线模组并重新读取目录配置，继续吗？")) return;
+  if (!game_dir || !zip_path) throw new Error("请填写游戏目录与原包 ZIP 或 Alpha 目录路径。");
+  if (!window.confirm("请先退出游戏。导入 v0.5 会备份并隔离不兼容的旧存档，保留个人配置。继续导入吗？")) return;
   invalidate();
   const result = await api("POST", "/api/game-dir/import-mod", {game_dir, zip_path});
   message("importStatus", "已导入 " + versionName(result.upstream) + "，写入 " + result.files.length +
@@ -2461,7 +2631,7 @@ async function rollback(backup) {
   if (!scanned()) throw new Error("目录已更改，请先扫描。");
   if (!window.confirm("请先退出游戏。将回退到 " + backup.id + " 并替换当前编辑，继续吗？")) return;
   invalidate();
-  const result = await api("POST", "/api/game-dir/rollback", {game_dir:app.gameDir, backup_id:backup.id, ...(alphaSolo() ? {alpha_solo:true} : {})});
+  const result = await api("POST", "/api/game-dir/rollback", {game_dir:app.gameDir, backup_id:backup.id, ...isolatedOptions()});
   await scan(result.game_dir, false, true);
   toast("已回退到 " + result.backup_id);
 }
@@ -2469,7 +2639,8 @@ async function deploy(launch) {
   if (!scanned()) throw new Error("请先扫描游戏目录。");
   const data = {game_dir:app.gameDir, config:deploymentConfig(), write_mod_config:writesGameplay(),
     restore_gameplay:app.restoreGameplay};
-  if (alphaSolo()) data.alpha_solo = true;
+  if (playMode() === "server") Object.assign(data, {headless:true, alpha_server:alphaServer()});
+  else if (alphaAI()) data.alpha_solo = true;
   if (!available("copy_proxy_dll")) data.copy_proxy_dll = false;
   if (launch) data.profile = app.options.profile_key;
   const result = await api("POST", launch ? "/api/deploy-and-launch" : "/api/game-dir/deploy", data);
@@ -2484,10 +2655,7 @@ async function deploy(launch) {
   app.restoreGameplay = false;
   source("游戏目录", result.game_dir);
   renderChanges();
-  const other = alphaSolo() ? "online" : "solo";
-  const pending = app.drafts?.[other];
   await scan(result.game_dir, false, true);
-  if (app.drafts && pending && signatureOf(pending.config) !== signatureOf(pending.base)) app.drafts[other] = pending;
 }
 
 async function refreshLogs() {
@@ -2549,8 +2717,16 @@ async function report(download) {
 function bind() {
   $("playSolo").onclick = () => choosePlayMode("solo");
   $("playHost").onclick = () => choosePlayMode("host");
+  $("playServer").onclick = () => choosePlayMode("server");
+  $("serverTuned").onclick = () => choosePlayMode("server", true);
+  $("serverNative").onclick = () => choosePlayMode("server", false);
+  $("joinLocalServer").onclick = () => single(joinLocalServer, "加入本机独立服…", true);
+  $("refreshServerPlayers").onclick = () => single(() => refreshServerPlayers(), "读取服务端名单…");
+  $("serverPlayer").onchange = serverActions;
+  $("submitServerRequest").onclick = () => single(() => refreshServerPlayers(true), "提交请求…");
+  $("openServerPanel").onclick = () => window.open("http://127.0.0.1:10721/", "_blank", "noopener,noreferrer");
   $("playJoin").onclick = () => choosePlayMode("join");
-  $("friendAddress").oninput = () => { renderStatus(); updateActions(); };
+  $("friendAddress").oninput = () => { $("joinElitePlayers").checked = false; renderStatus(); updateActions(); };
   $("listAddresses").onclick = () => single(listAddresses, "读取本机地址…");
   $("copyAddress").onclick = async () => {
     try {
@@ -2652,6 +2828,10 @@ async function connect() {
       $("build").textContent = "纯净分享版 · " + schema.release;
       $("buildInfo").textContent = [schema.release, schema.build.revision, schema.build.git_commit,
         "补丁基线 " + schema.patch_baseline, "配置格式 " + schema.config_schema].filter(Boolean).join(" · ");
+      if (schema.updates_in_tools) {
+        $("updateFolder").textContent = "补丁目录的 tools 文件夹里";
+        $("checkCommand").textContent = ".\\tools\\一键检查更新.bat -CheckOnly";
+      }
       app.compatibility = state.compatibility;
       app.capabilities = state.capabilities;
       if (state.game_dir) await inspect(state.game_dir);

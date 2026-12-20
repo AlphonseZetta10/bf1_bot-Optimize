@@ -1,7 +1,7 @@
 """Serve the BF1BOT configurator on IPv4 loopback."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import errno
 from functools import cache
 import hashlib
@@ -48,7 +48,7 @@ AUDIT_PATHS = frozenset({
     "/", "/api/schema", "/api/state", "/api/presets", "/api/preview", "/api/save-repo", "/api/save", "/api/conquest-target",
     "/api/equipment", "/api/names", "/api/game-dir/vanilla", "/api/game-dir/import-mod", "/api/launch-options",
     "/api/proxy/status", "/api/logs/verify", "/api/logs/client-error", "/api/app-logs", "/api/app-logs/export",
-    "/api/game/launch", "/api/game/join", "/api/game/local-addresses", "/api/deploy-and-launch", "/api/game-dir/inspect", "/api/game-dir/deploy", "/api/game-dir/load", "/api/game-dir/rollback",
+    "/api/game/launch", "/api/game/join", "/api/game/join-local", "/api/game/server-controls", "/api/game/local-addresses", "/api/deploy-and-launch", "/api/game-dir/inspect", "/api/game-dir/deploy", "/api/game-dir/load", "/api/game-dir/rollback",
 })
 AUDIT_METHODS = frozenset({"GET", "HEAD", "POST", "DELETE", "PUT", "PATCH", "OPTIONS", "CONNECT", "TRACE"})
 
@@ -141,8 +141,10 @@ class LocalServer(ThreadingHTTPServer):
                                   (self.config_source is None and (Path(self.game_dir) / engine.PATCH_FILE).is_file())):
                 try:
                     config = engine.load_game_config(self.game_dir, compatibility=compat)["config"]
-                    if compat["upstream"] == engine.ALPHA and compat["capabilities"]["test5_ai"]["available"]:
+                    if compat["upstream"] in engine.ALPHAS and compat["capabilities"]["test5_ai"]["available"]:
                         result["solo_config"] = engine.load_game_config(self.game_dir, compatibility=compat, solo=True)["config"]
+                        if compat["capabilities"]["server_ai"]["available"]:
+                            result["server_config"] = engine.load_game_config(self.game_dir, compatibility=compat, server=True)["config"]
                     return result | dict(config=config, config_source="game")
                 except (ValueError, OSError) as exc:
                     result["load_error"] = "游戏目录配置读取失败。" + self.diagnostics.sanitizer.text(str(exc))
@@ -654,18 +656,24 @@ class Handler(BaseHTTPRequestHandler):
         return dict(logged=written, event_id=event_id, request_id=self.request_id)
 
     def _post(self, path, body):
-        if path in ("/api/game/join", "/api/game/local-addresses"):
+        if path in ("/api/game/join", "/api/game/join-local", "/api/game/server-controls", "/api/game/local-addresses"):
             with engine.WRITE_LOCK:
                 if not self.server.game_dir or _required(body, "game_dir") != self.server.game_dir:
                     raise HTTPError(409, "游戏目录已改变，请重新扫描。")
                 game = Path(self.server.game_dir).resolve()
+                if path == "/api/game/server-controls":
+                    return 200, server_controls(game, body)
                 if path == "/api/game/local-addresses":
                     if not engine.resolve_compatibility(game)["capabilities"]["friends"]["available"]:
                         raise HTTPError(409, "请先扫描已安装 MSK Alpha 的目录。")
                     return 200, {"addresses": local_addresses()}
                 if _required(body, "profile") != self.server.launch_profile:
                     raise HTTPError(409, "资源方案已改变，请重新扫描。")
-                join_friend(game, _required(body, "address"), self.server.launch_profile)
+                if path == "/api/game/join-local":
+                    join_friend(game, None, self.server.launch_profile, local=True)
+                else:
+                    join_friend(game, _required(body, "address"), self.server.launch_profile,
+                                player_elites=body.get("player_elites", False))
                 return 200, {"launched": True}
         if path == "/api/deploy-and-launch":
             with engine.WRITE_LOCK:
@@ -673,7 +681,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.game_dir and game != self.server.game_dir:
                     raise HTTPError(409, "游戏目录已改变，请重新扫描后再部署。")
                 key = body.get("profile", self.server.launch_profile)
-                options = {k: body[k] for k in ("write_mod_config", "copy_proxy_dll", "restore_gameplay", "alpha_solo") if k in body}
+                options = {k: body[k] for k in ("write_mod_config", "copy_proxy_dll", "restore_gameplay", "alpha_solo", "headless", "alpha_server") if k in body}
                 result = engine.deploy_and_launch(_required(body, "config"), game, options, profile=key,
                                                   remember=self.server.remember)
                 return 200, result
@@ -712,9 +720,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/preview":
             game = body.get("game_dir", self.server.game_dir)
             upstream = engine.active_upstream(game) if game else None
-            if upstream == engine.ALPHA and body.get("alpha_solo") is True:
-                upstream = engine.TEST5
-            result = engine.preview_config(_required(body, "config"), upstream=upstream)
+            server = body.get("alpha_server") is True
+            solo = body.get("alpha_solo") is True
+            if server and (upstream != engine.ALPHA5 or solo):
+                raise HTTPError(400, "独立服优化仅适用于 v0.5 Alpha。")
+            isolated = (server or solo) and upstream in engine.ALPHAS
+            config = _required(body, "config")
+            if isolated and upstream == engine.ALPHA5:
+                config = engine.alpha5_config(config)
+            result = engine.preview_config(config, upstream=engine.TEST5 if isolated else upstream)
+            if result["valid"] and isolated and upstream == engine.ALPHA5:
+                files = result["files"]
+                files[engine.MOD_FILE] = engine._update_alpha5(files[engine.MOD_FILE], {"UseDedicatedServer": server})
             if not result["valid"]:
                 errors = self.server.diagnostics.sanitizer.clean(result["errors"])
                 self._problem = dict(error_category="validation_error", stage="validate", root_cause=errors[0])
@@ -724,7 +741,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/save-repo", "/api/save"):
             with engine.WRITE_LOCK:
                 if self.server.game_dir and engine.resolve_compatibility(self.server.game_dir)["upstream"] in engine.NATIVE_VERSIONS:
-                    raise engine.ConfigError("v0.4 仅支持保存预设或部署原生配置，无法生成旧版补丁表。")
+                    raise engine.ConfigError("当前版本仅支持保存预设或部署原生配置，无法生成旧版补丁表。")
                 result = engine.save_repo(_required(body, "config"))
                 self.server.remember(config_source="repo")
                 return 200, result
@@ -753,14 +770,17 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/game-dir/inspect":
                 result = engine.inspect_game_dir(game_dir)
             elif path == "/api/game-dir/deploy":
-                options = {key: body[key] for key in ("write_mod_config", "copy_proxy_dll", "restore_gameplay", "alpha_solo") if key in body}
+                options = {key: body[key] for key in ("write_mod_config", "copy_proxy_dll", "restore_gameplay", "alpha_solo", "headless", "alpha_server") if key in body}
                 result = engine.deploy_to_game_dir(_required(body, "config"), game_dir, options)
             elif path == "/api/game-dir/load":
                 result = engine.load_game_config(game_dir)
-                if result["compatibility"]["upstream"] == engine.ALPHA and result["capabilities"]["test5_ai"]["available"]:
+                if result["compatibility"]["upstream"] in engine.ALPHAS and result["capabilities"]["test5_ai"]["available"]:
                     result["solo_config"] = engine.load_game_config(game_dir, compatibility=result["compatibility"], solo=True)["config"]
+                    if result["capabilities"]["server_ai"]["available"]:
+                        result["server_config"] = engine.load_game_config(game_dir, compatibility=result["compatibility"], server=True)["config"]
             elif path == "/api/game-dir/rollback":
-                result = engine.rollback_backup(game_dir, _required(body, "backup_id"), alpha_solo=body.get("alpha_solo", False))
+                result = engine.rollback_backup(game_dir, _required(body, "backup_id"), alpha_solo=body.get("alpha_solo", False),
+                                                alpha_server=body.get("alpha_server", False))
             else:
                 raise HTTPError(404, "API route not found")
             self._stage = "state"
@@ -857,7 +877,7 @@ def _running_game(game, *, strict=False):
                         raise
                     _launch_check_warning(f"Windows 无法核对 {entry.exe}（PID {entry.pid}）的安装目录。", exc)
                 else:
-                    if image in (game / entry.exe, game / engine.ALPHA_SOLO / entry.exe):
+                    if image in (game / entry.exe, game / engine.ALPHA_SOLO / entry.exe, game / engine.ALPHA_CLIENT / entry.exe):
                         return entry.exe, entry.pid
             found = kernel.Process32NextW(snapshot, ctypes.byref(entry))
         error = ctypes.get_last_error()
@@ -869,7 +889,7 @@ def _running_game(game, *, strict=False):
 
 
 @contextmanager
-def _game_launch_guard(game, *, strict=False):
+def _game_launch_guard(game, *, strict=False, dedicated=False):
     if os.name != "nt":
         yield
         return
@@ -888,7 +908,7 @@ def _game_launch_guard(game, *, strict=False):
         if error == 183:  # ERROR_ALREADY_EXISTS
             raise HTTPError(409, "此游戏目录已有启动请求正在处理。请等待该请求完成。", stage="launch")
         try:
-            running = _running_game(game, strict=strict)
+            running = _running_game(game / engine.ALPHA_SERVER if dedicated else game, strict=strict)
         except OSError as exc:
             if strict:
                 raise HTTPError(503, "无法核对运行进程，已停止部署。", stage="launch") from exc
@@ -944,15 +964,108 @@ def local_addresses():
     return addresses
 
 
-def join_friend(game, address, profile):
-    destination = friend_address(address)
+def _local_server(game):
+    if not engine.resolve_compatibility(game)["capabilities"]["server_ai"]["available"]:
+        raise HTTPError(409, "本机独立服需要 MSK v0.5 和配套优化。")
+    folder = engine._alpha_path(game, server=True)
+    active = _running_game(folder, strict=True)
+    if not active or active[0].casefold() != "bf1_no_drm.exe":
+        raise HTTPError(409, "未检测到本机优化独立服。请先部署并启动独立服务器。")
+    return folder, active[1]
+
+
+def server_controls(game, body):
+    """The dedicated host publishes anonymous slots in a local per-process mapping."""
+    import ctypes
+    from multiprocessing.shared_memory import SharedMemory
+    import struct
+
+    _, pid = _local_server(game)
+    try:
+        channel = SharedMemory(name=rf"Local\BF1BOT-v05-server-{pid}", create=False)
+    except FileNotFoundError as exc:
+        raise HTTPError(409, "本机独立服控制通道尚未就绪，请在进图后刷新。") from exc
+    with closing(channel):
+        panel = channel.buf
+        raw = bytes(panel[:24 + 8 * 255])
+        seq, tick, flags, magic = struct.unpack_from("<IIII", raw)
+        now = ctypes.windll.kernel32.GetTickCount() & 0xffffffff
+        if (magic != 0x354b534d or not tick or ((now - tick) & 0xffffffff) > 2500
+                or seq & 1 or seq != struct.unpack_from("<I", panel)[0]):
+            raise HTTPError(409, "等待服务端载入地图并读取玩家名单，请稍后刷新。")
+        players = []
+        for slot, (ticket, state) in enumerate(struct.iter_unpack("<II", raw[24:])):
+            if not ticket:
+                continue
+            team = state & 3
+            actions = []
+            if team in (1, 2):
+                if state & 8:
+                    if flags & 1:
+                        actions = list(range(3, 11))
+                elif state & 4:
+                    if flags & 4:
+                        actions = [2]
+                if flags & 2 and (flags & 16 or not state & 12):
+                    actions.append(1)
+                if flags & 8:
+                    if state & 4:
+                        if not state & 8:
+                            actions.append(11)
+                        elif state & 16:
+                            actions.append(12)
+                if (flags & 8 or (flags & 16 and flags & 7)) and not state & 32:
+                    actions.append(13)
+            players.append(dict(slot=slot, ticket=ticket, team=team, mounted=bool(state & 8),
+                                deployed=bool(state & 4), actions=actions, shortcuts=bool(state & 32),
+                                giant=bool(state & 16)))
+        if "action" in body:
+            if any(type(body.get(k)) is not int for k in ("pid", "slot", "ticket", "action")):
+                raise HTTPError(400, "请选择玩家和操作。")
+            action, slot, ticket = body["action"], body["slot"], body["ticket"]
+            if body["pid"] != pid or not any(p["slot"] == slot and p["ticket"] == ticket and
+                                              action in p["actions"] for p in players):
+                raise HTTPError(409, "玩家、座位或部署状态已变化，请刷新名单。")
+            # Single 64-bit mailbox. The simulation verifies the slot and current
+            # body again before consuming an unexpired request on its own thread.
+            message = (now << 32) | (ticket << 12) | (slot << 4) | action
+            # Requests are serialized by WRITE_LOCK. A single aligned Win64
+            # store pairs with the simulation's InterlockedExchange64.
+            slot_value = ctypes.c_uint64.from_buffer(panel, 16)
+            try:
+                if slot_value.value:
+                    raise HTTPError(409, "服务端正在处理上一次请求，请稍后重试。")
+                slot_value.value = message
+            finally:
+                del slot_value
+        return dict(pid=pid, players=players, submitted="action" in body)
+
+
+def join_friend(game, address, profile, *, local=False, player_elites=False):
+    if not isinstance(player_elites, bool):
+        raise HTTPError(400, "玩家精英兵选项无效。")
+    local_pid = None
+    if local:
+        folder, local_pid = _local_server(game)
+        settings = folder / "ServerSettings.txt"
+        match = (re.search(r"(?im)^\s*Network\.ServerPort\s+([0-9]{1,5})\s*$", engine._read_ini(settings))
+                 if engine._safe_entry(settings) else None)
+        port = int(match[1]) if match else MSK_PORT
+        if not 1 <= port <= 65535:
+            raise HTTPError(400, "本机独立服端口无效。")
+        destination = f"127.0.0.1:{port}"
+    else:
+        destination = friend_address(address)
     with _game_launch_guard(game, strict=True):
         compat = engine.check_launch_proxy_layout(game)
         if not compat["capabilities"]["friends"]["available"]:
-            raise HTTPError(409, "仅支持 MSK v0.4 Alpha 好友联机，请重新扫描。")
-        _, args = engine.launch_selection(game, profile, native=True)
+            raise HTTPError(409, "仅支持 MSK Alpha 好友联机，请重新扫描。")
+        if player_elites and not compat["capabilities"]["ElitePlayers"]["available"]:
+            raise HTTPError(409, "玩家精英兵需要 MSK v0.5 和配套优化。")
+        status = engine.launch_profile_status(game, profile, native=True)
+        _, args = engine._launch_arguments(game, status, True)
         args = f"{args} -Client.ServerIp {destination}".strip()
-        os.startfile(str(game / compat["host"]), arguments=args, cwd=str(game))
+        engine.launch_native_client(game, compat, status, args, local_pid=local_pid, player_elites=player_elites)
         diagnostics.Operation("game_launch", "launch").emit(
             "Alpha launch submitted", launch_mode="join", executable=compat["host"],
             game_build=compat["game_build"], patch_version=engine.RELEASE_VERSION)
@@ -964,10 +1077,10 @@ def launch_offline_game(game_dir, *, original_resources=False, launch_profile="a
         raise FileNotFoundError("未找到 BF1OFFLINE.exe 或 bf1_no_drm.exe，请检查游戏目录。")
     with _game_launch_guard(game):
         compat = engine.check_launch_proxy_layout(game)
-        exe = game / compat["host"]
-        profile, args = engine.launch_selection(game, "none" if original_resources else launch_profile,
-                                                native=compat["mode"] == "native")
-        os.startfile(str(exe), arguments=args, cwd=str(game))
+        native = compat["mode"] == "native"
+        status = engine.launch_profile_status(game, "none" if original_resources else launch_profile, native=native)
+        profile, args = engine._launch_arguments(game, status, native)
+        engine.launch_native_client(game, compat, status, args)
     return profile
 
 
@@ -984,7 +1097,7 @@ def launch_from_package(game_dir):
     compat = engine.resolve_compatibility(game_dir)
     if compat.get("solo_problem"):
         raise engine.ConfigError(compat["solo_problem"])
-    if compat["capabilities"]["test5_ai"].get("solo_only"):
+    if compat["capabilities"]["test5_ai"].get("isolated"):
         key = state["launch_profile"]
         if key not in dict(engine.discover_custom_profiles(game_dir)):
             key = "none"
@@ -1011,8 +1124,11 @@ def main(argv=None):
             parser.error("--prepare-alpha-solo requires --game-dir and cannot launch the game")
         try:
             config = engine.install_alpha_solo(args.game_dir)
+            if engine.active_upstream(args.game_dir) == engine.ALPHA5:
+                dedicated = engine.install_alpha_server(args.game_dir)
+                print(f"独立服务器优化已准备。人机数量 {dedicated['bots']}，与单人及原生配置分开保存。", flush=True)
         except (ValueError, OSError) as exc:
-            print(f"[错误] Alpha 单人优化未就绪。{exc}", file=sys.stderr, flush=True)
+            print(f"[错误] Alpha 优化未就绪。{exc}", file=sys.stderr, flush=True)
             return 1
         elite = "已开启" if config["EliteBots"] and config["EliteMask"] != 0 else "按本机设置关闭"
         print(f"单人目录已验证。人机数量 {config['bots']}，人机精英兵{elite}。无需 Frosty。", flush=True)

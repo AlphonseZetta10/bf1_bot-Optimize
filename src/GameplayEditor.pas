@@ -10,7 +10,7 @@ type
     CountLabel, ModeLabel, CountNote, RouteNote, ProgressNote, XPLabel, RankLabel: TLabel;
     CountEdit, XPEdit, RankEdit: TEdit;
     ModeEdit: TComboBox;
-    UnlockCheck, BayonetCheck, RouteCheck, RateCheck: TCheckBox;
+    UnlockCheck, BayonetCheck, RouteCheck, RateCheck, DedicatedCheck: TCheckBox;
     SaveButton, CancelButton: TButton;
     procedure SaveClick(Sender: TObject);
   private
@@ -27,6 +27,7 @@ implementation
 {$R *.lfm}
 
 procedure TGameplayForm.LoadFields;
+var ShowProgression: Boolean; Value: RawByteString; Shrink: Integer;
   function ReadField(const Section, Key: string): string;
   var V: RawByteString;
   begin
@@ -51,6 +52,24 @@ begin
   LoadSwitch(BayonetCheck, 'Bots', 'BayonetCharge');
   LoadSwitch(RouteCheck, 'Bots', 'ManualGroundRoute');
   LoadSwitch(RateCheck, 'Network', 'Enable60Hz');
+  LoadSwitch(DedicatedCheck, 'Match', 'UseDedicatedServer');
+  ShowProgression := FindValue(Original, 'Progression', 'XPPerRank', Value) or
+                     FindValue(Original, 'Progression', 'MaxRank', Value);
+  DedicatedCheck.Visible := not ShowProgression or
+                            FindValue(Original, 'Match', 'UseDedicatedServer', Value);
+  if not ShowProgression then begin
+    XPLabel.Hide;
+    XPEdit.Hide;
+    RankLabel.Hide;
+    RankEdit.Hide;
+    ProgressNote.Hide;
+    // Use scaled control positions so the compact layout also works at high DPI.
+    Shrink := ProgressNote.Top - RouteNote.Top;
+    AdvancedGroup.Height := AdvancedGroup.Height - Shrink;
+    SaveButton.Top := SaveButton.Top - Shrink;
+    CancelButton.Top := CancelButton.Top - Shrink;
+    ClientHeight := ClientHeight - Shrink;
+  end;
 end;
 
 function TGameplayForm.EditedConfig: RawByteString;
@@ -91,11 +110,15 @@ begin
   Config := Original;
   ChangeSwitch(UnlockCheck, 'Player', 'UnlockAll');
   ChangeField(ModeEdit, 'Match', 'Mode', ModeEdit.Text, '默认模式', 0);
+  if DedicatedCheck.Visible then
+    ChangeSwitch(DedicatedCheck, 'Match', 'UseDedicatedServer');
   ChangeField(CountEdit, 'Bots', 'Count', CountEdit.Text, '人机数量', 255);
   ChangeSwitch(BayonetCheck, 'Bots', 'BayonetCharge');
   ChangeSwitch(RouteCheck, 'Bots', 'ManualGroundRoute');
-  ChangeField(XPEdit, 'Progression', 'XPPerRank', XPEdit.Text, '每级经验', MaxInt);
-  ChangeField(RankEdit, 'Progression', 'MaxRank', RankEdit.Text, '等级上限', MaxInt);
+  if XPEdit.Visible then begin
+    ChangeField(XPEdit, 'Progression', 'XPPerRank', XPEdit.Text, '每级经验', MaxInt);
+    ChangeField(RankEdit, 'Progression', 'MaxRank', RankEdit.Text, '等级上限', MaxInt);
+  end;
   ChangeSwitch(RateCheck, 'Network', 'Enable60Hz');
   Result := Config;
 end;

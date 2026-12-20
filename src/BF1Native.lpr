@@ -28,13 +28,13 @@ begin
     end;
     Application.Scaled := True;
     Application.Initialize;
-    Application.Title := Format('BF1BOT Lite · MSK v0.4 临时版 %s',[ReadVersion(Root)]);
+    Application.Title := Format('BF1BOT Lite · MSK 离线启动器 %s',[ReadVersion(Root)]);
     Application.CreateForm(TLauncherWindow,LauncherWindow);
     LauncherWindow.OpenProject(Root, GameDir);
     Application.Run;
   except
     on E: Exception do begin
-      if not Play then MessageDlg('BF1BOT Lite · MSK v0.4 临时版',E.Message,mtError,[mbOK],0);
+      if not Play then MessageDlg('BF1BOT Lite · MSK 离线启动器',E.Message,mtError,[mbOK],0);
       Halt(1);
     end;
   end;

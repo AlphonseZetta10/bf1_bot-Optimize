@@ -1,6 +1,6 @@
 # BF1BOT Lite 开发指南
 
-`lite` 分支面向已安装原版 MSK 的 Windows x64 用户。启动器负责检查文件、编辑 MSK v0.4 的昵称和玩法设置并启动离线游戏。游戏可执行文件、模组 DLL 和用户存档应保持原样。
+`lite` 分支面向已安装原版 MSK 的 Windows x64 用户。启动器负责检查文件、编辑昵称和玩法设置并启动离线游戏。游戏可执行文件、模组 DLL 和用户存档应保持原样。各版本的支持范围见 [README](README.md#msk-版本兼容性)。
 
 ## 构建和验证
 
@@ -26,6 +26,15 @@ $package = .\tools\Build-Release.ps1
 | 界面 | [MainWindow](src/MainWindow.pas)、[NicknameEditor](src/NicknameEditor.pas)、[GameplayEditor](src/GameplayEditor.pas) | [Test-NativeForms.ps1](tests/Test-NativeForms.ps1) 在临时目录检查交互和 DPI 缩放 |
 | 发行包 | [Build-Release](tools/Build-Release.ps1)、[ReleaseLayout](tools/ReleaseLayout.ps1) | [Test-Release](tests/Test-Release.ps1) 核对允许的文件、版本、归档和逐文件摘要 |
 
-自动化测试使用临时目录，无需安装游戏。修改启动流程时同时验证窗口和 `--play` 入口。昵称和玩法编辑器按 MSK v0.4 的 9 个字段测试，保留未知字段、编码和换行。旧版地图和设置定义仅用于兼容性测试，发行包无需附带旧版设置定义。
+自动化测试使用临时目录，无需安装游戏。修改启动流程时同时验证窗口和 `--play` 入口。窗体测试覆盖 v0.4 配置、v0.5 独立服务器开关及缺失字段。旧版地图和设置定义仅用于兼容性测试，发行包无需附带旧版设置定义。
+
+## MSK ALPHA v0.5 兼容性记录
+
+2026-12-20 使用 Lite 1.5.0 验证《战地 1》5161504 和 MSK ALPHA v0.5。样本的 `dinput8.dll` 大小为 18,752,512 字节，文件大小仅用于描述样本。
+
+- **组件检查**　Lite 1.4.0 将 6 个导出函数的入口地址都当作文件内可读数据，因而拒绝了 v0.5 样本。[InstallationReport.pas](src/InstallationReport.pas) 现在分别检查文件数据和函数入口。导出目录、表和名称仍须在文件内可读。无原始数据的节仅在具备执行属性、节范围位于映像内且入口落在节内时才可作为入口。检测器不加载 DLL。
+- **设置回归**　用脱敏的 v0.5 配置副本验证昵称和 7 项玩法设置，确认注释、换行及未知字段保留，备份移除昵称。独立服务器与刷新率使用不同字段。缺少两个进度字段时隐藏旧控件，保存时不创建 `[Progression]`。
+- **实机启动**　原生窗体读取实际安装后启用启动按钮。`--play` 启动客户端后进入亚眠本地征服对局。在 `UseDedicatedServer=1`、`Count=41`、`Enable60Hz=0` 下，MSK 自动创建 `-server` 进程，管理面板返回 HTTP 200，记分板显示玩家和 41 个 Bot。重复启动返回 `1`。退出后两个游戏进程均已结束，`config.txt` 摘要不变。
+- **验证边界**　本次实机测试未覆盖其他地图、关闭独立服务器的模式或旧存档迁移。MSK v0.5 提示旧存档不兼容，后续测试应隔离旧存档。
 
 构建产物和本地分析资料保留在 `build/`。提交前检查差异，避免包含游戏文件、账号、配置备份、本机目录和存档。

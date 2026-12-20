@@ -5,7 +5,7 @@ object LauncherWindow: TLauncherWindow
   Height = 498
   ClientWidth = 720
   ClientHeight = 498
-  Caption = 'BF1BOT Lite · MSK v0.4 临时版'
+  Caption = 'BF1BOT Lite · MSK 离线启动器'
   ActiveControl = Pages
   Font.Name = 'Microsoft YaHei UI'
   Font.Height = -14

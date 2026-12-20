@@ -51,6 +51,25 @@ var PE,Sections,Count,Exp,Names,Ordinals,Funcs,N,F,I,J,OrdIndex,Base,Size:Int64;
     end;
     raise EInvalidImage.Create('导出目录越界');
   end;
+  // Export metadata must be readable on disk. MSK 0.5 function RVAs can
+  // point into an executable section with no file-backed bytes.
+  function ValidEntry(RVA:Int64):Boolean;
+  var K,P,Start,Span:Int64;
+  begin
+    Result:=False;
+    if RVA=0 then Exit;
+    for K:=0 to Count-1 do begin
+      P:=Sections+K*40;
+      Start:=U32(P+12);
+      if RVA<Start then Continue;
+      if RVA-Start<U32(P+16) then Exit(True);
+      Span:=U32(P+8);
+      if (U32(P+16)=0) and (U32(P+20)=0) and
+         ((U32(P+36) and $20000000)<>0) and
+         (Start>=Sections+Count*40) and (Start>=U32(PE+84)) and
+         (Start+Span<=U32(PE+80)) and (RVA-Start<Span) then Exit(True);
+    end;
+  end;
   function ReadName(RVA:Int64):string;
   var P,L:Int64;
   begin
@@ -92,7 +111,7 @@ begin
     Name:=ReadName(U32(Names+4*I));
     OrdIndex:=U16(Ordinals+2*I);
     Require(OrdIndex<F);
-    Offset(U32(Funcs+4*OrdIndex),1);
+    Require(ValidEntry(U32(Funcs+4*OrdIndex)));
     for J:=0 to High(Required) do if Name=Required[J] then Include(Found,J);
   end;
   Require(Found=[0..5]);

@@ -20,7 +20,7 @@ try {
   $proc=Start-Process -FilePath (Join-Path $case 'build/lite/BF1BotSrvLauncher.exe') -ArgumentList ('"'+$case+'" "'+$game+'"') -WindowStyle Hidden -PassThru
   if (!$proc.WaitForExit(12000)) { $proc.Kill(); $proc.WaitForExit(); throw 'GUI flow timed out' }
   if ($proc.ExitCode) { $message=Get-Content -LiteralPath (Join-Path $case 'gui-error.txt') -ErrorAction SilentlyContinue; throw "GUI flow failed: $($proc.ExitCode) $message" }
-  'PASS: Lite forms, missing component, nickname save/cancel, all nine v0.4 options, unknown and missing fields, about and DPI layout'
+  'PASS: Lite forms, nickname, v0.4 settings, v0.5 dedicated server, unknown and missing fields, about and DPI layout'
 } finally {
   $actual=(Resolve-Path -LiteralPath $case).Path
   if ([IO.Path]::GetDirectoryName($actual) -eq $parent.TrimEnd('\') -and [IO.Path]::GetFileName($actual) -eq $caseName) {

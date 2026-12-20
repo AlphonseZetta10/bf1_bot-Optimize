@@ -38,7 +38,8 @@ begin
   F := TGameplayForm(Screen.ActiveCustomForm);
   case GameplayStep of
     0: begin
-      if (F.CountEdit.Text<>'0') or (F.ModeEdit.Text<>'Conquest0') or
+      if F.DedicatedCheck.Visible or not F.XPEdit.Visible or
+         (F.CountEdit.Text<>'0') or (F.ModeEdit.Text<>'Conquest0') or
          (F.XPEdit.Text<>'10000') or (F.RankEdit.Text<>'100') or
          not F.UnlockCheck.Checked or not F.BayonetCheck.Checked or
          not F.RouteCheck.Checked or F.RateCheck.Checked then Halt(70);
@@ -67,6 +68,25 @@ begin
       F.CountEdit.Text := '255';
       F.SaveButton.Click;
     end;
+    3: begin
+      if not F.DedicatedCheck.Visible or not F.DedicatedCheck.Checked or
+         F.XPEdit.Visible or F.RankEdit.Visible or F.ProgressNote.Visible or
+         (F.UnlockCheck.BoundsRect.Right>F.DedicatedCheck.Left) or
+         (F.AdvancedGroup.BoundsRect.Bottom>F.SaveButton.Top) or
+         (F.SaveButton.BoundsRect.Bottom>F.ClientHeight) then Halt(76);
+      F.DedicatedCheck.Checked:=False;
+      F.SaveButton.Click;
+    end;
+    4: begin
+      if F.DedicatedCheck.State<>cbUnchecked then Halt(77);
+      F.DedicatedCheck.Checked:=True;
+      F.CancelButton.Click;
+    end;
+    5: begin
+      if F.DedicatedCheck.State<>cbUnchecked then Halt(78);
+      F.DedicatedCheck.Checked:=True;
+      F.SaveButton.Click;
+    end;
   end;
   Inc(GameplayStep);
 end;
@@ -88,6 +108,8 @@ const
          'XPPerRank=2500'+#13#10+'MaxRank=125'+#13#10+'[Network]'+#13#10+'Enable60Hz=1'+#13#10+
          'Unknown=preserved';
   Partial='[Match]'+#10+'Mode=CustomMode7'+#10+'[Bots]'+#10;
+  Dedicated='[Match]'+#10+'Mode=Conquest0'+#10+'UseDedicatedServer = 1 ; server'+#10+
+            '[Bots]'+#10+'Count=41'+#10+'[Network]'+#10+'Enable60Hz=0'+#10;
 var W:TLauncherWindow; Runner:TProbe; Root,Game:string; I,PPI:Integer;
 begin
   try
@@ -120,14 +142,20 @@ begin
   end;
   if DirectoryExists(Game+'/.bf1bot_lite_backups') then Halt(28);
   Runner.Clock.OnTimer := @Runner.InspectGameplay;
-  for I := 1 to 3 do begin
+  for I := 1 to 6 do begin
     if I=3 then WriteBytesAtomic(Game+'/config.txt',Partial);
+    if I=4 then WriteBytesAtomic(Game+'/config.txt',Dedicated);
     Runner.Clock.Enabled := True;
     W.GameplayButton.Click;
     if Runner.GameplayStep<>I then Halt(73);
     if I<3 then begin
       if not SameBytes(ReadBytes(Game+'/config.txt'),Edited) then Halt(74);
-    end else if not SameBytes(ReadBytes(Game+'/config.txt'),Partial+'Count=255'+#10) then Halt(75);
+    end else if I=3 then begin
+      if not SameBytes(ReadBytes(Game+'/config.txt'),Partial+'Count=255'+#10) then Halt(75);
+    end else if I<6 then begin
+      if not SameBytes(ReadBytes(Game+'/config.txt'),
+        StringReplace(Dedicated,'1 ; server','0 ; server',[])) then Halt(79);
+    end else if not SameBytes(ReadBytes(Game+'/config.txt'),Dedicated) then Halt(80);
   end;
   if FileExists(Game+'/MapList.txt') then Halt(29);
   W.Height := W.Constraints.MinHeight;

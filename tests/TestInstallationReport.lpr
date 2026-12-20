@@ -3,7 +3,8 @@ program TestInstallationReport;
 uses SysUtils, LocalFiles, InstallationReport;
 
 // Minimal raw PE fixture for parser tests only. No executable code.
-function Fixture(const Name:string):RawByteString;
+function Fixture(const Name:string; VirtualEntry:LongWord=0;
+  Executable:Boolean=True; ImageSize:LongWord=8192):RawByteString;
 const ExportNames:array[0..5] of string=('DirectInput8Create','DllCanUnloadNow','DllGetClassObject',
     'DllRegisterServer','DllUnregisterServer','GetdfDIJoystick');
 var Data:RawByteString; I,N:Integer;
@@ -23,11 +24,19 @@ begin
     Put(560+4*I,1450+I); Put(600+4*I,N); Put(640+2*I,I);
     PutName(N,ExportNames[I]); Inc(N,Length(ExportNames[I])+1);
   end;
+  if VirtualEntry<>0 then begin
+    // Second section has no raw bytes. The export table stays in the first.
+    Put(68,$28664); Put(144,ImageSize); Put(148,512);
+    Put(376,512); Put(380,4096);
+    if Executable then Put(404,$60000020);
+    for I:=0 to 5 do Put(560+4*I,VirtualEntry+I);
+  end;
   Result:=Data;
 end;
 
 
-var Dir,Path:string; Id:TGUID;
+const NewDll='dinput8_261207_v255.dll';
+var Dir,Path:string; Id:TGUID; Data:RawByteString;
 begin
   if ParamStr(1)='--fixture' then begin
     WriteBytesAtomic(ExtractFilePath(ParamStr(0))+'sample.bin',Fixture('dinput8_3779779_v381.dll'));
@@ -51,6 +60,22 @@ begin
     if InspectInstallation(Dir).Issue='' then Halt(4);
     WriteBytesAtomic(Path,Fixture('dinput8_3779779_v381.dll'));
     if InspectInstallation(Dir).Issue<>'' then Halt(5);
+    WriteBytesAtomic(Path,Fixture(NewDll,4096));
+    if InspectInstallation(Dir).Issue<>'' then Halt(7);
+    WriteBytesAtomic(Path,Fixture(NewDll,4096,False));
+    if InspectInstallation(Dir).Issue='' then Halt(8);
+    WriteBytesAtomic(Path,Fixture(NewDll,4603));
+    if InspectInstallation(Dir).Issue='' then Halt(9);
+    WriteBytesAtomic(Path,Fixture(NewDll,4096,True,4096));
+    if InspectInstallation(Dir).Issue='' then Halt(10);
+    Data:=Fixture(NewDll,4096);
+    Data[545]:=#0; Data[546]:=#$10; // name table cannot be virtual-only
+    WriteBytesAtomic(Path,Data);
+    if InspectInstallation(Dir).Issue='' then Halt(11);
+    Data:=Fixture(NewDll,4096);
+    FillChar(Data[561],4,0);
+    WriteBytesAtomic(Path,Data);
+    if InspectInstallation(Dir).Issue='' then Halt(12);
   finally
     DeleteFile(Path);
     DeleteFile(Dir+'/bf1_no_drm.exe');

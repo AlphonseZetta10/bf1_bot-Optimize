@@ -26,7 +26,9 @@ $package = .\tools\Build-Release.ps1
 | 界面 | [MainWindow](src/MainWindow.pas)、[NicknameEditor](src/NicknameEditor.pas)、[GameplayEditor](src/GameplayEditor.pas) | [Test-NativeForms.ps1](tests/Test-NativeForms.ps1) 在临时目录检查交互和 DPI 缩放 |
 | 发行包 | [Build-Release](tools/Build-Release.ps1)、[ReleaseLayout](tools/ReleaseLayout.ps1) | [Test-Release](tests/Test-Release.ps1) 核对允许的文件、版本、归档和逐文件摘要 |
 
-自动化测试使用临时目录，无需安装游戏。修改启动流程时同时验证窗口和 `--play` 入口。窗体测试覆盖 v0.4 配置、v0.5 独立服务器开关及缺失字段。旧版地图和设置定义仅用于兼容性测试，发行包无需附带旧版设置定义。
+自动化测试使用临时目录，无需安装游戏。修改启动流程时同时验证窗口、`--play`、`--server` 和 `--join`。模拟进程测试检查开服和连接参数、地址校验、同目录共存与重复启动。窗体测试覆盖 v0.4 配置、v0.5 独立服务器开关、缺失字段及「服务器」页的布局。旧版地图和设置定义仅用于兼容性测试，发行包无需附带旧版设置定义。
+
+服务器和客户端共用一个可执行文件。Lite 按游戏目录筛选进程，通过 Windows WMI 读取命令行，只将独立参数 `-server` 识别为开服。无法确认进程角色时禁止重复启动。保存设置仍要求同目录的客户端和服务器全部退出。
 
 ## MSK ALPHA v0.5 兼容性记录
 
@@ -36,5 +38,7 @@ $package = .\tools\Build-Release.ps1
 - **设置回归**　用脱敏的 v0.5 配置副本验证昵称和 7 项玩法设置，确认注释、换行及未知字段保留，备份移除昵称。独立服务器与刷新率使用不同字段。缺少两个进度字段时隐藏旧控件，保存时不创建 `[Progression]`。
 - **实机启动**　原生窗体读取实际安装后启用启动按钮。`--play` 启动客户端后进入亚眠本地征服对局。在 `UseDedicatedServer=1`、`Count=41`、`Enable60Hz=0` 下，MSK 自动创建 `-server` 进程，管理面板返回 HTTP 200，记分板显示玩家和 41 个 Bot。重复启动返回 `1`。退出后两个游戏进程均已结束，`config.txt` 摘要不变。
 - **验证边界**　本次实机测试未覆盖其他地图、关闭独立服务器的模式或旧存档迁移。MSK v0.5 提示旧存档不兼容，后续测试应隔离旧存档。
+
+Lite 1.5.1 在同一安装目录补测手动开服与本机直连。`--server` 创建亚眠征服服务器，监听 UDP 25200，管理面板返回 HTTP 200。配置为 `Count=41`，手动服日志记录 `bots=32/32`。`--join 127.0.0.1:25200` 后日志中 `humans` 从 0 变为 1，退出客户端后恢复为 0，服务器继续运行。向服务器控制台发送 Ctrl+C 后确认正常停服，`config.txt` 摘要未变。跨机器连接仅验证了模拟程序收到的参数。
 
 构建产物和本地分析资料保留在 `build/`。提交前检查差异，避免包含游戏文件、账号、配置备份、本机目录和存档。

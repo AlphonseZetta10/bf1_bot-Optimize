@@ -58,6 +58,7 @@ object LauncherWindow: TLauncherWindow
     Height = 322
     Anchors = [akTop, akLeft, akRight, akBottom]
     ActivePage = OverviewTab
+    OnChange = PageChanged
     TabOrder = 1
     object OverviewTab: TTabSheet
       Caption = '概览'
@@ -93,6 +94,94 @@ object LauncherWindow: TLauncherWindow
         RowSelect = True
         ViewStyle = vsReport
         TabOrder = 0
+      end
+    end
+    object ServerTab: TTabSheet
+      Caption = '服务器'
+      object HostGroup: TGroupBox
+        Width = 656
+        Align = alTop
+        BorderSpacing.Left = 12
+        BorderSpacing.Right = 12
+        BorderSpacing.Top = 8
+        Height = 106
+        Caption = '本机无头服务器'
+        TabOrder = 0
+        object ServerState: TLabel
+          Left = 14
+          Top = 14
+          Caption = '尚未检测'
+        end
+        object PanelButton: TButton
+          Left = 384
+          Top = 8
+          Width = 118
+          Height = 32
+          Anchors = [akTop, akRight]
+          Caption = '打开管理面板'
+          Enabled = False
+          OnClick = PanelClick
+          TabOrder = 0
+        end
+        object HostButton: TButton
+          Left = 512
+          Top = 8
+          Width = 130
+          Height = 32
+          Anchors = [akTop, akRight]
+          Caption = '启动无头服务器'
+          Enabled = False
+          OnClick = HostClick
+          TabOrder = 1
+        end
+        object HostNote: TLabel
+          Left = 14
+          Top = 52
+          Caption = '等服务器窗口显示端口后即可加入。关闭启动器后服务器仍会运行。'
+        end
+      end
+      object JoinGroup: TGroupBox
+        Top = 114
+        Width = 656
+        Align = alTop
+        BorderSpacing.Left = 12
+        BorderSpacing.Right = 12
+        BorderSpacing.Top = 8
+        Height = 106
+        Caption = '连接已有服务器'
+        TabOrder = 1
+        object AddressLabel: TLabel
+          Left = 14
+          Top = 14
+          Caption = '服务器地址'
+          FocusControl = AddressEdit
+        end
+        object AddressEdit: TEdit
+          Left = 104
+          Top = 10
+          Width = 398
+          Height = 28
+          Anchors = [akTop, akLeft, akRight]
+          TextHint = 'IPv4 地址或 IPv4:端口'
+          OnKeyDown = AddressKeyDown
+          TabOrder = 0
+        end
+        object JoinButton: TButton
+          Left = 512
+          Top = 8
+          Width = 130
+          Height = 32
+          Anchors = [akTop, akRight]
+          Caption = '连接服务器'
+          Enabled = False
+          OnClick = JoinClick
+          TabOrder = 1
+        end
+        object JoinNote: TLabel
+          Left = 14
+          Top = 52
+          Caption = '连接本机请用 127.0.0.1，连接其他服务器请填 IPv4 地址。默认端口 25200。'
+        end
       end
     end
     object AboutTab: TTabSheet
@@ -224,6 +313,13 @@ object LauncherWindow: TLauncherWindow
   end
   object Status: TStatusBar
     SimplePanel = True
+  end
+  object ServerTimer: TTimer
+    Enabled = False
+    Interval = 3500
+    OnTimer = ServerTimerTick
+    Left = 136
+    Top = 390
   end
   object ProjectMenu: TPopupMenu
     Left = 312

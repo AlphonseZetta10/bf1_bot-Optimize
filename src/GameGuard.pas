@@ -2,13 +2,16 @@ unit GameGuard;
 {$mode objfpc}{$H+}{$codepage utf8}
 interface
 uses Windows,SysUtils;
+type
+  TGameRole = (grClient, grServer, grUnknown);
+  TGameRoles = set of TGameRole;
 function DirectoryKey(const Dir:string):string;
 function AcquireGameLock(const Dir:string):THandle;
 procedure ReleaseGameLock(Guard:THandle);
-function GameRunning(const Exe:UnicodeString; Strict:Boolean=False):Boolean;
+function RunningRoles(const Exe:UnicodeString; Identify:Boolean=True):TGameRoles;
 procedure CheckGameStopped(const Dir:string);
 implementation
-uses JwaTlHelp32, LocalFiles;
+uses JwaTlHelp32, LocalFiles, ComObj, Variants, ShellApi;
 
 function DirectoryKey(const Dir:string):string;
 var H:THandle; Info:BY_HANDLE_FILE_INFORMATION;
@@ -44,10 +47,36 @@ end;
 function QueryFullProcessImageNameW(Proc:THandle; Flags:DWORD; Name:PWideChar;
   var Size:DWORD):BOOL; stdcall; external 'kernel32' name 'QueryFullProcessImageNameW';
 
-function GameRunning(const Exe:UnicodeString; Strict:Boolean):Boolean;
+// Client and server use the same executable. Match an entire argument so
+// client options such as -Server.OutgoingFrequency do not count as -server.
+function ProcessRole(Pid:DWORD):TGameRole;
+var Locator,Services,Item:OleVariant; Cmd:UnicodeString;
+    Args:PPWideChar; Count,I:LongInt;
+begin
+  Result:=grUnknown;
+  try
+    Locator:=CreateOleObject('WbemScripting.SWbemLocator');
+    Services:=Locator.ConnectServer(WideString('.'), 'root\cimv2');
+    Item:=Services.Get('Win32_Process.Handle="'+IntToStr(Pid)+'"');
+    Cmd:=Item.CommandLine;
+    if Trim(Cmd)='' then Exit;
+    Args:=CommandLineToArgvW(PWideChar(Cmd),@Count);
+    if Args=nil then Exit;
+    try
+      for I:=1 to Count-1 do
+        if UnicodeCompareText(UnicodeString(Args[I]),'-server')=0 then Exit(grServer);
+      Result:=grClient;
+    finally LocalFree(HLOCAL(Args)) end;
+  except
+    on E:EOleError do Result:=grUnknown;
+    on E:EVariantError do Result:=grUnknown;
+  end;
+end;
+
+function RunningRoles(const Exe:UnicodeString; Identify:Boolean):TGameRoles;
 var Snapshot,Proc:THandle; Entry:TProcessEntry32W; Buf,Name:UnicodeString; Size:DWORD;
 begin
-  Result:=False;
+  Result:=[];
   Name:=UTF8Decode(ExtractFileName(UTF8Encode(Exe)));
   Snapshot:=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
   if Snapshot=INVALID_HANDLE_VALUE then RaiseLastOSError;
@@ -57,22 +86,22 @@ begin
     repeat
       if UnicodeCompareText(UnicodeString(PWideChar(@Entry.szExeFile[0])),Name)<>0 then Continue;
       Proc:=OpenProcess($1000,False,Entry.th32ProcessID);
-      if Proc=0 then begin
-        if Strict then raise Exception.Create('无法确认游戏进程状态，请先退出游戏。');
-        Continue;
-      end;
+      if Proc=0 then Exit([grUnknown]);
       try
         Size:=32768;
         SetLength(Buf,Size);
         if QueryFullProcessImageNameW(Proc,0,PWideChar(Buf),Size) then begin
           SetLength(Buf,Size);
-          if UnicodeCompareText(Exe,Buf)=0 then Exit(True);
-          if Strict and (DirectoryKey(ExtractFileDir(UTF8Encode(Exe)))=
-            DirectoryKey(ExtractFileDir(UTF8Encode(Buf)))) then Exit(True);
-        end else if Strict then RaiseLastOSError;
+          if (UnicodeCompareText(Exe,Buf)=0) or
+             (DirectoryKey(ExtractFileDir(UTF8Encode(Exe)))=
+              DirectoryKey(ExtractFileDir(UTF8Encode(Buf)))) then begin
+            if not Identify then Exit([grUnknown]);
+            Include(Result,ProcessRole(Entry.th32ProcessID));
+          end;
+        end else Exit([grUnknown]);
       finally CloseHandle(Proc) end;
     until not Process32NextW(Snapshot,Entry);
-    if Strict and (GetLastError<>ERROR_NO_MORE_FILES) then RaiseLastOSError;
+    if GetLastError<>ERROR_NO_MORE_FILES then RaiseLastOSError;
   finally CloseHandle(Snapshot) end;
 end;
 
@@ -80,7 +109,7 @@ procedure CheckGameStopped(const Dir:string);
 var Prefix:UnicodeString;
 begin
   Prefix:=UTF8Decode(IncludeTrailingPathDelimiter(ExpandFileName(Dir)));
-  if GameRunning(Prefix+OfflineExe,True) or GameRunning(Prefix+'bf1.exe',True) then
-    raise Exception.Create('游戏正在运行，请退出游戏后重试。');
+  if (RunningRoles(Prefix+OfflineExe,False)<>[]) or (RunningRoles(Prefix+'bf1.exe',False)<>[]) then
+    raise Exception.Create('请先退出游戏客户端和服务器，再保存设置。');
 end;
 end.

@@ -10,7 +10,12 @@ type
     BrowseButton, DetectButton, StartButton, RefreshButton: TButton;
     GameplayButton, NicknameButton: TButton;
     Pages: TPageControl;
-    OverviewTab, AboutTab: TTabSheet;
+    OverviewTab, ServerTab, AboutTab: TTabSheet;
+    HostGroup, JoinGroup: TGroupBox;
+    HostButton, PanelButton, JoinButton: TButton;
+    ServerState, HostNote, JoinNote, AddressLabel: TLabel;
+    AddressEdit: TEdit;
+    ServerTimer: TTimer;
     FilesView: TListView;
     HelpLabel: TLabel;
     ProjectBar: TPanel;
@@ -32,9 +37,16 @@ type
     procedure GameplayClick(Sender: TObject);
     procedure NicknameClick(Sender: TObject);
     procedure StartClick(Sender: TObject);
+    procedure PageChanged(Sender: TObject);
+    procedure HostClick(Sender: TObject);
+    procedure JoinClick(Sender: TObject);
+    procedure PanelClick(Sender: TObject);
+    procedure AddressKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ServerTimerTick(Sender: TObject);
   private
     FRoot: string;
     procedure RefreshGame;
+    procedure RefreshServer;
     procedure ShowError(const Msg: string);
   public
     procedure OpenProject(const Root, ExplicitGameDir: string);
@@ -42,7 +54,7 @@ type
 var LauncherWindow: TLauncherWindow;
 implementation
 uses LCLIntf, Clipbrd, NicknameEditor, GameplayEditor,
-  InstallationReport, LocalFiles, GameInstallation, Windows, ShlObj, ActiveX;
+  InstallationReport, LocalFiles, GameInstallation, GameGuard, Windows, ShlObj, ActiveX;
 {$R *.lfm}
 function LicenseParagraphs(const FileName: string): string;
 var Lines: TStringList; I: Integer;
@@ -67,6 +79,7 @@ end;
 procedure TLauncherWindow.OpenProject(const Root, ExplicitGameDir: string);
 begin
   FRoot := Root;
+  AddressEdit.Text := '127.0.0.1:' + DefaultServerPort;
   Caption := Application.Title;
   try
     LicenseText.Text := LicenseParagraphs(Root + '/LICENSE');
@@ -104,6 +117,98 @@ begin
   StartButton.Enabled := State.Issue = '';
   if StartButton.Enabled then Status.SimpleText := '可以启动离线游戏。'
   else Status.SimpleText := State.Issue;
+  if Pages.ActivePage=ServerTab then RefreshServer;
+end;
+
+procedure TLauncherWindow.RefreshServer;
+var Roles:TGameRoles;
+begin
+  HostButton.Enabled:=False;
+  JoinButton.Enabled:=False;
+  PanelButton.Enabled:=False;
+  if not StartButton.Enabled then begin
+    ServerState.Caption:='请在「概览」检查游戏文件';
+    Status.SimpleText:='请先在「概览」检查游戏目录和 MSK 文件。';
+    Exit;
+  end;
+  try
+    Roles:=RunningRoles(UTF8Decode(ExpandFileName(GameFile(DirectoryEdit.Text,OfflineExe))));
+    if grUnknown in Roles then raise Exception.Create('无法识别已有游戏进程，请检查权限后重试。');
+    PanelButton.Enabled:=grServer in Roles;
+    HostButton.Enabled:=not PanelButton.Enabled;
+    JoinButton.Enabled:=not (grClient in Roles);
+    if PanelButton.Enabled then ServerState.Caption:='服务器进程运行中'
+    else ServerState.Caption:='服务器未启动';
+    if not JoinButton.Enabled then Status.SimpleText:='游戏客户端正在运行，请先退出客户端再连接。'
+    else Status.SimpleText:='服务器状态以当前游戏目录为准。点击「刷新」可重新检测。';
+  except
+    on E:Exception do begin
+      ServerState.Caption:='无法确认运行状态';
+      Status.SimpleText:=E.Message;
+    end;
+  end;
+end;
+
+procedure TLauncherWindow.PageChanged(Sender:TObject);
+begin
+  if FRoot='' then Exit;
+  StartButton.Default:=Pages.ActivePage<>ServerTab;
+  if Pages.ActivePage=ServerTab then RefreshServer
+  else if StartButton.Enabled then Status.SimpleText:='可以启动离线游戏。';
+end;
+
+procedure TLauncherWindow.ServerTimerTick(Sender:TObject);
+begin
+  ServerTimer.Enabled:=False;
+  if Pages.ActivePage=ServerTab then RefreshServer;
+end;
+
+procedure TLauncherWindow.HostClick(Sender:TObject);
+begin
+  try
+    StartGame(DirectoryEdit.Text,lmServer);
+    HostButton.Enabled:=False;
+    ServerState.Caption:='服务器启动中…';
+    Status.SimpleText:='等待服务器就绪后，可在下方连接本机。';
+    ServerTimer.Enabled:=True;
+  except
+    on E:Exception do begin
+      RefreshServer;
+      ShowError(E.Message);
+    end;
+  end;
+end;
+
+procedure TLauncherWindow.PanelClick(Sender:TObject);
+begin
+  if not OpenURL('http://127.0.0.1:10721/') then
+    ShowError('请在本机浏览器打开 http://127.0.0.1:10721/。');
+end;
+
+procedure TLauncherWindow.AddressKeyDown(Sender:TObject; var Key:Word; Shift:TShiftState);
+begin
+  if (Key=VK_RETURN) and (Shift=[]) then begin
+    Key:=0;
+    if JoinButton.Enabled then JoinButton.Click;
+  end;
+end;
+
+procedure TLauncherWindow.JoinClick(Sender:TObject);
+begin
+  try
+    StartGame(DirectoryEdit.Text,lmJoin,AddressEdit.Text);
+    Close;
+  except
+    on E:EConvertError do begin
+      ShowError(E.Message);
+      AddressEdit.SetFocus;
+      AddressEdit.SelectAll;
+    end;
+    on E:Exception do begin
+      RefreshServer;
+      ShowError(E.Message);
+    end;
+  end;
 end;
 
 procedure TLauncherWindow.FilesContextPopup(Sender: TObject; MousePos: TPoint;

@@ -117,7 +117,8 @@ begin
   RequireDerivedFormResource:=True;
   Application.Initialize; Application.CreateForm(TLauncherWindow,W);
   W.OpenProject(Root,Game); W.Show; Application.ProcessMessages;
-  if (W.Pages.ActivePage<>W.OverviewTab) or (W.Pages.PageCount<>2) or
+  if (W.Pages.ActivePage<>W.OverviewTab) or (W.Pages.PageCount<>3) or
+     (W.Pages.Pages[1]<>W.ServerTab) or (UTF8Decode(W.ServerTab.Caption)<>'服务器') or
      (UTF8Decode(W.OverviewTab.Caption)<>'概览') then Halt(34);
   if W.StartButton.Enabled or not W.NicknameButton.Enabled or (W.FilesView.Items.Count<>4) then Halt(35);
   if (W.FilesView.Items[1].SubItems[0]<>'bf1_no_drm.exe') or
@@ -185,6 +186,25 @@ begin
        (W.RefreshButton.BoundsRect.Right>W.GameplayButton.Left) or
        (W.GameplayButton.BoundsRect.Right>W.NicknameButton.Left) or
        (W.NicknameButton.BoundsRect.Right>W.StartButton.Left) then Halt(62);
+    W.Pages.ActivePage:=W.ServerTab;
+    W.PageChanged(W.Pages);
+    Application.ProcessMessages;
+    if (W.AddressEdit.Text<>'127.0.0.1:25200') or W.StartButton.Default or
+       W.HostButton.Enabled or W.JoinButton.Enabled or W.PanelButton.Enabled or
+       not Assigned(W.HostButton.OnClick) or not Assigned(W.JoinButton.OnClick) or
+       not Assigned(W.AddressEdit.OnKeyDown) then Halt(81);
+    if (W.HostGroup.BoundsRect.Bottom>W.JoinGroup.Top) or
+       (W.JoinGroup.BoundsRect.Bottom>W.ServerTab.ClientHeight) then Halt(82);
+    if (W.ServerState.BoundsRect.Right>W.PanelButton.Left) or
+       (W.PanelButton.BoundsRect.Right>W.HostButton.Left) or
+       (W.HostButton.BoundsRect.Right>W.HostGroup.ClientWidth) or
+       (W.HostNote.BoundsRect.Right>W.HostGroup.ClientWidth) then Halt(83);
+    if (W.AddressLabel.BoundsRect.Right>W.AddressEdit.Left) or
+       (W.AddressEdit.BoundsRect.Right>W.JoinButton.Left) or
+       (W.JoinButton.BoundsRect.Right>W.JoinGroup.ClientWidth) or
+       (W.JoinNote.BoundsRect.Right>W.JoinGroup.ClientWidth) then Halt(84);
+    W.Pages.ActivePage:=W.OverviewTab;
+    W.PageChanged(W.Pages);
   end;
   Runner.Clock.Free; Runner.Free;
   except on E:Exception do begin WriteBytesAtomic(Root+'/gui-error.txt',E.ClassName+': '+E.Message); Halt(45) end end;
